@@ -242,6 +242,10 @@ class Tools(unittest.TestCase):
         self.assertIn("Today's session: 16:30 Cairo (09:30 ET) to 23:00 Cairo (16:00 ET)", out)
         code, out = run("nasdaq-alerts", "alerts", ["clock", "--now", "2026-12-25 10:00"], workdir())
         self.assertIn("closed", out)
+        self.assertEqual(code, 0)        # closed is an answer: Claude Code must not show it as failed
+        code, out = run("nasdaq-data", "paper", ["gate"], workdir())
+        self.assertIn("LOCKED", out)
+        self.assertEqual(code, 0)        # so is a locked gate
 
 
 class Day(unittest.TestCase):

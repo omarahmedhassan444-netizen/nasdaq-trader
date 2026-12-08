@@ -526,7 +526,7 @@ def cmd_clock(a):
             print("Next open: %s." % E.et_clock(st["next_open"], date=True))
         if not st["calendar_known"]:
             print("The holiday list does not cover this date: run us_data.py calendar --refresh.")
-    return 0 if st["open"] else 1
+    return 0                    # closed is an answer, not an error
 
 
 def cmd_quote(a):

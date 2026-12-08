@@ -279,7 +279,7 @@ def main(argv=None):
                 print("No edge shown (%s), but require_paper_edge is false: real-money tickets are your call."
                       % g["why"])
             print("Not financial advice.")
-        return 0 if g["open"] else 1
+        return 0                    # LOCKED is an answer, not an error
     except (PaperError, P.PoolError, R.RuleError, E.USDataError) as e:
         print("paper.py: %s" % e, file=sys.stderr)
         return 1
