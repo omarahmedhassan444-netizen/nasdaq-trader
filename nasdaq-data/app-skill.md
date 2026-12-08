@@ -1,0 +1,109 @@
+---
+name: nasdaq-trader
+description: >-
+  Day trading NASDAQ stocks from Egypt, with every US market time in Cairo
+  time (New York time in brackets). Use for anything about the US stock market
+  or a NASDAQ stock: is the US market open, when does NASDAQ open in Egypt,
+  what is in play today, the pre-market movers, the Stocks in Play picks at
+  16:35 Cairo, an entry, stop and target for a ticker, the odds from history,
+  position size, a risk check, an order ticket to type into a broker by hand,
+  news, SEC filings, insider buying, earnings, the backtest, the paper-trading
+  record and phone alerts. Real-time TradingView data and SEC EDGAR. Paper
+  trading by default; it never places an order, never connects to a broker
+  and never asks for a login.
+license: MIT
+---
+
+# NASDAQ Trader
+
+Twelve tools in one skill, for day trading NASDAQ stocks from Egypt. Each tool
+has its own guide in this folder: read the guide before you run its tool.
+
+## First, in every conversation
+
+The tools write the user's files (config, plans, journals) into `trader-us/`
+next to themselves, and this skill's own folder may be read-only. So work from
+a copy in `~/nasdaq-trader`. `${CLAUDE_SKILL_DIR}` is the folder that holds
+this SKILL.md (in the Claude app it is usually `/mnt/skills/user/nasdaq-trader`).
+
+```bash
+SRC="${CLAUDE_SKILL_DIR}"
+[ -f ~/nasdaq-trader/nasdaq-data/us_data.py ] || { mkdir -p ~/nasdaq-trader && cp -r "$SRC"/. ~/nasdaq-trader/; }
+cd ~/nasdaq-trader
+python3 -c "import websocket" 2>/dev/null || pip install websocket-client || pip install --break-system-packages websocket-client
+python3 nasdaq-data/us_data.py setup      # trader-us/config.json, once; never overwrites it
+python3 nasdaq-data/us_data.py status     # open or closed, in Cairo time
+```
+
+If `~/nasdaq-trader` already holds the tools (the user's own copy on a
+computer), it is used as it is, with the user's own settings and journals.
+Every command in the guides runs from `~/nasdaq-trader`.
+
+- **Network.** The tools need `data.tradingview.com`,
+  `scanner.tradingview.com`, `news-headlines.tradingview.com`, `www.sec.gov`
+  and `data.sec.gov` (and `ntfy.sh` for phone alerts). If one is blocked, name
+  the host and stop: in the Claude app the user allows these domains for code
+  execution in Settings, under Capabilities. Do not retry in a loop.
+- **The user's numbers.** A conversation in the Claude app starts with the
+  example settings: paper, $25,000 budget, $100 max loss a trade, $300 a day.
+  If the user has told you their own budget and max loss (in this conversation
+  or in what you remember about them), write them into `trader-us/config.json`
+  (`budget`, `max_loss_per_trade_usd`, `max_daily_loss_usd`) before any size
+  or risk check. Otherwise say that the example numbers are in use. Never set
+  `"paper": false` on your own.
+
+## Which guide
+
+The guides are in this skill's folder, next to this SKILL.md.
+
+| The user asks | Read |
+| --- | --- |
+| is the market open, the clock, set an alert, phone alerts | `nasdaq-alerts/GUIDE.md` |
+| what is in play, pre-market movers, today's picks | `nasdaq-scanner/GUIDE.md` |
+| an entry for one stock, a watchlist | `nasdaq-entry/GUIDE.md` |
+| the stop and the target | `nasdaq-exit/GUIDE.md` |
+| the odds from history, replay a setup | `nasdaq-timemachine/GUIDE.md` |
+| how many shares | `nasdaq-budget/GUIDE.md` |
+| the risk check (limits, T+1, PDT, earnings) | `nasdaq-risk/GUIDE.md` |
+| the ticket, yes or no to it, log a fill, flatten | `nasdaq-broker/GUIDE.md` |
+| news and SEC filings | `nasdaq-news/GUIDE.md` |
+| earnings and fundamentals | `nasdaq-analyst/GUIDE.md` |
+| insider buying and selling | `nasdaq-insiders/GUIDE.md` |
+| start my day, status, charts, quotes, the backtest, the paper record, the gate | `nasdaq-data/GUIDE.md` |
+
+A guide that says `/nasdaq-entry MGNI` means: follow `nasdaq-entry/GUIDE.md`
+for MGNI. One stock from idea to ticket goes entry, exit, timemachine,
+budget, risk, broker, in that order.
+
+## The whole trading day
+
+`nasdaq-data/day.py` runs the day by itself, but it must stay running from
+before the open until the close (about seven hours). A conversation in the
+Claude app cannot keep it running: for the full live day the user runs it on
+their own computer (`README.md`, "Install"). Here, run the tools one at a time:
+`status` before the open, `nasdaq-scanner/scan.py sip` at 16:35 Cairo (15:35 in
+the 6-hour weeks), then the steps above for the pick the user chooses. Files
+in a Claude app conversation do not carry over to the next one: the paper
+journal that unlocks real money is the one kept by `day.py` on the computer.
+
+## Rules every answer keeps
+
+- **Cairo time first.** Say every market time as the tools print it, like
+  "16:35 Cairo (09:35 ET)". Cairo is 7 hours ahead of New York, 6 in the
+  6-hour weeks (`us_data.py calendar` lists them). A time the user types is
+  New York time unless it ends in "Cairo": `--now "2026-12-09 16:40 Cairo"`.
+- **State the data delay** the tools report, and tell the user to check the
+  live price in their broker app before acting.
+- **Paper by default.** The rule day.py trades lost money after costs in its
+  backtest (about -0.06R a trade), so every ticket is PAPER until the paper
+  journal shows an edge (`paper.py gate`). Going live is the user's own
+  decision, in their own config. Not financial advice.
+- **Nothing here places an order.** Never connect to a broker, never ask for
+  logins, passwords, PINs, card or account details. Every order is a ticket
+  the user types in by hand, only after `nasdaq-risk` passed that exact order
+  today and the user said an explicit yes to that one ticket.
+- **The 5-minute rule.** Every action gets a warning at least 5 minutes before
+  the user has to act. A trigger without one is LATE: skip it. Never shorten
+  the warning.
+- No options, margin borrowing, short selling or leverage. Flat by 22:50
+  Cairo (15:50 ET): nothing is held overnight.

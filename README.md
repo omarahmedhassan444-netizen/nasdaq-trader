@@ -67,6 +67,14 @@ As a plugin, in Claude Code:
 /plugin install nasdaq-trader@nasdaq-trader
 ```
 
+In the Claude app (and Claude Code on the web): download `nasdaq-trader.skill`
+(make it with `python3 nasdaq-data/make_skill.py`), then in the app open
+Settings, Capabilities, Skills and upload it. It is the whole pack as one skill:
+ask "is the US market open?" or "what's in play?" and Claude runs the tools.
+Allow the domains below for code execution in the same settings. A chat cannot
+keep `day.py` running for the whole session: for the live day, run it on your
+computer.
+
 Or clone it and run it from its folder:
 
 ```bash
@@ -189,7 +197,9 @@ python3 nasdaq-data/update.py
 
 It downloads this repository and copies its own files only (the `nasdaq-*`
 skills, `tests/`, `.claude-plugin/`, this README, the license): never
-`trader-us/`, and nothing outside this folder.
+`trader-us/`, and nothing outside this folder. If you use the skill in the
+Claude app, run `python3 nasdaq-data/make_skill.py` after an update and upload
+the new `nasdaq-trader.skill` in its place.
 
 ## Tests
 
@@ -228,7 +238,8 @@ rules are checked against the time zone database for every half hour from
 ```
 nasdaq-trader/
   .claude-plugin/              plugin.json and marketplace.json: the nasdaq-trader plugin
-  nasdaq-data/                 us_data.py, rule.py, pool.py, day.py, backtest.py, paper.py, update.py, calendar.json
+  nasdaq-data/                 us_data.py, rule.py, pool.py, day.py, backtest.py, paper.py, update.py,
+                               make_skill.py (the Claude app skill), calendar.json
   nasdaq-*/                    one folder per skill: SKILL.md and its tool
   tests/                       unittest suite + offline fixtures
   trader-us/                   your config, plans, orders, journals, state (git-ignored)

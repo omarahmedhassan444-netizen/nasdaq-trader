@@ -3,3 +3,4 @@ trader-us/
 __pycache__/
 *.pyc
 .DS_Store
+nasdaq-trader.skill

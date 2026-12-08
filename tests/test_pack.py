@@ -1,6 +1,7 @@
 """The NASDAQ pack's shape and its safety rules: twelve skills, the plugin, no order code, Python 3.8."""
 
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -201,6 +202,64 @@ class Pack(unittest.TestCase):
             src = fh.read()
         self.assertIn('REPO = "omarahmedhassan444-netizen/nasdaq-trader"', src)
         self.assertIn('KEEP = ("trader-us/",)', src)
+
+
+class AppSkill(unittest.TestCase):
+    """make_skill.py: the whole pack as one skill file the Claude app accepts."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        import zipfile
+        spec = importlib.util.spec_from_file_location("nasdaq_make_skill",
+                                                      os.path.join(PACK, "nasdaq-data", "make_skill.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls.out = tempfile.mkdtemp(prefix="nasdaq-skill-")
+        path, _ = mod.build(cls.out)
+        with zipfile.ZipFile(path) as z:
+            cls.files = {n: z.read(n).decode("utf-8", "replace") for n in z.namelist()}
+
+    def test_one_skill_md_at_the_top_and_twelve_guides(self):
+        skill_mds = [n for n in self.files if n.endswith("SKILL.md")]
+        self.assertEqual(skill_mds, ["nasdaq-trader/SKILL.md"])
+        guides = sorted(n.split("/")[1] for n in self.files if n.endswith("/GUIDE.md"))
+        self.assertEqual(guides, sorted(SKILLS))
+        self.assertTrue(all(n.startswith("nasdaq-trader/") for n in self.files))
+
+    def test_the_top_skill_passes_the_upload_rules(self):
+        fm, text = frontmatter(os.path.join(PACK, "nasdaq-data", "app-skill.md"))
+        self.assertIn("name: nasdaq-trader\n", fm + "\n")
+        desc = " ".join(fm.split("description:", 1)[1].split("license:")[0].replace(">-", "").split())
+        self.assertLess(len(desc), 1024)
+        self.assertNotRegex(desc, "[<>]")
+        keys = set(re.findall(r"^([a-z-]+):", fm, re.M))
+        self.assertLessEqual(keys, {"name", "description", "license", "allowed-tools", "metadata", "compatibility"})
+        for s in SKILLS:
+            self.assertIn("`%s/GUIDE.md`" % s, text, s)
+        for rule in ("Nothing here places an order", "PAPER", "5-minute rule", "Cairo", "LATE"):
+            self.assertIn(rule, text)
+
+    def test_the_guides_name_real_scripts_from_the_project_folder(self):
+        for s in SKILLS:
+            text = self.files["nasdaq-trader/%s/GUIDE.md" % s]
+            self.assertNotIn("CLAUDE_SKILL_DIR", text, s)
+            scripts = re.findall(r'python3 "?(nasdaq-[\w.\-/]+\.py)', text)
+            self.assertTrue(scripts, s)
+            for rel in scripts:
+                self.assertIn("nasdaq-trader/" + os.path.normpath(rel).replace(os.sep, "/"), self.files,
+                              "%s names %s" % (s, rel))
+        top = self.files["nasdaq-trader/SKILL.md"]
+        for rel in re.findall(r"python3 (nasdaq-[\w.\-/]+\.py)", top):
+            self.assertIn("nasdaq-trader/" + rel, self.files, rel)
+
+    def test_only_the_pack_goes_in(self):
+        for n in self.files:
+            self.assertFalse(re.search(r"/(tests|trader-us|\.git|\.claude-plugin|__pycache__)/", n), n)
+            self.assertFalse(n.endswith((".pyc", "app-skill.md")), n)
+        for f in ("README.md", "LICENSE", "nasdaq-data/us_data.py", "nasdaq-data/calendar.json",
+                  "nasdaq-budget/config.example.json"):
+            self.assertIn("nasdaq-trader/" + f, self.files)
 
 
 if __name__ == "__main__":
