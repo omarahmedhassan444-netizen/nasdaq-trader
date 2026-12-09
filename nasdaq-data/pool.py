@@ -27,6 +27,7 @@ import os
 import us_data as E
 import rule as R
 import bias as B
+import newsday as N
 
 POOL = 2000                  # every liquid US stock (about 1,700 over $5 and $20 million a day)
 SESSIONS = R.DEFAULTS["rvol_days"] + 2
@@ -252,14 +253,15 @@ def before(daily, day):
     return [b for b in daily or [] if E.et_of_ts(b["t"]).date() < day]
 
 
-def in_play_info(c, daily, day, ext=None, gap=None):
+def in_play_info(c, daily, day, ext=None, gap=None, whipsaw=None):
     """A stock in play (a watchlist() candidate) graded the guide's way: its daily bias on the 09:30 open
-    (bias.py), its map (ext: the extended-hours bars, for the pre-market high, low and open) and the
-    pre-open grade (TJR D44: skip chop, conflicting time frames and counter-daily trades).
+    (bias.py; whipsaw = the FOMC dates whose wicks the range leaves out, ICT Ep40), its map (ext: the
+    extended-hours bars, for the pre-market high, low and open) and the pre-open grade (TJR D44: skip chop,
+    conflicting time frames and counter-daily trades).
     -> {"daily", "bias", "map", "grade": (grade, why), "catalyst"}"""
     dd = before(daily, day)
     o930 = (c.get("range") or {}).get("open")
-    b = B.bias(dd, o930)
+    b = B.bias(dd, o930, whipsaw=N.fomc_days() if whipsaw is None else whipsaw)
     return {"daily": dd, "bias": b, "map": B.day_map(dd, day, ext, o930), "grade": B.preopen_grade(b),
             "catalyst": "opening-range RVOL %.1fx%s" % (
                 c["rvol"], (", a %+.1f%% pre-market gap" % gap) if gap and abs(gap) >= 2 else "")}

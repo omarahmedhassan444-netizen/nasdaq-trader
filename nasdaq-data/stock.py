@@ -240,7 +240,8 @@ def context(d, cfg=None, upto_now=True, verdict=None):
         mkt["index_corr_10"] = corr
     ext = d.get("ext")
     c = M.context(sym, day, bars, daily, step, ext=ext, index=index, index_sym=index_of(sym), news=vm, mkt=mkt,
-                  bias_=B.bias(daily, o930), day_map=B.day_map(daily, day, ext, o930)) if bars else None
+                  bias_=B.bias(daily, o930, whipsaw=N.fomc_days()), day_map=B.day_map(daily, day, ext, o930)) \
+        if bars else None
     return {"c": c, "st": st, "verdict": v, "study": not v["trade"], "bars": bars, "daily": daily}
 
 
@@ -279,7 +280,7 @@ def bias_report(sym, now_utc, offline=None, cfg=None):
     bars = M.session_bars(closed(d["bars"], now_utc, d["step"]), d["day"], d["step"])
     o930 = bars[0]["o"] if bars else None
     out = ["%s  %s  %s" % (d["symbol"], E.cairo_et(now_utc, date=True), d["source"])]
-    out += bias_lines(B.bias(daily, o930), B.day_map(daily, d["day"], d["ext"], o930))
+    out += bias_lines(B.bias(daily, o930, whipsaw=N.fomc_days()), B.day_map(daily, d["day"], d["ext"], o930))
     return out
 
 

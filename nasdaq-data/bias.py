@@ -33,14 +33,24 @@ def _intact(level, side, bars_after):
     return all(b["l"] >= level for b in bars_after)
 
 
+def _untouched_below(top, bars_after):
+    """A zone under the price that no later candle has traded into."""
+    return all(b["l"] > top for b in bars_after)
+
+
 def draws(daily, price):
     """The liquidity resting above and below `price` on the daily chart (ICT Ep2): old swing highs
-    (buy stops) and lows (sell stops) still untouched, relative equal highs/lows, and unfilled daily
-    FVGs. -> {"above": [(price, name)], "below": [(price, name)], "zones_below": [{"top", "bottom", "name"}]}
-    nearest first. zones_below are the unfilled daily bullish FVGs under the price: ICT Ep24's second
-    trigger is a tap into an older higher-time-frame FVG (piercing its edge is enough)."""
+    (buy stops) and lows (sell stops) still untouched, relative equal highs/lows, unfilled daily
+    FVGs and unfilled new-week opening gaps (Powell: the strongest draw).
+    -> {"above": [(price, name)], "below": [(price, name)], "zones_below": [{"top", "bottom", "name", "kind"}],
+        "zones_above": [...]} nearest first. zones_below are the higher-time-frame bullish PD arrays under the
+    price that no candle has traded into since they formed: ICT Ep24's second trigger is a tap into one
+    (piercing its edge is enough); the reference: "a tap of an HTF bullish FVG/OB/breaker/daily bullish
+    RB/50% NWOG". kind: "fvg", "ob" (the down-close candles before the displacement that left a daily
+    FVG), "rb" (a daily bullish rejection block that swept a daily low, Powell), "breaker" (ICT Ep37).
+    zones_above are the unfilled daily bearish FVGs over the price (ICT Ep38's bias flip reads them)."""
     sw = I.swings(daily)
-    above, below, zones = [], [], []
+    above, below, zones, zones_up = [], [], [], []
     for s in sw:
         after = daily[s["i"] + 1:]
         if s["side"] == "high" and s["price"] > price and _intact(s["price"], "high", after):
@@ -54,24 +64,92 @@ def draws(daily, price):
     for e in I.equal_levels(sw, "low", tol):
         if e["price"] < price:
             below.append((e["price"], "daily equal lows x%d" % e["count"]))
-    for f in I.fvgs(daily):
+    gaps = I.fvgs(daily)
+    for f in gaps:
         life = I.fvg_life(f, daily)
         if life["filled"] is not None or life["inverted"] is not None:
             continue
         if f["side"] == "bear" and f["bottom"] > price:
-            above.append((f["bottom"], "daily bearish FVG %.2f-%.2f" % (f["bottom"], f["top"])))
+            name = "daily bearish FVG %.2f-%.2f" % (f["bottom"], f["top"])
+            above.append((f["bottom"], name))
+            zones_up.append({"top": f["top"], "bottom": f["bottom"], "name": name, "kind": "fvg"})
         if f["side"] == "bull" and f["top"] < price:
             name = "daily bullish FVG %.2f-%.2f" % (f["bottom"], f["top"])
             below.append((f["top"], name))
-            zones.append({"top": f["top"], "bottom": f["bottom"], "name": name})
+            zones.append({"top": f["top"], "bottom": f["bottom"], "name": name, "kind": "fvg"})
+    # the other bullish PD arrays of the daily chart, untouched since they formed
+    for f in gaps:
+        if f["side"] != "bull":
+            continue
+        ob = I.order_block(daily, f["c1"], "bull")
+        if ob and ob["high"] < price and _untouched_below(ob["high"], daily[f["i"] + 1:]):
+            zones.append({"top": ob["high"], "bottom": ob["low"], "kind": "ob",
+                          "name": "daily bullish order block %.2f-%.2f (%s)" % (
+                              ob["low"], ob["high"], I.et(daily[ob["first"]]).strftime("%m-%d"))})
+    for k in range(1, len(daily)):
+        rb = I.rejection_block(daily[k], "bull")
+        if not rb or rb["top"] >= price or not _untouched_below(rb["top"], daily[k + 1:]):
+            continue
+        olds = [s["price"] for s in sw if s["side"] == "low" and s["i"] + 1 < k] + [daily[k - 1]["l"]]
+        if any(daily[k]["l"] < p <= daily[k]["c"] for p in olds):     # Powell: valid only when it swept a low
+            zones.append({"top": rb["top"], "bottom": rb["bottom"], "kind": "rb",
+                          "name": "daily bullish rejection block %.2f-%.2f (%s, Powell)" % (
+                              rb["bottom"], rb["top"], I.et(daily[k]).strftime("%m-%d"))})
+    seen_br = set()
+    for i in range(len(daily)):
+        br = I.breaker(daily, sw, i, "bull")
+        if not br or br["i"] in seen_br:
+            continue
+        seen_br.add(br["i"])
+        if br["top"] < price and _untouched_below(br["top"], daily[i + 1:]):
+            zones.append({"top": br["top"], "bottom": br["bottom"], "kind": "breaker",
+                          "name": "daily bullish breaker %.2f-%.2f (%s, ICT Ep37)" % (
+                              br["bottom"], br["top"], I.et(daily[br["i"]]).strftime("%m-%d"))})
+    # unfilled new-week opening gaps (Powell: the strongest draw; ~90% fill the same week)
+    for g in I.opening_gaps(daily)["nwog"]:
+        k0 = next((k for k, b in enumerate(daily) if I.et(b).date().isoformat() >= g["date"]), None)
+        if k0 is None:
+            continue
+        seg = daily[k0:]
+        if daily[k0]["o"] >= g["top"]:            # a gap up: filled once a low reaches Friday's close
+            filled = any(b["l"] <= g["bottom"] for b in seg)
+        else:                                     # a gap down: filled once a high reaches Friday's close
+            filled = any(b["h"] >= g["top"] for b in seg)
+        if filled:
+            continue
+        if g["bottom"] > price:
+            above.append((g["bottom"], "the unfilled new-week opening gap %.2f-%.2f (%s; Powell: the strongest draw)"
+                          % (g["bottom"], g["top"], g["date"])))
+        elif g["top"] < price:
+            below.append((g["top"], "the unfilled new-week opening gap %.2f-%.2f (%s)" % (
+                g["bottom"], g["top"], g["date"])))
     above.sort(key=lambda x: x[0])
     below.sort(key=lambda x: -x[0])
-    zones.sort(key=lambda z: -z["top"])
-    return {"above": above, "below": below, "zones_below": zones}
+    uniq = {}
+    for z in zones:
+        uniq.setdefault((round(z["top"], 4), round(z["bottom"], 4)), z)
+    zones = sorted(uniq.values(), key=lambda z: -z["top"])
+    zones_up.sort(key=lambda z: z["bottom"])
+    return {"above": above, "below": below, "zones_below": zones, "zones_above": zones_up}
 
 
-def bias(daily, price=None):
-    """The daily bias of one chart from its daily bars (the days BEFORE today, oldest first).
+def bodies_on(daily, dates):
+    """The daily bars with the wicks of `dates` cut to their bodies (ICT Ep40: the FOMC whipsaw wicks are
+    ignored when the range is anchored)."""
+    if not dates:
+        return daily
+    ds = set(str(d) for d in dates)
+    out = []
+    for b in daily:
+        if I.et(b).date().isoformat() in ds:
+            b = dict(b, h=I.body_top(b), l=I.body_bot(b))
+        out.append(b)
+    return out
+
+
+def bias(daily, price=None, whipsaw=None):
+    """The daily bias of one chart from its daily bars (the days BEFORE today, oldest first). whipsaw = the
+    FOMC decision dates: their wicks are left out of the dealing range (ICT Ep40: ignore FOMC whipsaw wicks).
     -> {"bias": "bullish"|"bearish"|"neutral", "score", "why": [...], "weekly", "daily_bos",
         "framework", "dol": (price, name) or None, "zone", "dealing_range"}"""
     out = {"bias": "neutral", "score": 0.0, "why": [], "weekly": "range", "daily_bos": None,
@@ -128,9 +206,10 @@ def bias(daily, price=None):
     if out["dol"]:
         out["why"].append("the draw on liquidity: %s at %.2f (ICT Ep2: never pick tops or bottoms)" % (
             out["dol"][1], out["dol"][0]))
-    # ICT step 3, premium or discount of the daily dealing range
-    hs = [s for s in psw + I.swings(daily) if s["side"] == "high"]
-    ls = [s for s in psw + I.swings(daily) if s["side"] == "low"]
+    # ICT step 3, premium or discount of the daily dealing range (an FOMC day counts by its body)
+    rd = bodies_on(daily, whipsaw)
+    hs = [s for s in I.swings(rd[:-1]) + I.swings(rd) if s["side"] == "high"]
+    ls = [s for s in I.swings(rd[:-1]) + I.swings(rd) if s["side"] == "low"]
     if hs and ls:
         hi = max(s["price"] for s in hs[-2:])
         lo = min(s["price"] for s in ls[-2:])
@@ -208,14 +287,22 @@ def three_day(daily, atr=None):
 
 def premarket(ext, day):
     """Today's pre-market (04:00-09:30 New York) from extended-hours bars: high, low, the 04:00 open
-    (the stock's PO3 anchor, standing in for ICT's midnight open, Ep19) and the 08:30 open (the
-    news embargo lift, Ep19). -> dict or None."""
+    (the stock's PO3 anchor, standing in for ICT's midnight open, Ep19), the 08:30 open (the
+    news embargo lift, Ep19) and the 08:30 data candle's high and low (Powell reads them on 8:30
+    news days). -> dict or None."""
     pre = [b for b in ext or [] if I.et(b).date() == day and I.et(b).time() < U.REG_OPEN]
     if not pre:
         return None
+    k = I.bar_at(pre, "08:30", day)
+    data = pre[k] if k is not None else None
+    after = pre[k + 1:] if k is not None else []
     return {"high": max(b["h"] for b in pre), "low": min(b["l"] for b in pre), "open": pre[0]["o"],
             "open_0830": I.open_at(pre, "08:30", day), "volume": sum(b.get("v", 0) for b in pre),
-            "first": I.et(pre[0]).strftime("%H:%M")}
+            "first": I.et(pre[0]).strftime("%H:%M"),
+            "data_high": data["h"] if data else None, "data_low": data["l"] if data else None,
+            # was an open traded back up to after its own candle? (Powell: an untouched open is a magnet)
+            "open_bar_high": pre[0]["h"], "high_after_open": max(b["h"] for b in pre[1:]) if len(pre) > 1 else None,
+            "high_after_0830": max(b["h"] for b in after) if after else None}
 
 
 def day_map(daily, day, ext=None, price=None):
@@ -237,11 +324,16 @@ def day_map(daily, day, ext=None, price=None):
         lv.update({"PMH": pm["high"], "PML": pm["low"], "PMO": pm["open"]})
         if pm.get("open_0830") is not None:
             lv["O0830"] = pm["open_0830"]
+        if pm.get("data_high") is not None:
+            lv.update({"DH0830": pm["data_high"], "DL0830": pm["data_low"]})
+        lv.update({"PMO_BAR_H": pm.get("open_bar_high"), "PM_HI_AFTER_O": pm.get("high_after_open"),
+                   "PM_HI_AFTER_0830": pm.get("high_after_0830")})
     gaps = I.opening_gaps(daily) if daily else {"nwog": [], "ndog": None}
     for k, g in enumerate(gaps["nwog"]):
         lv["NWOG%d_CE" % (k + 1)] = g["ce"]
     px = price if price is not None else (daily[-1]["c"] if daily else None)
-    dr = draws(daily, px) if daily and px is not None else {"above": [], "below": [], "zones_below": []}
+    dr = draws(daily, px) if daily and px is not None else {"above": [], "below": [], "zones_below": [],
+                                                            "zones_above": []}
     return {"levels": dict((k, v) for k, v in lv.items() if v is not None), "draws": dr, "gaps": gaps,
             "three_day": td, "pm": pm}
 
@@ -261,11 +353,14 @@ def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):
     if dxy_daily and len(dxy_daily) >= 6:
         ch = dxy_daily[-1]["c"] / dxy_daily[-6]["c"] - 1
         b = bias(dxy_daily)
-        out["dxy"] = {"bias": b["bias"], "change_5d_pct": round(ch * 100, 2)}
+        out["dxy"] = {"bias": b["bias"], "change_5d_pct": round(ch * 100, 2), "state": "flat"}
         if b["bias"] == "bullish" or ch > 0.005:
-            out["flags"].append("the dollar index is rising: risk-off, bearish for indexes (ICT Ep20, Ep21 teeter-totter)")
+            out["dxy"]["state"] = "rising"
+            out["flags"].append("the dollar index is rising: risk-off, bearish for indexes (ICT Ep20, Ep21 teeter-totter): "
+                                "no longs (the buying condition is DXY bearish / risk-on)")
             votes.append("bearish")
         elif b["bias"] == "bearish" or ch < -0.005:
+            out["dxy"]["state"] = "falling"
             out["flags"].append("the dollar index is falling: risk-on (ICT Ep21)")
             votes.append("bullish")
     if votes:
@@ -292,7 +387,11 @@ def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):
             info["pre7_run_pct"] = round(run, 2)
             if abs(run) >= lim.get(sym, 2.5) / 2:
                 out["flags"].append("%s ran %.1f%% before 7 AM: expect a deeper pullback and look for 9:30 SMT "
-                                    "(ICT checklist 7)" % (sym, run))
+                                    "(ICT checklist 7, Ep35): AM longs need SMT%s" % (
+                                        sym, run, ", and after a run up an entry in the OTE (62% or deeper)"
+                                        if run > 0 else ""))
+                if abs(run) > abs((out.get("pre7") or {}).get("run_pct") or 0):
+                    out["pre7"] = {"sym": sym, "run_pct": round(run, 2)}
         out["overnight"][sym] = info
         if rng >= lim.get(sym, 2.5):
             out["flags"].append("RED FLAG: %s expanded %.1f%% overnight: overnight exhaustion, skip the AM and wait "

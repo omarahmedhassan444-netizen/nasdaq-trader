@@ -71,7 +71,7 @@ class OneTrade(unittest.TestCase):
         self.assertEqual(self.entry_code, 0, self.entry)
         self.assertIn("Today: a trade day, size x0.5.", self.entry)
         self.assertIn("Daily bias bullish: the last daily break of structure was UP through 338.07", self.entry)
-        self.assertIn("1. ICT 2022: liquidity raid (grade A), confirmed 16:53 Cairo (09:53 ET):", self.entry)
+        self.assertIn("1. ICT 2022: liquidity raid (grade A+), confirmed 16:53 Cairo (09:53 ET):", self.entry)
         self.assertIn("BUY LIMIT NET $373.36, bracket stop $369.99, take-profit $385.85 (yesterday's high), 1:3.7.",
                       self.entry)
         self.assertIn("TP1 $377.57 (the 16:41 Cairo (09:41 ET) swing high): sell half, the stop to breakeven.",
@@ -142,8 +142,10 @@ class OneTrade(unittest.TestCase):
                       "the 7 left up to breakeven 373.36 (ICT Ep14)", t)
         self.assertIn("7. Halfway to the target (379.60): move the stop-loss up to 370.83, 25% closer; at 75% (382.73) "
                       "to breakeven 373.36 (ICT Ep41).", t)
-        self.assertIn("8. Sell what is left 120 minutes after the fill", t)
-        self.assertIn("9. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open", t)
+        self.assertIn("8. This model's management: out if lows keep being swept with no expansion and a close "
+                      "pierces the order block 370.87-373.45 (ICT Ep39).", t)
+        self.assertIn("9. Sell what is left 120 minutes after the fill", t)
+        self.assertIn("10. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open", t)
         self.assertIn('Reply "yes" to take this one trade', t)
         self.assertIn("not financial advice", t)
 
@@ -267,7 +269,9 @@ class OneTrade(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("in play, RVOL 1.6x; daily bias bullish, pre-open grade B: FOCUS for day.py.", out)
         self.assertIn("16:53 Cairo (09:53 ET) ICT 2022  LATE", out)
-        self.assertIn("17:03 Cairo (10:03 ET) Powell 10 AM  MISSED", out)
+        self.assertIn("17:05 Cairo (10:05 ET) Powell 10 AM  LOSS", out)
+        # Powell: two 1-minute closes and a 5-minute close above the 10:00 open, then one full target, no partials
+        self.assertIn("It reached my stop at 17:17 Cairo (10:17 ET): a planned loss (-1.12R after costs).", out)
         self.assertIn("I never chase", out)
         self.assertIn("ICT 2022         1 passed the rules (late 1); none filled.", out)
 
@@ -485,16 +489,26 @@ class Day(unittest.TestCase):
         self.assertIn("Werlein's 4 questions before you place it", out)
         self.assertIn("16:57 Cairo  ALERT  NET came back to $373.36 during the 5-minute heads-up", out)
         self.assertIn("TICKET  Powell 10 AM: 10 AM open: BUY LIMIT 26 NET at $374.03", out)
-        self.assertIn("17:04 Cairo  ALERT  NET ran to $375.93 before the limit was filled: the move is gone.", out)
+        self.assertIn("17:10 Cairo  ALERT  Place the BUY LIMIT 26 NET at $374.03 now", out)
+        self.assertIn("17:15 Cairo  ALERT  NET traded at your limit $374.03", out)
+        self.assertIn("17:17 Cairo  ALERT  NET hit the stop $372.36", out)
+        # each model manages its own way: ICT's ladder only on ICT's ticket, Powell's own rules on his
+        self.assertIn("Halfway ($379.60) move the stop up to $370.83; at 75% ($382.73) to breakeven.", out)
+        self.assertIn("1:7.1. No partials: one full target (Powell: 1:4 to 1:6, 1:5 for consistency). Stop to "
+                      "breakeven once NET breaks $376.76 (Powell: the first internal high).", out)
+        self.assertIn("This model's management: stop to breakeven once NET breaks $376.76", out)
+        powell = out[out.index("TICKET  Powell 10 AM"):]
+        self.assertNotIn("Halfway (", powell.splitlines()[0])
+        self.assertIn("Why it moves (Werlein's four reasons): hunt liquidity: the sweep of the 16:44 Cairo", out)
         self.assertIn("GDDY   TJR: model 4: sweep + BOS + OB in discount: the daily bias is bearish: a long is "
                       "counter-trend (TJR D44: skip it)", out)
-        self.assertIn("Your tickets: NET ICT 2022 late, NET Powell 10 AM missed.", out)
+        self.assertIn("Your tickets: NET ICT 2022 late, NET Powell 10 AM loss -1.12R.", out)
 
     def test_the_journal(self):
         doc = read_json(self.journal)
         valid = [(s["symbol"], s["model"], s["ticketed"], s["result"]["status"]) for s in doc["setups"]
                  if not s.get("why_not")]
-        self.assertEqual(valid, [("NET", "ict2022", True, "late"), ("NET", "powell10", True, "missed")])
+        self.assertEqual(valid, [("NET", "ict2022", True, "late"), ("NET", "powell10", True, "loss")])
         self.assertEqual(len(doc["setups"]), 43)
         w = workdir()
         shutil.copy(self.journal, os.path.join(w, "journal-models.json"))

@@ -154,6 +154,7 @@ def replay(sym, h, cfg, models, days, now):
     """The models on each past session. -> [day dict]"""
     st_all = M.settings(cfg)
     cal_doc = N.load(N.LOCAL)
+    fomc = N.fomc_days(cal_doc)
     step = h["step"]
     out = []
     for d in days:
@@ -167,7 +168,7 @@ def replay(sym, h, cfg, models, days, now):
         if len(dd) < 10:
             continue
         o930 = bars[0]["o"]
-        b = B.bias(dd, o930)
+        b = B.bias(dd, o930, whipsaw=fomc)
         idx = dict((s, M.session_bars(ib, d, step)) for s, ib in (h["index"] or {}).items())
         mkt = {}
         corr = M.index_corr_10(idx, step)
@@ -237,8 +238,9 @@ def story(s, res, day):
                      "(%+.2fR)." % (at(res.get("exit_hm")), res.get("R") or 0),
         "loss": fill + " It reached my stop at %s: a planned loss (%+.2fR after costs). My stop did its job." % (
             at(res.get("exit_hm")), res.get("R") or 0),
-        "invalid": fill + " A candle closed under the intermediate low, the premise broke, and I sold at %s (%+.2fR) "
-                          "before the stop (ICT Ep12)." % (at(res.get("exit_hm")), res.get("R") or 0),
+        "invalid": fill + " The premise broke (%s) and I sold at %s (%+.2fR) before the stop." % (
+            res.get("reason") or "a close under the intermediate low, ICT Ep12", at(res.get("exit_hm")),
+            res.get("R") or 0),
         "time": fill + " After my 2 hours I sold at %s (%+.2fR), as my plan says (ICT Ep21)." % (
             at(res.get("exit_hm")), res.get("R") or 0),
         "flat": fill + " I was flat by %s at %s (%+.2fR): nothing overnight." % (

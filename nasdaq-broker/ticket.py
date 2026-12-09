@@ -449,6 +449,8 @@ def entry_steps(order, cfg):
         steps.append("Halfway to the target (%s): move the stop-loss up to %s, 25%% closer; at 75%% (%s) to "
                      "breakeven %s (ICT Ep41). Skip these once TP1 has put it at breakeven." % (
                          _p(lad["50"]), _p(lad["stop_at_50"]), _p(lad.get("75")), _p(entry)))
+    for m in (plan.get("management") or []) if side == "BUY" else []:
+        steps.append("This model's management: %s." % m)       # Powell's breakeven, the trail, TJR's 15m exit
     if side == "BUY" and plan.get("max_hold_min"):
         steps.append("Sell what is left %d minutes after the fill if it is still open (ICT Ep21: 90 minutes to 2 "
                      "hours, never more)." % int(plan["max_hold_min"]))

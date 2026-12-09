@@ -109,11 +109,22 @@ def cmd_checklist(a):
     day = day_of(a)
     cfg = U.read_config(fallback=True)[0] or {}
     v = N.verdict(day, N.load(N.LOCAL), cfg)
+    st = M.settings(cfg)
     auto = {2: ("TRADE day" if v["trade"] else "STUDY day") + ("; " + "; ".join(v["reasons"]) if v["reasons"] else ""),
+            3: "the dollar gate (dxy_filter %s): no long while the dollar index rises%s" % (
+                st.get("dxy_filter"), "; a flat dollar needs the indexes risk-on" if st.get("dxy_filter") == "strict"
+                else ""),
+            6: "every setup: the Rattlesnake Rule, Seek & Destroy, the 3-day flags (models.py)",
+            7: "day.py reads the overnight NQ/ES range and the run before 07:00 (an AM long then needs SMT and the OTE)",
+            8: "the 04:00 and 08:30 opens are on every stock's map; an ICT AM raid must come under one of them",
             11: "blackouts: " + (", ".join("%s to %s" % (U.et_clock(x, day), U.et_clock(y, day))
                                            for x, y, _ in v["blackouts"]) or "none"),
+            13: "the abandon rule runs on every scan (models.bias_flip): after the flip, no longs today",
+            14: "ICT 2022 runs the 5m-to-1m cascade, the second stage of a two-stage leg, FOMC wicks cut to bodies",
+            15: "the FVG edge limit, the OTE, the two-FVG stop are the tool's; Turtle Soup is yours",
             16: "day.py sizes each ticket to your max loss and attaches the stop",
-            17: "day.py enforces the ladder and the caps",
+            17: "day.py enforces the drawdown ladder and the caps",
+            19: "ICT 2022 tickets carry the 50%/75% ladder; every trade is closed when its premise breaks (Ep12, Ep39)",
             20: "day.py journals every setup after the close (journal.py week)"}
     print("ICT's 20-item checklist for %s (the tool's answer where it has one):" % day.strftime("%a %Y-%m-%d"))
     for k, item in enumerate(CHECKLIST, 1):

@@ -74,11 +74,21 @@ class Walk(unittest.TestCase):
     def test_the_ladder_moves_the_stop_at_50_and_75_percent(self):
         bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2),
                                        (10.2, 10.31, 10.15, 10.3), (10.1, 10.12, 9.99, 10.0)] + [FLAT] * 3)
-        res, ev = M.walk(setup(tp1=None, target=10.4), bars, self.st, FLAT_I)
+        res, ev = M.walk(setup(model="ict2022", tp1=None, target=10.4), bars, self.st, FLAT_I)
         self.assertEqual(kinds(ev), ["place", "fill", "lad50", "lad75", "be"])
         self.assertAlmostEqual(ev[2]["stop"], 9.925)                   # 25% closer
         self.assertEqual(ev[3]["stop"], 10.0)                          # breakeven
         self.assertEqual(res["status"], "be")
+
+    def test_the_ladder_is_icts_alone(self):
+        # ICT Ep41's ladder is ICT's management: TJR keeps its stop where the model put it
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2),
+                                       (10.2, 10.31, 10.15, 10.3), (10.1, 10.12, 9.99, 10.0)] + [FLAT] * 3)
+        res, ev = M.walk(setup(tp1=None, target=10.4), bars, self.st, FLAT_I)
+        self.assertNotIn("lad50", kinds(ev))
+        self.assertNotIn("be", kinds(ev))
+        self.assertEqual(M.plan_of(setup(), self.st)["ladder"], {})
+        self.assertEqual(sorted(M.plan_of(setup(model="ict2022"), self.st)["ladder"]), ["50", "75", "stop_at_50"])
 
     def test_the_two_hour_hold_limit(self):
         bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01)] + [FLAT] * 140)
@@ -257,9 +267,13 @@ class LimitAlerts(unittest.TestCase):
         self.assertEqual(r["jd-hold-warning"]["after_min"], 115)
         self.assertEqual(r["jd-hold"]["after_min"], 120)
         self.assertEqual(r["jd-flat-by-warning"]["at"], "15:45")
-        self.assertEqual(r["jd-plan-ladder-50"]["price"], 26.23)
+        self.assertNotIn("jd-plan-ladder-50", r)                       # TJR: no ICT ladder
         for x in r.values():
             self.assertEqual(x["date"], D.isoformat())
+        s = setup(symbol="JD", model="ict2022", entry=26.14, stop=26.06, tp1=26.22, target=26.32, live_hm="10:45",
+                  expire_hm="11:00", rr=2.25, risk=0.08)
+        ict = dict((x["id"], x) for x in A.rules_from_plan(M.plan_of(s, M.settings())))
+        self.assertEqual(ict["jd-plan-ladder-50"]["price"], 26.23)
 
     def test_they_ring_in_order(self):
         rules = self.rules()

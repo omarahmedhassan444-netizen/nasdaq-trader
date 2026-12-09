@@ -219,6 +219,13 @@ def load(path=LOCAL, static=STATIC):
     return {"events": events, "covered": covered, "source": loc.get("source"), "fetched": loc.get("fetched")}
 
 
+def fomc_days(cal_doc=None):
+    """The FOMC decision dates the calendar knows ("YYYY-MM-DD"): ICT Ep40 leaves their whipsaw wicks out of
+    the daily range (bias.bias's whipsaw)."""
+    cal_doc = cal_doc if cal_doc is not None else load()
+    return sorted({e["date"] for e in cal_doc.get("events") or [] if e.get("kind") == "FOMC"})
+
+
 # ---------------------------------------------------------------- holidays
 
 def bank_holidays(year):

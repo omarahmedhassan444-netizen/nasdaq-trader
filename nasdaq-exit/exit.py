@@ -129,6 +129,8 @@ def describe(plan):
             E.px(lad["50"]), E.px(lad["stop_at_50"]), E.px(lad["75"])))
     out.append("Premise broken: a close under an intermediate low that formed by rebalancing a bullish FVG: sell the "
                "rest (ICT Ep12, Ep39).")
+    for m in plan.get("management") or M.management(s):
+        out.append("This model: %s." % m)
     out.append("Time: sell the rest after %d minutes in the trade (ICT Ep21) and by %s at the latest, nothing "
                "overnight." % (int(plan.get("max_hold_min") or 120), E.et_clock(plan.get("flat_by") or "15:50", day)))
     if s.get("confluences"):
@@ -141,7 +143,7 @@ def stop_now(plan, events):
     """Where the stop is after the events so far: the plan's, raised by TP1, TP2 and the ladder."""
     stop = float(plan["stop"])
     for e in events:
-        if e["kind"] in ("tp1", "tp2", "lad50", "lad75") and e.get("stop") is not None:
+        if e["kind"] in ("tp1", "tp2", "lad50", "lad75", "be-corr", "be-move", "trail") and e.get("stop") is not None:
             stop = max(stop, float(e["stop"]))
     return stop
 

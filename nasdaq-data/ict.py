@@ -63,9 +63,10 @@ def tick(price):
 
 
 def candle_kind(b):
-    """TJR D2: the single-candle reading ("wicks don't lie"; judge closed candles only):
-    doji / long-legged doji / dragonfly / gravestone (inverse) / hammer / inverted hammer /
-    strong full-body close / plain."""
+    """TJR D2: the single-candle reading ("wicks don't lie"; judge closed candles only), context only,
+    never an entry by itself: doji / long-legged doji / cross doji (the lower wick the longer) /
+    inverse cross doji (the upper wick the longer) / dragonfly / gravestone (the inverse dragonfly) /
+    hammer / inverted hammer / strong full-body close / plain."""
     r = span(b)
     if r <= 0:
         return "flat"
@@ -77,6 +78,10 @@ def candle_kind(b):
             return "dragonfly doji"
         if uw >= 0.7 * r:
             return "gravestone doji"
+        if lw >= 1.5 * uw and lw > 0:
+            return "cross doji"
+        if uw >= 1.5 * lw and uw > 0:
+            return "inverse cross doji"
         return "doji"
     if lw >= 2 * bd and uw <= 0.25 * r:
         return "hammer"

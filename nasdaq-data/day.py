@@ -53,8 +53,11 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      grade goes first. The ticket is a BUY LIMIT bracket you place 5 minutes later (the heads-up),
      unless the price came back to it in those 5 minutes (then it is skipped, never chased). Then it
      rings the trade's events: PLACE NOW, filled, TP1 (half off, the stop to breakeven), TP2 (half of
-     the rest), the ladder (the stop 25% closer halfway to the target, breakeven at 75%), the premise
-     broken, the stop, the target, the 2-hour limit, flat by. Late data (DATA LATE) and no data for
+     the rest), ICT 2022's ladder (the stop 25% closer halfway to the target, breakeven at 75%), each
+     model's own management (Powell: breakeven when the leg's high breaks, no partials; Werlein and
+     Powell trail behind displacement; TJR out on an opposing 15m break of structure; breakeven or
+     cancel on poor index correlation), the premise broken, the stop, the target, the 2-hour limit,
+     flat by. Late data (DATA LATE) and no data for
      10 minutes (NO CONNECTION) are pushed to your phone;
   8. after the close plays every setup out (taken, skipped or on a study day) into
      trader-us/journal-models.json (journal.py: per-model records, the edge gates, the weekly
@@ -314,19 +317,22 @@ def ticket_text(s, o, st, day, how, record, counts):
     tp2 = (" TP2 %s (%s): sell %d more." % (E.px(s["tp2"]), s.get("tp2_label") or "the next liquidity", rest2)) \
         if s.get("tp2") and rest2 else ""
     max_loss = float((o.get("plan") or {}).get("max_loss") or 0)
-    return ("%s: %s: BUY LIMIT %d %s at %s, bracket stop %s, take-profit %s (%s), 1:%.1f.%s%s Halfway (%s) move the "
-            "stop up to %s; at 75%% (%s) to breakeven. Place it at %s, not before (the 5-minute heads-up), unless %s "
-            "has come back to %s by then: then skip it, never chase. Cancel it at %s if it has not filled. At the "
-            "stop you lose about %s; %s. Grade %s: %s. Werlein's 4 questions before you place it: conviction? (grade "
-            "%s, %d confluences) seen it work? (%s in your journal: %s) your edge or chasing? (a limit in discount, "
-            "5 minutes after the setup, never chased) building habits? (ticket %d of %d today, trade %d of %s this "
-            "week)."
+    ladder = (" Halfway (%s) move the stop up to %s; at 75%% (%s) to breakeven." % (
+        E.px(lad["50"]), E.px(lad["stop_at_50"]), E.px(lad["75"]))) if lad else ""
+    mgmt = "".join(" %s%s." % (m[0].upper(), m[1:]) for m in M.management(s))
+    drv = (" Why it moves (Werlein's four reasons): %s." % "; ".join(s["drivers"])) if s.get("drivers") else ""
+    ctx = (" Context: %s." % "; ".join(s["context"])) if s.get("context") else ""
+    return ("%s: %s: BUY LIMIT %d %s at %s, bracket stop %s, take-profit %s (%s), 1:%.1f.%s%s%s%s Place it at %s, not "
+            "before (the 5-minute heads-up), unless %s has come back to %s by then: then skip it, never chase. Cancel "
+            "it at %s if it has not filled. At the stop you lose about %s; %s. Grade %s: %s.%s%s Werlein's 4 questions "
+            "before you place it: conviction? (grade %s, %d confluences) seen it work? (%s in your journal: %s) your "
+            "edge or chasing? (a limit in discount, 5 minutes after the setup, never chased) building habits? (ticket "
+            "%d of %d today, trade %d of %s this week)."
             % (s["name"], s["variant"], qty, s["symbol"], E.px(s["entry"]), E.px(s["stop"]), E.px(s["target"]),
-               s.get("target_label") or "the target", s["rr"], tp1, tp2, E.px(lad["50"]), E.px(lad["stop_at_50"]),
-               E.px(lad["75"]), E.et_clock(s["live_hm"], day), s["symbol"], E.px(s["entry"]),
-               E.et_clock(s["expire_hm"], day), E.money(max_loss), how, s["grade"], "; ".join(s["confluences"]),
-               s["grade"], len(s["confluences"]), s["name"], record, counts[0], counts[1], counts[2],
-               counts[3] or "no cap"))
+               s.get("target_label") or "the target", s["rr"], tp1, tp2, ladder, mgmt, E.et_clock(s["live_hm"], day),
+               s["symbol"], E.px(s["entry"]), E.et_clock(s["expire_hm"], day), E.money(max_loss), how, s["grade"],
+               "; ".join(s["confluences"]), drv, ctx, s["grade"], len(s["confluences"]), s["name"], record, counts[0],
+               counts[1], counts[2], counts[3] or "no cap"))
 
 
 # ---------------------------------------------------------------- the day
@@ -599,7 +605,11 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     mkt["index_corr_10"] = corr
                     if corr < float(st["min_index_corr"]):
                         say("%s  QQQ and SPY moved apart into 10:00 New York (correlation %.2f): Powell's red flag, "
-                            "no more AM setups today." % (stamp(now), corr))
+                            "no more AM setups today; an open position goes to breakeven, an unfilled limit is "
+                            "cancelled." % (stamp(now), corr))
+                        for t in tickets:
+                            if t.status() in (None, "open", "pending") and t.s["confirm_hm"] < "10:00":
+                                t.s["be_at_i"] = int(30 / step)
             entries_open = bound <= cutoff_et and not study
             ctx, fresh = {}, []
             for sym in watch:
@@ -730,9 +740,10 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 t.res = res
                 for e in evs:
                     name = e["kind"]
-                    if name in t.rung:
+                    key = "%s@%s" % (name, e.get("stop")) if name == "trail" else name
+                    if key in t.rung:
                         continue
-                    t.rung.add(name)
+                    t.rung.add(key)
                     title, body, urgent = M.event_text(t.s, e, t.qty, day, st)
                     say("%s  ALERT  %s" % (stamp(now), body))
                     notify("NASDAQ %s" % title, body + ("" if t.real else " (paper)"), urgent)
