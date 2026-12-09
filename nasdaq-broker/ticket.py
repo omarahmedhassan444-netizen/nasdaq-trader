@@ -30,12 +30,17 @@ keeps the log the risk check reads:
     python3 ticket.py flatten --symbol CDNA --qty 39
     python3 ticket.py log
 
-The day's rule places its order BEFORE the move: a BUY STOP over the opening
-range with its stop-loss and take-profit attached (a bracket, one-cancels-
-other). The broker fills it if the price gets there; nothing for you to catch.
-If it has not filled by 22:30 Cairo (15:30 ET; 21:30 Cairo in the weeks when
-Cairo is only 6 hours ahead), cancel it (nasdaq-alerts warns you 5 minutes
-before). The ticket prints the exact Cairo time for its day.
+The guide's ticket is a BUY LIMIT at the model's entry with its stop-loss and
+take-profit attached (a bracket, one-cancels-other; a hard stop, never a mental
+one: ICT checklist 16). You place it from your computer, not your phone (ICT
+Ep27), at the plan's good_from: 5 minutes after the setup (the heads-up), never
+before, and you skip it if the price came back to the entry before then (never
+chase). If it has not filled by good_until, cancel it (nasdaq-alerts warns you
+5 minutes before). Once it fills, the plan's exits: TP1 sells half and moves
+the stop to breakeven (ICT Ep14), TP2 half of the rest (TJR D37); halfway to the
+target the stop comes 25% closer, at 75% to breakeven (ICT Ep41); the rest goes
+after 2 hours (ICT Ep21) and everything is flat by 15:50. The ticket prints the
+exact Cairo time for its day.
 
 Cash accounts: a buy uses settled cash and a sale's money settles the next
 business day (T+1). fill keeps "settled_cash" in portfolio.json when it is
@@ -184,7 +189,8 @@ def is_bracket(order):
 
 
 def entry_ref(order):
-    """The price a share is bought at, as the order says: its limit, its stop price, else the plan's entry."""
+    """The price a share is bought at, as the order says: its limit (the guide's entry), its stop price (an
+    exit's), else the plan's entry."""
     typ = str(order.get("type", "market"))
     if typ in ("limit", "stop_limit") and _f(order.get("limit_price")):
         return _f(order["limit_price"])
@@ -225,8 +231,8 @@ def plain_parts(order):
     typ = str(order.get("type", "market"))
     tif = TIF_WORDS.get(str(order.get("time_in_force", "day")), order.get("time_in_force"))
     if is_bracket(order):
-        how = ("limit %s" % _p(order["limit_price"]) if typ == "limit" and order.get("limit_price") else
-               "BUY STOP at %s" % _p(order["stop_price"]) if typ == "stop" and order.get("stop_price") else typ)
+        how = ("LIMIT %s" % _p(order["limit_price"]) if typ == "limit" and order.get("limit_price") else
+               "stop %s" % _p(order["stop_price"]) if typ == "stop" and order.get("stop_price") else typ)
         parts = ["%s %s %s, %s, %s" % (side, _str_num(order.get("qty")), sym, how, tif)]
         if order.get("stop_loss_stop_price") is not None:
             leg = "stop-loss %s" % _p(order["stop_loss_stop_price"])
@@ -257,8 +263,8 @@ def plain_parts(order):
 
 
 def plain(order):
-    """BUY $10,000 of AAPL, market order, good for today
-    BUY 39 CDNA, BUY STOP at 86.47, good for today / stop-loss 84.06 / take-profit 93.70 / max loss about $97.52 ..."""
+    """SELL 8 NET, market order, good for today
+    BUY 9 NET, LIMIT 99.00, good for today / stop-loss 98.00 / take-profit 102.00 / max loss about $9.49 ..."""
     return " / ".join(plain_parts(order))
 
 
@@ -375,12 +381,14 @@ def order_day(order):
 
 
 def entry_steps(order, cfg):
-    """What to type into the app, in order. Nothing here talks to a broker: you do it by hand."""
+    """What to type into the app, in order, and when. Nothing here talks to a broker: you do it by hand."""
     app = app_name(cfg)
     q = _str_num(order.get("qty")) if order.get("qty") is not None else None
     sym = order.get("symbol", "?")
     side = str(order.get("side", "")).upper()
     typ = str(order.get("type", "market"))
+    plan = order.get("plan") or {}
+    oday = order_day(order)
     if order.get("notional") is not None and q is None:
         what = "%s worth of %s" % (_money(order["notional"]), sym)
     else:
@@ -388,35 +396,66 @@ def entry_steps(order, cfg):
     if typ == "limit" and order.get("limit_price") is not None:
         how = "a LIMIT order at %s" % _p(order["limit_price"])
     elif typ == "stop" and order.get("stop_price") is not None:
-        how = ("a STOP order (buy stop) with stop price %s: it buys at market only if the price reaches %s, "
-               "so place it now, before the move" % (_p(order["stop_price"]), _p(order["stop_price"])))
+        how = "a STOP order at %s" % _p(order["stop_price"])
     else:
         how = "a MARKET order"
-    steps = ["In %s: %s %s, %s, good for today (day order)." % (app, side, what, how)]
+    steps = []
+    entry = _f(plan.get("entry")) or _f(order.get("limit_price"))
+    if side == "BUY" and plan.get("good_from"):
+        steps.append("Wait for %s: place it then, not before (the 5-minute heads-up). If %s has already come back "
+                     "to %s by then, skip it: never chase." % (E.et_clock(plan["good_from"], oday), sym, _p(entry)))
+    late = E.delay_phrase()
+    steps.append("Check the live price in %s first%s." % (
+        app, (": the charts here are" + late.replace(" (", " ").rstrip(")")) if late else
+        (", and never chase: a limit waits for the price to come to it") if side == "BUY" else ""))
+    steps.append("In %s, on your computer (not your phone: ICT Ep27): %s %s, %s, good for today (day order)."
+                 % (app, side, what, how))
     if is_bracket(order):
         if order.get("stop_loss_stop_price") is not None and order.get("take_profit_limit_price") is not None:
             steps.append("Attach the exits as a bracket (one-cancels-other) if %s offers it: stop-loss SELL STOP "
                          "%s %s at %s, take-profit SELL LIMIT %s %s at %s. If it has no bracket, enter both "
-                         "sells the moment the buy fills, and cancel the other when one fills." % (
+                         "sells the moment the buy fills, and cancel the other when one fills. A hard stop, never "
+                         "a mental one (ICT checklist 16)." % (
                              app, q, sym, _p(order["stop_loss_stop_price"]), q, sym,
                              _p(order["take_profit_limit_price"])))
         elif order.get("stop_loss_stop_price") is not None:
             steps.append("Stop-loss: SELL STOP %s %s at %s, the moment the buy fills." % (
                 q, sym, _p(order["stop_loss_stop_price"])))
-    oday = order_day(order)
-    if typ == "stop" and side == "BUY":
+    if side == "BUY" and plan.get("good_until"):
+        steps.append("If it has not filled by %s, CANCEL it (and its bracket): the setup is over, never chase. "
+                     "nasdaq-alerts warns you 5 minutes before." % E.et_clock(plan["good_until"], oday))
+    elif side == "BUY":
         cut = cfg.get("no_entries_after") or "15:30"
-        steps.append("If it has not filled by %s, CANCEL it (and its bracket): no new trades after that. "
-                     "nasdaq-alerts warns you 5 minutes before." % E.et_clock(cut, oday))
-    flat = (order.get("plan") or {}).get("flat_by") or cfg.get("flat_by")
+        steps.append("If it has not filled by %s, CANCEL it (and its bracket): no new trades after that."
+                     % E.et_clock(cut, oday))
+    n = int(_f(order.get("qty")) or 0)
+    if side == "BUY" and n and _f(plan.get("tp1")):
+        h = int(n * float(plan.get("partial_pct") or 50) / 100.0)
+        if h:
+            steps.append("TP1 %s%s: sell %d of %d and move the stop-loss of the %d left up to breakeven %s (ICT "
+                         "Ep14); change the bracket's take-profit to %d shares." % (
+                             _p(plan["tp1"]), (" (%s)" % plan["tp1_label"]) if plan.get("tp1_label") else "", h, n,
+                             n - h, _p(entry), n - h))
+            h2 = int((n - h) * float(plan.get("partial2_pct") or 50) / 100.0)
+            if _f(plan.get("tp2")) and h2:
+                steps.append("TP2 %s%s: sell %d more (TJR D37: scale out across the targets); the rest rides to "
+                             "the target with the stop at breakeven." % (
+                                 _p(plan["tp2"]), (" (%s)" % plan["tp2_label"]) if plan.get("tp2_label") else "", h2))
+        else:
+            steps.append("TP1 %s: %d share%s, nothing to split: move the stop-loss up to breakeven %s there (ICT "
+                         "Ep14)." % (_p(plan["tp1"]), n, "" if n == 1 else "s", _p(entry)))
+    lad = plan.get("ladder") or {}
+    if side == "BUY" and lad.get("50") and lad.get("stop_at_50"):
+        steps.append("Halfway to the target (%s): move the stop-loss up to %s, 25%% closer; at 75%% (%s) to "
+                     "breakeven %s (ICT Ep41). Skip these once TP1 has put it at breakeven." % (
+                         _p(lad["50"]), _p(lad["stop_at_50"]), _p(lad.get("75")), _p(entry)))
+    if side == "BUY" and plan.get("max_hold_min"):
+        steps.append("Sell what is left %d minutes after the fill if it is still open (ICT Ep21: 90 minutes to 2 "
+                     "hours, never more)." % int(plan["max_hold_min"]))
+    flat = plan.get("flat_by") or cfg.get("flat_by")
     if flat and side == "BUY":
         steps.append("Flat by %s: sell whatever is still open (the warning comes 5+ minutes before)."
                      % E.et_clock(flat, oday))
-    late = E.delay_phrase()
-    steps.append("Check the live price in %s first%s." % (
-        app, (": the charts here are" + late.replace(" (", " ").rstrip(")")) if late else
-        (", and do not chase: if it is already over %s, skip it" % _p(order["stop_price"]))
-        if typ == "stop" and order.get("stop_price") else ""))
     return steps
 
 

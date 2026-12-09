@@ -1,51 +1,63 @@
 #!/usr/bin/env python3
 """Position sizing for nasdaq-budget: the NASDAQ edition. No network.
 
-Default mode: sizes ONE day trade from trader-us/plan.json (written by
-nasdaq-exit) to your budget and your max loss per trade, in US dollars, then
-writes one order ticket (entry, stop-loss, take-profit) to
-trader-us/orders.json. It never places anything: nasdaq-risk checks the order
-and nasdaq-broker prints it for you to enter yourself in your broker app.
+Default mode: sizes ONE day trade from trader-us/plan.json (a setup of the
+guide's four models: nasdaq-exit's exit.py plan --write, or day.py) to your
+budget and your max loss per trade, in US dollars, then writes one order ticket
+to trader-us/orders.json. It never places anything: nasdaq-risk checks the
+order and nasdaq-broker prints it for you to enter yourself in your broker app.
 
     python3 size.py                                  # trader-us/plan.json + trader-us/config.json
     python3 size.py --write                          # write trader-us/orders.json
-    python3 size.py --limit                          # a limit order at the plan's entry
-    python3 size.py --limit 86.40 --write            # a limit order at $86.40
     python3 size.py --now "2026-12-07 09:36" --json  # pin the clock (New York time)
 
-The order type follows the plan: a sip plan (a Stocks in Play buy stop from
-nasdaq-entry) gets a BUY STOP at the plan's entry, placed before the move;
-other plans a market order (or --limit). Every one carries its stop-loss and
-take-profit as a bracket.
+The order is the guide's: a BUY LIMIT at the model's entry (ICT checklist 15:
+a limit entry; never a market or stop order that chases the move), with its
+stop-loss and take-profit attached as a bracket (a hard stop, never a mental
+one: ICT checklist 16). The order carries the rest of the plan for the ticket
+and the alerts: when to place it (5 minutes after the setup, the heads-up) and
+cancel it, TP1 (sell half, the stop to breakeven), TP2 (half of the rest), the
+risk ladder, the 2-hour limit and flat by 15:50.
+
+The max loss is the guide's, the same one day.py gives its own tickets
+(nasdaq-data/journal.py ticket_risk): the model's risk per ticket (ICT 1% of
+the budget, TJR 3%, Werlein 2%, Powell 1%, never more than your
+max_loss_per_trade_usd; a model's first 30 real trades less), times the
+drawdown ladder (half after a loss until half of it is won back, a quarter
+after two in a row: ICT Ep41), the day's news size (half on a news day or an
+unchecked calendar) and the setup's bias size (half for a long against the
+daily bias, where models_settings "counter_trend": "half" allows one). A study
+day (CPI, PPI, FOMC, NFP; a blank day) gets no order at all. "guide_risk":
+false in trader-us/config.json starts from your max_loss_per_trade_usd
+instead (the factors still apply). --journal picks the journal the ladder
+reads (default trader-us/journal-models.json).
 
 How many shares. Whole shares only ("fractional": false; brokers do not take
 fractional shares on stop or bracket orders).
 
     shares = floor of the smallest of
-      max loss       max_loss_per_trade_usd / (risk per share + costs)
+      max loss       the max loss above / (risk per share + costs)
       position cap   budget x max_position_pct / entry
       max order      max_order_usd / entry
       cash           (budget minus the cash buffer) / entry
                      (and no more than the cash in trader-us/portfolio.json, if you have one)
 
-Costs a share, added to the loss at the stop (buy at the entry, sell at the
-stop):
+Costs a share, added to the loss at the stop (buy at the limit, sell at the
+stop), counted the way the models count them (models.cost_r):
   fee_pct               regulatory fees as a percent of each side's value
                         (default 0.003: the SEC fee on sales, $20.60 a
                         million, and FINRA's TAF, rounded up)
-  slippage_pct          what a stop order costs you past its price, each
-                        side (default 0.05: a buy stop becomes a market order
-                        when it triggers, and so does the stop-loss)
+  slippage_pct          what the stop-loss costs you past its price
+                        (default 0.05: a stop becomes a market order when it
+                        triggers; the limit entry pays none)
   commission_per_share  your broker's commission, each side (default 0;
                         many US brokers charge none, check yours)
 Prices: US stocks quote in cents, and in hundredths of a cent under $1.
 
-The entry it sizes at: a limit order's limit price; a buy stop's stop price;
-for a market order the plan's entry, or the price in trader-us/prices.json if
-that is fresh (under 5 minutes old; US data is real-time) and higher, because
-a price that ran up since the plan means a bigger loss at the same stop. Zero
-shares (the stop is too far away for your max loss) is a plain refusal: no
-order is written. So is a reward:risk under min_reward_risk.
+It sizes at the limit: the model's entry. Zero shares (the stop is too far
+away for your max loss) is a plain refusal: no order is written. So is a
+reward:risk under min_reward_risk, and a plan that is not a limit plan of the
+guide's models.
 
 Weights mode (kept from v1): split a budget across a list of stocks by weight.
 
@@ -78,6 +90,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nasdaq-data"))
 import us_data as E  # noqa: E402
+import journal as JR  # noqa: E402
+import newsday as N  # noqa: E402
 
 # The defaults of nasdaq-budget/config.example.json. Missing keys fall back to these.
 DEFAULTS = {
@@ -108,9 +122,8 @@ DEFAULTS = {
     "allow_short": False,
 }
 EPS = 1e-9
-FRESH_MINUTES = 5
-SETUP_WORDS = {"sip": "Stocks in Play buy stop", "orb": "opening-range breakout", "level": "close over a level",
-               "flag": "flag", "bounce": "oversold bounce"}
+PLAN_KEYS = ("model", "good_from", "good_until", "tp1", "tp2", "partial_pct", "partial2_pct", "tp1_label",
+             "tp2_label", "ladder", "max_hold_min", "grade", "confirm_hm", "bias_size", "bias_notes")
 
 
 class SizeError(Exception):
@@ -170,7 +183,9 @@ def load_config(path):
         doc = read_json(path, "config")
         if not isinstance(doc, dict):
             raise SizeError("%s is not a JSON object" % path)
-        cfg.update({k: v for k, v in doc.items() if not k.startswith("_")})
+        # "_" keys are notes, except day.py's hand-off: its max loss already holds the guide's risk,
+        # the ladder, the news and the bias, and must not be cut again
+        cfg.update({k: v for k, v in doc.items() if not k.startswith("_") or k == "_day_py"})
     return cfg
 
 
@@ -240,31 +255,6 @@ def load_prices(path):
     return out
 
 
-def price_time(doc, sym):
-    """When this symbol's price is from: the quote's own time (detail[sym].time), else when it
-    was fetched (detail[sym].fetched), else the file's as_of."""
-    det = ((doc or {}).get("detail") or {}).get(sym) or {}
-    for key in ("time", "fetched"):
-        t = parse_utc(det.get(key))
-        if t:
-            return t
-    return parse_utc((doc or {}).get("as_of"))
-
-
-def fresh_price(doc, sym, now_utc, minutes=FRESH_MINUTES):
-    """(price, fetched_utc, fresh) for sym from a prices.json doc, or (None, None, False)."""
-    if not isinstance(doc, dict):
-        return None, None, False
-    p = _f((doc.get("prices") or {}).get(sym))
-    if p is None or p <= 0:
-        return None, None, False
-    t = price_time(doc, sym)
-    if t is None:
-        return p, None, False
-    age = (now_utc - t).total_seconds()
-    return p, t, -60 <= age <= minutes * 60
-
-
 # ---------------------------------------------------------------- money helpers
 
 def round_cent(x):
@@ -304,15 +294,50 @@ def money(x):
     return sign + "$" + "{:,.2f}".format(abs(x))
 
 
+# ---------------------------------------------------------------- the guide's risk (as day.py sets it)
+
+def guide_risk(plan, cfg, day, journal=None, calendar=None):
+    """The max loss for one plan of the guide's models, the way day.py sets it for its own tickets
+    (journal.ticket_risk): the model's risk per ticket x the drawdown ladder x the day's news size x the setup's
+    bias size. A study day (newsday.verdict: CPI, PPI, FOMC, NFP, a blank day) gets no ticket. day.py's own config
+    ("_day_py") is used as it is: day.py has done all this already.
+    -> (the config to size with, the line that explains the max loss or None)"""
+    model = (plan or {}).get("model")
+    if (cfg or {}).get("_day_py"):
+        return cfg, ("This ticket may lose %s, as day.py set it: the guide's risk with the ladder, the news and "
+                     "the bias already in it." % money(float(cfg.get("max_loss_per_trade_usd") or 0)))
+    if model not in JR.GUIDE_RISK:
+        return cfg, None
+    c = dict(DEFAULTS)
+    c.update(cfg or {})
+    v = N.verdict(day, N.load(calendar or N.LOCAL), c)
+    if not v["trade"]:
+        raise SizeError("%s is a study day: %s. The guide's news rules give it no ticket: watch the setup play out "
+                        "and journal it" % (day.isoformat(), "; ".join(v["reasons"]) or "no trading"))
+    ms = plan.get("model_setup") or {}
+    bias = plan.get("bias_size") if plan.get("bias_size") is not None else ms.get("size")
+    notes = plan.get("bias_notes") if plan.get("bias_notes") is not None else ms.get("notes")
+    tr = JR.ticket_risk(c, model, JR.load(journal or JR.JOURNAL), v, day, bias or 1.0, notes)
+    ml = float(c.get("max_loss_per_trade_usd") or 0)
+    note = "This ticket may lose %s = %s: the guide's risk, as day.py sets it for its own tickets." % (
+        money(tr["max_loss"]), JR.risk_parts(tr))
+    if c.get("guide_risk", True) and ml and tr["base"] < ml - 0.005:
+        note += " \"guide_risk\": false in your config starts from your %s instead." % money(ml)
+    cau = [x.rstrip(".") for x in v.get("cautions") or [] if "half size" not in x]
+    if cau:
+        note += " News: %s." % "; ".join(cau)
+    out = dict(cfg or {})
+    out["max_loss_per_trade_usd"] = tr["max_loss"]
+    out["_guide_risk"] = JR.risk_text(tr)
+    return out, note
+
+
 # ---------------------------------------------------------------- plan mode (the default)
 
-def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=None, market=False):
-    """Pure function: one plan + your rules -> the sizing (a dict). qty may be 0.
+def size_trade(plan, cfg, budget=None, cash=None, today=None):
+    """Pure function: one plan of the guide's models (a BUY LIMIT) + your rules -> the sizing (a dict). qty may
+    be 0.
 
-    limit  the limit price for a limit order (None = the plan's order type: a buy stop for a sip plan,
-           else market)
-    market True: a market order even for a sip plan
-    price  a FRESH latest price; a market order is sized at the higher of it and the plan's entry
     cash   the cash in trader-us/portfolio.json, if there is one
     today  ET date (YYYY-MM-DD); a plan for another day is refused"""
     c = dict(DEFAULTS)
@@ -325,6 +350,10 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
     side = str(plan.get("side") or "buy").strip().lower()
     if side != "buy":
         raise SizeError("this pack sizes long (buy) day trades only; the plan says %r" % side)
+    if str(plan.get("order_type") or "") != "limit":
+        raise SizeError("the plan's order is %r: the guide's setups enter with a BUY LIMIT at the model's entry, "
+                        "never a market or stop order that chases (ICT checklist 15). Make the plan with "
+                        "nasdaq-exit: exit.py plan --write" % plan.get("order_type"))
     if today and plan.get("date") and str(plan["date"]) != today:
         raise SizeError("the plan is for %s and today is %s in New York: make a new plan with nasdaq-exit"
                         % (plan["date"], today))
@@ -348,15 +377,7 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
     if not 0 <= buf_pct < 100:
         raise SizeError("cash_buffer_pct must be between 0 and 100")
 
-    buy_stop = limit is None and not market and str(plan.get("order_type") or "") == "buy stop"
-    if limit is not None:
-        ref, ref_from = rt(limit), "limit"
-    elif buy_stop:
-        ref, ref_from = rt(entry_plan), "stop"
-    elif price is not None and rt(price) > rt(entry_plan):
-        ref, ref_from = rt(price), "price"
-    else:
-        ref, ref_from = rt(entry_plan), "plan"
+    ref, ref_from = rt(entry_plan), "limit"
     stop, target = rt(stop), rt(target)
     if stop >= ref:
         raise SizeError("the stop %s is not below the entry %s; a long trade needs its stop underneath"
@@ -376,8 +397,9 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
         raise SizeError("slippage_pct must be between 0 and 5 (percent of each side's value)")
     if not 0 <= comm < 1:
         raise SizeError("commission_per_share must be between 0 and 1 dollar")
-    # buy at the entry + sell at the stop, each side paying fees, slippage and commission
-    fee_ps = round((fee_pct + slip_pct) / 100.0 * (ref + stop) + 2 * comm, 4)
+    # buy at the limit + sell at the stop: fees and commission both sides, slippage on the stop's side only
+    # (the stop-loss leaves at market; a limit entry pays no spread), as models.cost_r counts it
+    fee_ps = round(fee_pct / 100.0 * (ref + stop) + slip_pct / 100.0 * stop + 2 * comm, 4)
     loss_ps = risk + fee_ps
 
     cash_buffer = round(budget * buf_pct / 100.0, 2)
@@ -416,9 +438,10 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
     refusal = None
     if qty == 0:
         if bound[0] == "max loss":
-            refusal = ("one share risks %s (entry %s minus stop %s), more than your %s max loss per trade. "
-                       "No order. Skip this trade, or plan a closer stop with nasdaq-exit."
-                       % (money(risk), _price(ref), _price(stop), money(max_loss)))
+            refusal = ("one share risks %s with costs (entry %s minus stop %s), more than the %s this ticket may "
+                       "lose. No order. Skip this trade: the stop is where the setup is wrong, never move it closer "
+                       "to fit (ICT checklist 16)."
+                       % (money(loss_ps), _price(ref), _price(stop), money(max_loss)))
         else:
             refusal = ("one share of %s costs %s, more than your %s limit (%s). No order."
                        % (sym, money(ref), bound[0], limits[[l["name"] for l in limits].index(bound[0])]["how"]))
@@ -440,7 +463,8 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
         "cost": cost, "max_loss": loss, "fee_pct": fee_pct, "slippage_pct": slip_pct,
         "commission_per_share": comm, "costs_at_stop": round(qty * fee_ps, 2),
         "flat_by": plan.get("flat_by") or c.get("flat_by"),
-        "order_type": "limit" if limit is not None else ("stop" if buy_stop else "market"), "refusal": refusal,
+        "order_type": "limit", "refusal": refusal, "plan_more": dict((k, plan.get(k)) for k in PLAN_KEYS),
+        "max_loss_from": "guide" if c.get("_guide_risk") else ("day.py" if c.get("_day_py") else "yours"),
     }
 
 
@@ -448,44 +472,45 @@ def bracket_order(s):
     """The one proposed order (strings, the ticket you type into your broker app) plus why and plan."""
     if s["refusal"] or s["qty"] <= 0:
         return None
-    o = {"symbol": s["symbol"], "side": "buy", "qty": str(int(s["qty"])), "type": s["order_type"],
-         "time_in_force": "day"}
-    if s["order_type"] == "limit":
-        o["limit_price"] = _price(s["entry"])
-    elif s["order_type"] == "stop":
-        o["stop_price"] = _price(s["entry"])
-    setup = SETUP_WORDS.get(s["setup"], s["setup"] or "day trade")
-    why = ("%s on %s: %d shares, bound by your %s (%d x %s = %s at the stop)"
-           % (setup, s["symbol"], s["qty"], {"max loss": "%s max loss per trade" % money(s["max_loss_per_trade_usd"] or 0),
-                                             "position cap": "position cap", "max order": "max order",
-                                             "cash": "cash after the buffer"}[s["bound_by"]],
+    o = {"symbol": s["symbol"], "side": "buy", "qty": str(int(s["qty"])), "type": "limit",
+         "time_in_force": "day", "limit_price": _price(s["entry"])}
+    setup = s["setup"] or "day trade"
+    whose = {"guide": "the guide's %s max loss for this ticket",
+             "day.py": "the guide's %s max loss for this ticket (as day.py set it today)",
+             "yours": "your %s max loss per trade"}[s.get("max_loss_from") or "yours"]
+    why = ("%s on %s: %d shares, bound by %s (%d x %s = %s at the stop)"
+           % (setup, s["symbol"], s["qty"], {"max loss": whose % money(s["max_loss_per_trade_usd"] or 0),
+                                             "position cap": "your position cap", "max order": "your max order",
+                                             "cash": "your cash after the buffer"}[s["bound_by"]],
               s["qty"], _price(s["risk_per_share"], s["entry"]), money(s["max_loss"])))
     o.update({
         "order_class": "bracket",
         "take_profit_limit_price": _price(s["target"]),
         "stop_loss_stop_price": _price(s["stop"]),
         "why": why,
-        "plan": {"entry": s["entry"], "stop": s["stop"], "target": s["target"],
-                 "risk_per_share": s["risk_per_share"], "max_loss": s["max_loss"], "setup": s["setup"],
-                 "entry_time": s["entry_time"], "flat_by": s["flat_by"], "date": s["date"]},
+        "plan": dict({"entry": s["entry"], "stop": s["stop"], "target": s["target"],
+                      "risk_per_share": s["risk_per_share"], "max_loss": s["max_loss"], "setup": s["setup"],
+                      "entry_time": s["entry_time"], "flat_by": s["flat_by"], "date": s["date"]},
+                     **dict((k, v) for k, v in (s.get("plan_more") or {}).items() if v is not None)),
     })
     return o
 
 
 def plan_report(s, order, notes=()):
     lines = []
-    setup = SETUP_WORDS.get(s["setup"], s["setup"] or "setup")
-    lines.append("%s buy, %s, entry %s%s" % (s["symbol"], setup, _price(s["entry_plan"]),
-                                            (" at " + s["entry_time"]) if s["entry_time"] else ""))
+    setup = s["setup"] or "setup"
+    more = s.get("plan_more") or {}
+    day = datetime.date.fromisoformat(str(s["date"])[:10]) if s.get("date") else None
+    lines.append("%s buy, %s, BUY LIMIT %s%s" % (s["symbol"], setup, _price(s["entry_plan"]),
+                                                (", place it at %s (not before: the 5-minute heads-up)" %
+                                                 E.et_clock(more["good_from"], day)) if more.get("good_from") else ""))
     lines.append("Stop %s%s. Target %s%s." % (_price(s["stop"]), (": " + s["stop_label"]) if s["stop_label"] else "",
                                              _price(s["target"]),
                                              (": " + s["target_label"]) if s["target_label"] else ""))
     for n in notes:
         lines.append(n)
-    src = {"plan": "the plan's entry", "price": "the latest price, above the plan's entry",
-           "limit": "your limit price", "stop": "the buy stop's price"}[s["entry_from"]]
-    lines.append("Sized at %s (%s). Risk %s a share (entry %s minus stop %s). Reward:risk %.2f."
-                 % (_price(s["entry"]), src, _price(s["risk_per_share"], s["entry"]), _price(s["entry"]), _price(s["stop"]),
+    lines.append("Sized at the limit %s (the model's entry). Risk %s a share (entry %s minus stop %s). Reward:risk %.2f."
+                 % (_price(s["entry"]), _price(s["risk_per_share"], s["entry"]), _price(s["entry"]), _price(s["stop"]),
                     s["reward_risk"]))
     lines.append("")
     lines.append("Limits (whole shares; the smallest one wins):")
@@ -499,18 +524,20 @@ def plan_report(s, order, notes=()):
         return "\n".join(lines)
     lines.append("Size: %d shares of %s = %s at %s. Max loss at the stop, with costs: %s."
                  % (s["qty"], s["symbol"], money(s["cost"]), _price(s["entry"]), money(s["max_loss"])))
-    if s["order_type"] == "stop":
-        lines.append("A buy stop becomes a market order when the price reaches %s: in a fast move it can fill "
-                     "higher. The stop-loss can fill below %s the same way." % (_price(s["entry"]), _price(s["stop"])))
-    else:
-        lines.append("A stop is an order, not a promise: in a fast market it can fill below %s." % _price(s["stop"]))
+    if more.get("tp1"):
+        h = int(s["qty"] * float(more.get("partial_pct") or 50) / 100.0)
+        lines.append("TP1 %s: sell %d of %d and move the stop to breakeven %s (ICT Ep14).%s" % (
+            _price(more["tp1"]), h, s["qty"], _price(s["entry"]),
+            (" TP2 %s: sell %d more (TJR D37)." % (_price(more["tp2"]), int((s["qty"] - h) * float(
+                more.get("partial2_pct") or 50) / 100.0))) if more.get("tp2") else ""))
+    lines.append("A stop is an order, not a promise: in a fast market it can fill below %s." % _price(s["stop"]))
     lines.append("")
     lines.append("Proposed order (you enter it yourself in your broker app; nothing has been placed):")
-    how = ("limit %s" % order["limit_price"] if order["type"] == "limit" else
-           "BUY STOP at %s" % order["stop_price"] if order["type"] == "stop" else "market")
-    lines.append("  buy %s %s, %s, day, take-profit %s, stop-loss %s"
-                 % (order["qty"], order["symbol"], how, order["take_profit_limit_price"],
+    lines.append("  buy %s %s, limit %s, day, take-profit %s, stop-loss %s"
+                 % (order["qty"], order["symbol"], order["limit_price"], order["take_profit_limit_price"],
                     order["stop_loss_stop_price"]))
+    if more.get("good_until"):
+        lines.append("Cancel it at %s if it has not filled." % E.et_clock(more["good_until"], day))
     if s["flat_by"]:
         fday = datetime.date.fromisoformat(str(order.get("date") or s.get("date"))[:10]) \
             if (order.get("date") or s.get("date")) else None
@@ -812,45 +839,29 @@ def write_orders(path, orders, cfg, source="", now_utc=None):
 def run_plan(a, cfg):
     now = parse_now(a.now)
     today = to_local(now).date().isoformat()
-    plan = read_json(a.plan, "plan (run nasdaq-exit first, or use --weights for a split)")
-    limit = None
-    if a.limit is not None:
-        if a.limit == "plan":
-            limit = _f((plan or {}).get("entry"))
-        else:
-            limit = _f(a.limit)
-            if limit is None or limit <= 0:
-                raise SizeError("--limit wants a price, like --limit 364.00")
-    sym = str((plan or {}).get("symbol") or "").upper()
-    notes, price = [], None
-    default_prices = os.path.join(E.WORK, "prices.json")
-    ppath = a.prices or (default_prices if os.path.exists(default_prices) else None)
-    if ppath and limit is None and sym and (a.market or str(plan.get("order_type") or "") != "buy stop"):
-        pdoc = read_json(ppath, "prices")
-        p, t, fresh = fresh_price(pdoc, sym, now)
-        if p is not None and fresh:
-            price = p
-            if round_cent(p) > round_cent(_f(plan.get("entry")) or 0):
-                notes.append("%s last %s (as of %s) is above the plan's entry %s, so the risk "
-                             "is bigger: sized at %s." % (sym, _price(p), E.cairo_et(t),
-                                                          _price(plan.get("entry")), _price(p)))
-        elif p is not None:
-            notes.append("%s in %s is %s: not used (older than %d minutes). Sized at the plan's entry."
-                         % (sym, ppath, ("from " + E.cairo_et(t, date=True))
-                            if t else "undated", FRESH_MINUTES))
+    plan = read_json(a.plan, "plan (exit.py plan --write makes one, or use --weights for a split)")
     cash = None
     if a.portfolio and os.path.exists(a.portfolio):
         pf = read_json(a.portfolio, "portfolio")
         cash = _f(pf.get("cash")) if isinstance(pf, dict) else None
-    s = size_trade(plan, cfg, a.budget, limit, price, cash, today, a.market)
+    base = dict(cfg, budget=a.budget) if a.budget is not None else cfg
+    pday = to_local(now).date()
+    if isinstance(plan, dict) and plan.get("date"):
+        try:
+            pday = datetime.date.fromisoformat(str(plan["date"])[:10])
+        except ValueError:
+            pass
+    cfg2, risk_note = guide_risk(plan, base, pday, a.journal) if isinstance(plan, dict) else (base, None)
+    s = size_trade(plan, cfg2, a.budget, cash, today)
+    s["risk_note"] = risk_note
     order = bracket_order(s)
     if order and a.write:
         src = "%s (%s %s %s)" % (a.plan, s["symbol"], s["setup"] or "plan", s["date"] or today)
         write_orders(a.write, [order], cfg, src, now)
     if a.json:
-        print(json.dumps({"sizing": s, "orders": [order] if order else [], "notes": notes}, indent=2))
+        print(json.dumps({"sizing": s, "orders": [order] if order else []}, indent=2))
     else:
-        print(plan_report(s, order, notes))
+        print(plan_report(s, order, [risk_note] if risk_note else ()))
         if order and a.write:
             print("Wrote 1 proposed bracket order to %s" % a.write)
     return 0 if order else 1
@@ -887,10 +898,9 @@ def main(argv=None):
     ap.add_argument("--plan", default=os.path.join(E.WORK, "plan.json"), help="the trade plan (default trader-us/plan.json)")
     ap.add_argument("--config", default=E.CONFIG, help="rules (default trader-us/config.json)")
     ap.add_argument("--budget", type=float, help="override the budget in the config")
-    ap.add_argument("--limit", nargs="?", const="plan", metavar="PRICE",
-                    help="a limit order instead, at the plan's entry or at PRICE")
-    ap.add_argument("--market", action="store_true", help="a market order even for a sip plan (its buy stop)")
-    ap.add_argument("--prices", help="prices JSON (default trader-us/prices.json if it exists)")
+    ap.add_argument("--journal", default=JR.JOURNAL, help="the setup journal the drawdown ladder reads "
+                    "(default trader-us/journal-models.json)")
+    ap.add_argument("--prices", help="weights mode: prices JSON (default trader-us/prices.json if it exists)")
     ap.add_argument("--portfolio", default=os.path.join(E.WORK, "portfolio.json"),
                     help="your account; its cash caps the size if it exists")
     ap.add_argument("--now", help="pretend it is this time: \"2026-12-07 09:36\" (New York) or \"... 16:36 Cairo\"")

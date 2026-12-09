@@ -52,21 +52,51 @@ What blocks an entry (on top):
   duplicate     the same symbol and side twice in this batch, or already
                 entered today (trader-us/state/broker.json)
   daily limit   max_orders_per_day orders entered today
+  chase         a buy that is not a LIMIT: the guide's setups enter with a
+                BUY LIMIT at the model's entry, never a market or stop order
+                that chases the move (ICT checklist 15)
+  expired       the plan is for another day, or its limit was good until a
+                time that has passed (cancel it: never chase). Before the
+                plan's good_from it passes with a note: place it then, not
+                before (the 5-minute heads-up)
+  news          the guide's news rules (nasdaq-data newsday.py): a study day
+                (CPI, PPI, FOMC, NFP; a blank day) takes no ticket, and no new
+                entry inside a news blackout (TJR D19: wait after the release)
   stop          no stop while "require_stop": true; a stop on the wrong side
-  loss          qty x (entry - stop + costs) over max_loss_per_trade_usd. The
-                entry is the limit price for a limit order, the stop price for
-                a buy stop, else the HIGHER of the plan's entry and a fresh
-                price (under 5 minutes old), so a stale plan cannot understate
-                the risk. Costs: fee_pct and slippage_pct of each side's
-                value, plus commission_per_share each side.
+  loss          qty x (entry - stop + costs) over the ticket's max loss. The
+                entry is the limit price. Costs, as the models count them:
+                fee_pct of both sides' value, slippage_pct of the stop's side
+                (a stop-loss leaves at market; a limit entry pays none) and
+                commission_per_share each side. The max loss is the guide's
+                for the plan's model, the same one nasdaq-budget sized it to
+                (nasdaq-data journal.py ticket_risk: ICT 1% of the budget,
+                TJR 3%, Werlein 2%, Powell 1%, never over your
+                max_loss_per_trade_usd, times the drawdown ladder, the news
+                size and the bias size); "guide_risk": false starts it from
+                your max_loss_per_trade_usd
   reward:risk   (target - entry) / (entry - stop) under min_reward_risk
   daily loss    the max losses at the stops of today's entries plus this one
-                over max_daily_loss_usd (win or lose, each counts in full)
+                over the day's cap: your max_daily_loss_usd, and with
+                "guide_risk" at most 3% of the budget (TJR D13) (win or lose,
+                each counts in full)
   trades        max_trades_per_day entries already entered today
+  the guide's   with the setup journal (trader-us/journal-models.json, where
+  caps          day.py and nasdaq-journal put your trades): max_trades_per_week
+                filled trades a week (3: Powell trades about 3 a week; TJR
+                D44), ICT 2022 once a week while it is learning, two losses
+                end the day (Werlein, Powell), and a real-money ticket in the
+                PM after the AM won (paper only: Caleb, ICT Ep39)
+  focus         a stock that is not one of today's FOCUS stocks in
+                trader-us/watchlist.json (nasdaq-scanner inplay; TJR D4, D29:
+                one or two charts). No focus list for today is a warning
   window        before no_entries_before or after no_entries_after (New York
                 time), or the market is closed (a weekend, an NYSE/NASDAQ
                 holiday, outside 09:30 to 16:00; on an early-close day the
                 window ends earlier by the same amount)
+
+day.py checks its own tickets with its own config (it holds "_day_py"): the
+guide's risk, the news and the daily cap are already in it, so they are not
+worked out again.
 
 Not financial advice. Exit code 0 when every order passes, 1 when any order
 is blocked. The verdicts go to trader-us/state/risk.json with a fingerprint of
@@ -84,6 +114,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nasdaq-data"))
 import us_data as E  # noqa: E402
+import journal as JR  # noqa: E402
+import newsday as N  # noqa: E402
+import models as M  # noqa: E402
 
 DEFAULTS = {
     "budget": None, "cash_buffer_pct": 10, "max_position_pct": 50, "max_order_usd": 12500,
@@ -337,12 +370,16 @@ def day_trades(state, today):
 # ---------------------------------------------------------------- the check
 
 def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=None, price_times=None,
-          earnings=None):
+          earnings=None, guide=None):
     """Pure function. Returns {"results": [...], "pass": n, "block": n, "warnings": [...]}.
 
     now          naive UTC (default: the real clock); its ET date is "today"
     price_times  {SYM: naive UTC time of that price}; None = every price counts as fresh
-    earnings     {SYM: "YYYY-MM-DD HH:MM" New York time of the next earnings report}, or None"""
+    earnings     {SYM: "YYYY-MM-DD HH:MM" New York time of the next earnings report}, or None
+    guide        the guide's rules for today (guide_rules()), or None: {"verdict": the news verdict or None,
+                 "caps": {model: {"max_loss", "text"}}, "daily": (dollars, why) or None, "week": {"before",
+                 "cap", "models": {model: filled this week}, "learning": {model: cap}}, "day": journal.day_state,
+                 "focus": [symbols] or None}"""
     c = dict(DEFAULTS)
     c.update({k: v for k, v in (cfg or {}).items() if not str(k).startswith("_")})
     prices = {str(k).upper(): float(v) for k, v in (prices or {}).items() if _f(v)}
@@ -403,6 +440,11 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
     if not c.get("paper", True):
         top_warn.append("LIVE account (\"paper\": false): these orders use real money")
     top_warn.extend(win_warns)
+    guide = guide or {}
+    news = guide.get("verdict")
+    daily, daily_why = (guide["daily"] if guide.get("daily") else
+                        (_f(c.get("max_daily_loss_usd")), "your max_daily_loss_usd"))
+    hm_now = now_et.strftime("%H:%M")
 
     def fresh(sym):
         if sym not in prices:
@@ -538,6 +580,60 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                 later.append("size: %s is over your %s max order"
                              % (money(value), money(c["max_order_usd"])))
 
+        # the guide's entry: a limit at the model's price, in its window, on a trade day
+        if kind == "entry" and side == "buy":
+            if typ != "limit":
+                later.append("chase: a %s buy chases the move; the guide's setups enter with a BUY LIMIT at the "
+                             "model's entry (ICT checklist 15). Make the order with nasdaq-budget" % typ.replace("_", " "))
+            pday = str(plan.get("date") or "")[:10]
+            if pday and pday != today:
+                later.append("expired: the plan is for %s and today is %s in New York: never chase an old setup"
+                             % (pday, today))
+            elif plan.get("good_until") and HHMM.match(str(plan["good_until"])) and \
+                    hm_now >= str(plan["good_until"]).zfill(5):
+                later.append("expired: the limit was good until %s; cancel it, never chase (wait for the next setup)"
+                             % E.et_clock(plan["good_until"], now_et.date()))
+            elif plan.get("good_from") and HHMM.match(str(plan["good_from"])) and \
+                    hm_now < str(plan["good_from"]).zfill(5):
+                info.append("place it at %s, not before (the 5-minute heads-up); skip it if %s is back at %s by then"
+                            % (E.et_clock(plan["good_from"], now_et.date()), sym,
+                               _p(_f(plan.get("entry")) or 0) if plan.get("entry") else "the entry"))
+            wk = guide.get("week")
+            if wk:
+                n_week = wk["before"] + max(len(entries_today), wk.get("today", 0)) + batch_entries
+                if wk["cap"] and n_week >= wk["cap"]:
+                    later.append("week: %d trades this week already, max_trades_per_week %d (Powell trades about 3 a "
+                                 "week; TJR D44: the best traders take most days off)" % (n_week, wk["cap"]))
+                m = plan.get("model")
+                lc = (wk.get("learning") or {}).get(m)
+                if lc and (wk.get("models") or {}).get(m, 0) >= lc:
+                    later.append("week: %s has had its %d trade%s this week: ICT's one a week while a model is "
+                                 "learning (Ep1)" % (M.NAMES.get(m, m), lc, "" if lc == 1 else "s"))
+            dst = guide.get("day")
+            if dst:
+                if dst.get("losses", 0) >= 2:
+                    later.append("day: two losses today: done for the day (Werlein, Powell)")
+                if dst.get("am_won") and hm_now >= "12:00":
+                    if c.get("paper", True):
+                        info.append("the AM won today: the PM is paper only (Caleb, ICT Ep39)")
+                    else:
+                        later.append("day: the AM won today, so the PM is paper only (Caleb, ICT Ep39)")
+            fl = guide.get("focus")
+            if fl is not None and sym not in fl:
+                later.append("focus: %s is not one of today's focus stocks (%s; TJR D4, D29: one or two charts, "
+                             "never thirty)" % (sym, ", ".join(fl) or "none today"))
+            elif fl is None and guide:
+                warns.append("no focus list for today: nasdaq-scanner scan.py inplay picks the one or two stocks to "
+                             "trade (TJR D4, D29)")
+            if news is not None:
+                if not news.get("trade", True):
+                    later.append("news: a study day (%s): watch and journal, no ticket"
+                                 % ("; ".join(news.get("reasons") or []) or "the guide's news rules"))
+                else:
+                    bl = N.blocked_at(news, hm_now)
+                    if bl:
+                        later.append("news: %s; no new entry inside the blackout" % bl)
+
         # account effects, simulated in order
         cash = acct["cash"]
         total = cash + sum(acct["values"].values())
@@ -599,15 +695,24 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     sc = 10000 if ref < 1 else 100     # US steps: $0.0001 under $1
                     risk_c = int(round(abs(ref - stop) * sc))
                     risk_ps = risk_c / float(sc)
-                    cost_ps = round((float(c.get("fee_pct") or 0) + float(c.get("slippage_pct") or 0)) / 100.0
-                                    * (ref + stop) + 2 * float(c.get("commission_per_share") or 0), 4)
+                    # as models.cost_r counts it: fees both sides, slippage where an order leaves at market (the
+                    # stop-loss; the entry too unless it is a limit), commission both sides
+                    slip_on = stop if typ == "limit" else ref + stop
+                    cost_ps = round(float(c.get("fee_pct") or 0) / 100.0 * (ref + stop)
+                                    + float(c.get("slippage_pct") or 0) / 100.0 * slip_on
+                                    + 2 * float(c.get("commission_per_share") or 0), 4)
                     shares = q if q is not None else ((value or 0) / ref)
                     max_loss = round(shares * (risk_ps + cost_ps), 2)
                     cap = _f(c.get("max_loss_per_trade_usd"))
+                    gcap = (guide.get("caps") or {}).get(plan.get("model"))
+                    if gcap and (not cap or gcap["max_loss"] < cap):
+                        cap, cap_text = gcap["max_loss"], "the guide's %s for this ticket: %s" % (
+                            money(gcap["max_loss"]), gcap["text"])
+                    else:
+                        cap_text = "your %s max loss per trade" % money(cap or 0)
                     if cap and max_loss > cap + CENT:
-                        later.append("loss: %s shares x (%s risk + %.4f costs) a share = %s at the stop, over your "
-                                     "%s max loss per trade" % (_num(shares), _p(risk_ps, ref), cost_ps,
-                                                                money(max_loss), money(cap)))
+                        later.append("loss: %s shares x (%s risk + %.4f costs) a share = %s at the stop, over %s"
+                                     % (_num(shares), _p(risk_ps, ref), cost_ps, money(max_loss), cap_text))
                     min_rr = _f(c.get("min_reward_risk"))
                     if target:
                         if (long and target <= ref + CENT) or (not long and target >= ref - CENT):
@@ -621,13 +726,12 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     elif min_rr:
                         later.append("reward:risk: no target to measure it against (min_reward_risk %s)"
                                      % _num(min_rr))
-            daily = _f(c.get("max_daily_loss_usd"))
             if daily and max_loss is not None:
                 used = loss_today + batch_loss
                 if used + max_loss > daily + CENT:
-                    later.append("daily loss: %s already at risk today plus %s for this one = %s, over your %s "
-                                 "daily loss limit" % (money(used), money(max_loss), money(used + max_loss),
-                                                       money(daily)))
+                    later.append("daily loss: %s already at risk today plus %s for this one = %s, over the day's %s "
+                                 "(%s; TJR D29: the day's tickets share it)"
+                                 % (money(used), money(max_loss), money(used + max_loss), money(daily), daily_why))
             cap_t = int(c.get("max_trades_per_day") or 0)
             if cap_t and len(entries_today) + batch_entries >= cap_t:
                 later.append("trades: %d entries placed today plus %d passed earlier in this batch, your limit "
@@ -665,8 +769,7 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                             % (_p(ref), REF_WORDS.get(ref_from, ref_from), _p(stop),
                                _p(target) if target else "none", _p(risk_ps, ref)))
                 info.append("max loss %s%s, reward:risk %s%s"
-                            % (money(max_loss), (" (limit %s)" % money(c["max_loss_per_trade_usd"]))
-                               if _f(c.get("max_loss_per_trade_usd")) else "",
+                            % (money(max_loss), (" (limit %s)" % money(cap)) if cap else "",
                                ("%.2f" % rr) if rr is not None else "n/a",
                                (" (min %s)" % _num(c["min_reward_risk"])) if _f(c.get("min_reward_risk")) else ""))
             if daily or cap_t:
@@ -806,6 +909,41 @@ def load_prices(pdoc):
     return out, times
 
 
+def guide_rules(orders, cfg, day, journal=None, calendar=None, watchlist=None):
+    """The guide's rules for today's orders: the news verdict, each model's max loss per ticket (the same
+    journal.ticket_risk nasdaq-budget sized it with) and the day's risk cap. None for day.py's own config
+    ("_day_py"): day.py has worked them out already."""
+    if (cfg or {}).get("_day_py"):
+        return None
+    c = dict(DEFAULTS)
+    c.update({k: v for k, v in (cfg or {}).items() if not str(k).startswith("_")})
+    c.setdefault("max_trades_per_week", 3)
+    v = N.verdict(day, N.load(calendar or N.LOCAL), c)
+    doc = JR.load(journal or JR.JOURNAL)
+    caps = {}
+    for o in orders:
+        plan = o.get("plan") if isinstance(o, dict) and isinstance(o.get("plan"), dict) else {}
+        m = plan.get("model")
+        if m in JR.GUIDE_RISK and v.get("trade"):
+            tr = JR.ticket_risk(c, m, doc, v, day, plan.get("bias_size") or 1.0, plan.get("bias_notes"))
+            if m not in caps or tr["max_loss"] < caps[m]["max_loss"]:
+                caps[m] = {"max_loss": tr["max_loss"], "text": JR.risk_parts(tr)}
+    focus = None
+    wl = E.read_json(watchlist or os.path.join(E.WORK, "watchlist.json"), {}) or {}
+    if isinstance(wl, dict) and wl.get("mode") == "inplay" and wl.get("date") == day.isoformat():
+        focus = [str(x).upper() for x in wl.get("focus") or []]
+    learning = dict((m, n) for m, n in JR.LEARNING_WEEK.items() if not JR.gate(doc, m)["open"])
+    today = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == day.isoformat()
+             and (s.get("result") or {}).get("status") in JR.FILLED]
+    week = {"before": JR.week_trades(doc, day), "today": len(today), "cap": int(c.get("max_trades_per_week", 3) or 0),
+            "models": dict((m, JR.week_trades(doc, day, m) + sum(
+                1 for s in doc["setups"] if s.get("ticketed") and s["date"] == day.isoformat() and s["model"] == m
+                and (s.get("result") or {}).get("status") in JR.FILLED)) for m in JR.GUIDE_RISK),
+            "learning": learning}
+    return {"verdict": v, "caps": caps, "daily": JR.daily_cap(c), "week": week, "day": JR.day_state(doc, day),
+            "focus": focus}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Check proposed orders against your limits (nasdaq-risk).")
     w = E.WORK
@@ -818,6 +956,10 @@ def main(argv=None):
     ap.add_argument("--state", default=os.path.join(w, "state", "broker.json"), help="what nasdaq-broker placed today")
     ap.add_argument("--now", help="pretend it is this time: \"2026-12-07 09:36\" (New York) or \"... 16:36 Cairo\"")
     ap.add_argument("--today", help="YYYY-MM-DD (default: today in New York)")
+    ap.add_argument("--journal", default=JR.JOURNAL, help="the setup journal the drawdown ladder reads "
+                    "(default trader-us/journal-models.json)")
+    ap.add_argument("--watchlist", default=os.path.join(w, "watchlist.json"),
+                    help="today's focus stocks (nasdaq-scanner scan.py inplay)")
     ap.add_argument("--out", default=os.path.join(w, "state", "risk.json"), help="where the verdicts are recorded")
     ap.add_argument("--no-write", action="store_true", help="do not record the verdicts")
     ap.add_argument("--json", action="store_true")
@@ -838,7 +980,9 @@ def main(argv=None):
         edoc = read_json(a.earnings, "earnings dates", required=False) or {}
         earnings = {str(k).upper(): v for k, v in (edoc.get("earnings", edoc) if isinstance(edoc, dict) else {}).items()
                     if isinstance(v, str)}
-        res = check(orders, cfg, portfolio, prices, state, a.today, now, times, earnings)
+        day = datetime.date.fromisoformat(a.today) if a.today else to_local(now).date()
+        guide = guide_rules(orders, cfg, day, a.journal, watchlist=a.watchlist)
+        res = check(orders, cfg, portfolio, prices, state, a.today, now, times, earnings, guide)
         if pdoc.get("as_of"):
             res["prices_as_of"] = pdoc["as_of"]
         if not a.no_write:

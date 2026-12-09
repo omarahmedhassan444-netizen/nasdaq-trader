@@ -10,9 +10,10 @@ PACK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))      # .../na
 ROOT = PACK                                                             # the repository is the pack
 FIX = os.path.join(PACK, "tests", "fixtures")
 DAY = os.path.join(FIX, "day")           # 2026-12-07: 5-minute and daily bars for five NASDAQ stocks
+DAY1M = os.path.join(FIX, "day1m")       # 2026-12-07: 1-minute, 5-minute, extended-hours and daily bars, 4 stocks
 SKILLS = ["nasdaq-data", "nasdaq-scanner", "nasdaq-news", "nasdaq-entry", "nasdaq-exit", "nasdaq-timemachine",
           "nasdaq-budget", "nasdaq-risk", "nasdaq-broker", "nasdaq-alerts", "nasdaq-analyst", "nasdaq-insiders",
-          "nasdaq-playbook"]
+          "nasdaq-playbook", "nasdaq-journal"]
 
 _WORK = tempfile.mkdtemp(prefix="nasdaq-tests-")
 os.environ["NASDAQ_TRADER_DIR"] = _WORK      # nothing a test runs touches the user's trader-us/

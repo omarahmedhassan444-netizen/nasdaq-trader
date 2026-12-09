@@ -1,4 +1,4 @@
-"""The NASDAQ pack's shape and its safety rules: thirteen skills, the plugin, no order code, Python 3.8."""
+"""The NASDAQ pack's shape and its safety rules: fourteen skills, the plugin, no order code, Python 3.8."""
 
 import ast
 import importlib.util
@@ -41,9 +41,10 @@ def tools():
 
 
 class Pack(unittest.TestCase):
-    def test_thirteen_skill_folders(self):
+    def test_fourteen_skill_folders(self):
         found = sorted(d for d in os.listdir(PACK) if os.path.isfile(os.path.join(PACK, d, "SKILL.md")))
         self.assertEqual(found, sorted(SKILLS))
+        self.assertEqual(len(found), 14)
 
     def test_frontmatter_name_and_description(self):
         for s in SKILLS:
@@ -73,13 +74,33 @@ class Pack(unittest.TestCase):
                 self.assertIn(line, low, "%s: %s" % (s, line))
 
     def test_the_backtest_result_is_stated(self):
-        # the rule lost money in its backtest; the pack says so where the user meets it
-        for s in ("nasdaq-data", "nasdaq-scanner"):
-            with open(os.path.join(PACK, s, "SKILL.md"), encoding="utf-8") as fh:
+        # the models show no edge in their backtest: few setups fill with the heads-up; the pack says so plainly
+        def read(*rel):
+            with open(os.path.join(PACK, *rel), encoding="utf-8") as fh:
+                return " ".join(fh.read().split())
+        data = read("nasdaq-data", "SKILL.md")
+        for line in ("61 passed every rule", "only 3 filled", "14 sent, 0 filled", "no evidence of an edge"):
+            self.assertIn(line, data)
+        readme = read("README.md")
+        for line in ("There is no evidence of an edge.", "**14 sent**", "**0 filled**", "lost 9.6R"):
+            self.assertIn(line, readme)
+        self.assertIn("3 filled with the 5-minute heads-up", read("nasdaq-data", "app-skill.md"))
+        for s in ORDER_PATH:
+            self.assertIn("too few filled trades in their backtest to show an edge", read(s, "SKILL.md"), s)
+
+    def test_the_guide_is_the_only_method(self):
+        # the opening-range breakout and its buy stop are gone: every entry is one of the four models' limits
+        for s in SKILLS:
+            _, text = frontmatter(os.path.join(PACK, s, "SKILL.md"))
+            for old in ("BUY STOP", "buy stop", "--engine", "backtest.py", "paper.py", "opening-range rule"):
+                self.assertNotIn(old, text, "%s: %s" % (s, old))
+        for f in ("README.md", os.path.join("nasdaq-data", "app-skill.md")):
+            with open(os.path.join(PACK, f), encoding="utf-8") as fh:
                 text = fh.read()
-            self.assertRegex(text, r"0\.06\d?R", s)
-        with open(os.path.join(PACK, "README.md"), encoding="utf-8") as fh:
-            self.assertIn("-0.063R", fh.read())
+            for old in ("buy stop", "--engine", "backtest.py", "paper.py", "opening-range rule"):
+                self.assertNotIn(old, text, "%s: %s" % (f, old))
+        for gone in ("backtest.py", "paper.py"):
+            self.assertFalse(os.path.exists(os.path.join(PACK, "nasdaq-data", gone)), gone)
 
     def test_plugin_manifest(self):
         with open(os.path.join(PACK, ".claude-plugin", "plugin.json")) as fh:
@@ -143,9 +164,9 @@ class Pack(unittest.TestCase):
 
     def test_only_stdlib_and_websocket(self):
         allowed_third_party = {"websocket"}
-        local = {"us_data", "rule", "pool", "paper", "entry", "exit", "timemachine", "size", "check", "ticket",
-                 "alerts", "scan", "news", "facts", "insiders", "backtest", "day", "update",
-                 "ict", "bias", "models", "newsday", "journal", "playbook"}
+        local = {"us_data", "rule", "pool", "entry", "exit", "timemachine", "size", "check", "ticket",
+                 "alerts", "scan", "news", "facts", "insiders", "day", "update", "stock", "modeltest",
+                 "ict", "bias", "models", "newsday", "journal", "playbook", "tradelog"}
         import sys
         std = set(getattr(sys, "stdlib_module_names", ())) or None
         for s, f, path in tools():
@@ -221,7 +242,7 @@ class AppSkill(unittest.TestCase):
         with zipfile.ZipFile(path) as z:
             cls.files = {n: z.read(n).decode("utf-8", "replace") for n in z.namelist()}
 
-    def test_one_skill_md_at_the_top_and_thirteen_guides(self):
+    def test_one_skill_md_at_the_top_and_fourteen_guides(self):
         skill_mds = [n for n in self.files if n.endswith("SKILL.md")]
         self.assertEqual(skill_mds, ["nasdaq-trader/SKILL.md"])
         guides = sorted(n.split("/")[1] for n in self.files if n.endswith("/GUIDE.md"))

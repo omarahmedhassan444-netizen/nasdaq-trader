@@ -1,43 +1,28 @@
-#!/usr/bin/env python3
-"""The trading rule, in one place: Stocks in Play opening-range breakout (long only).
+"""The stocks in play, in one place: which US stocks the guide's four setups watch today.
 
-day.py trades it, backtest.py replays it, paper.py journals it and nasdaq-entry and
-nasdaq-timemachine read it, all through these functions, so the rule you test is the rule
-you trade.
+day.py, modeltest.py and nasdaq-scanner pick them through these functions, so the stocks you
+test are the stocks you trade. This file does not trade anything: the only setups this pack
+trades are the study guide's (models.py: ICT 2022, TJR, Werlein, Powell 10 AM).
 
-  1. The pool: NASDAQ stocks over min_price ($5) with min_dollar_volume ($20 million a day
+  1. The pool: US common stocks over min_price ($5) with min_dollar_volume ($20 million a day
      over 20 days) and a 14-day ATR of at least $0.50.
-  All times here are New York (the market's clock); the tools print them in Cairo time
-  (New York + 7 hours, + 6 in a few weeks of spring and autumn).
-  2. In play: the opening range is the first range_minutes (5: the 09:30 bar, 16:30 Cairo). Its relative
-     volume (RVOL) is that bar's volume over its average on the last 14 sessions (the same
-     Cboe feed both sides, so the ratio is fair). Candidates need RVOL >= min_rvol (1.0) and
-     a green range (close above the open). The top_n (20) by RVOL are in play.
-  3. Entry: a BUY STOP one cent over the range high, placed when the range closes (09:35,
-     16:35 Cairo).
-     You place it before the move, so nothing comes late.
-  4. Stop: one cent under the range low (stop_rule "low"), or entry - K x ATR ("atr:K").
-  5. Target: entry + target_r x risk (3R), or "close" for none.
-  6. Flat by 15:50 ET = 22:50 Cairo (an early-close day: 12:50 ET = 19:50 Cairo), win or
-     lose. An unfilled buy stop is cancelled at no_entries_after (15:30 ET = 22:30 Cairo).
+  2. In play: the opening range is the first range_minutes (5: the 09:30 bar, 16:30 Cairo). Its
+     relative volume (RVOL) is that bar's volume over its average on the last 14 sessions (the
+     same feed both sides, so the ratio is fair): the stocks the market trades hardest today
+     (TJR D25: the highest odds are at the open). pool.watchlist keeps the highest, green or red
+     (a red opening range is often the raid the models buy: ICT's Judas swing).
 
-What the backtest says (300 most traded NASDAQ stocks, 2026, after 0.05% a side): this rule
-lost 0.063R a trade with the worst-case fill and 0.054R on bar closes (5-minute bars, 64
-sessions from 2026-09-08 to 2026-12-07, 887 filled trades for the top 20). No
-variant tested had an edge after costs. So day.py keeps it on paper until the paper journal
-shows otherwise (require_paper_edge). Not financial advice.
+All times here are New York (the market's clock); the tools print them in Cairo time
+(New York + 7 hours, + 6 in a few weeks of spring and autumn). Not financial advice.
 """
 
 import datetime
-import math
 import statistics
 
 import us_data as U
 
-DEFAULTS = {"range_minutes": 5, "min_rvol": 1.0, "top_n": 20, "stop_rule": "low", "target_r": 3.0,
-            "min_price": 5.0, "min_dollar_volume": 20e6, "min_atr": 0.5, "rvol_days": 14,
-            "no_entries_before": "09:35", "no_entries_after": "15:30", "flat_by": "15:50",
-            "fee_pct": 0.003, "slippage_pct": 0.05}
+DEFAULTS = {"range_minutes": 5, "min_rvol": 1.0, "top_n": 20, "min_price": 5.0, "min_dollar_volume": 20e6,
+            "min_atr": 0.5, "rvol_days": 14}
 STEP = 5                     # minutes a bar
 SESSION_BARS = 78            # 09:30 to 16:00 in 5-minute bars
 MIN_HISTORY = 10             # sessions of first-bar volume needed for an RVOL
@@ -59,8 +44,6 @@ def settings(cfg=None, **over):
     s["range_minutes"] = int(s["range_minutes"])
     if s["range_minutes"] <= 0 or s["range_minutes"] % STEP:
         raise RuleError("range_minutes must be a multiple of 5 (5, 15, 30)")
-    tr = s["target_r"]
-    s["target_r"] = None if tr in (None, "close", "none", 0) else float(str(tr).rstrip("Rr"))
     return s
 
 
@@ -72,16 +55,6 @@ def hhmm(text):
 def tick(price):
     """US stocks quote in cents over $1, in hundredths of a cent under $1."""
     return 0.0001 if price < 1 else 0.01
-
-
-def up_tick(x):
-    t = tick(x)
-    return round(math.ceil(round(x / t, 6)) * t, 4)
-
-
-def down_tick(x):
-    t = tick(x)
-    return round(math.floor(round(x / t, 6)) * t, 4)
 
 
 def shift_for_close(day, t, cal=None):
@@ -221,109 +194,3 @@ def in_play(cands, st):
     ok = [c for c in cands if c and not c["why_not"]]
     ok.sort(key=lambda c: (-c["rvol"], c["symbol"]))
     return ok[:int(st["top_n"])]
-
-
-def levels(c, st):
-    """Entry, stop and target for a candidate. Raises RuleError when there is no room."""
-    orr = c["range"]
-    entry = up_tick(orr["high"] + tick(orr["high"]))
-    rule = str(st["stop_rule"])
-    if rule == "low":
-        stop = down_tick(orr["low"] - tick(orr["low"]))
-        label = "one cent under the opening-range low"
-    elif rule.startswith("atr:"):
-        k = float(rule[4:])
-        if not c.get("atr"):
-            raise RuleError("an atr stop needs the 14-day ATR")
-        stop = down_tick(entry - k * c["atr"])
-        label = "%g x the 14-day ATR ($%.2f) under the entry" % (k, c["atr"])
-    else:
-        raise RuleError("stop_rule is low or atr:K, not %r" % rule)
-    risk = round(entry - stop, 4)
-    if risk <= 0:
-        raise RuleError("no room between the entry and the stop")
-    target = up_tick(entry + st["target_r"] * risk) if st["target_r"] else None
-    return {"entry": entry, "stop": stop, "target": target, "risk": risk, "stop_label": label,
-            "target_r": st["target_r"], "risk_pct": round(risk / entry * 100, 3)}
-
-
-# ---------------------------------------------------------------- the outcome
-
-def simulate(row, start, lv, flat_slot, cost_pct=0.0, ambiguous="worst"):
-    """The trade on one session's bars. The buy stop is live from bar `start` through the last bar that
-    closes by no_entries_after; then the position runs to `flat_slot`'s close at the latest.
-    -> {"status", "fill", "exit", "R", "pct", "fill_slot", "exit_slot"}
-
-    status: "no fill", "win" (target), "loss" (stop), "flat" (out at flat_by). On a session still in
-    progress (row shorter than the day) it can also be "pending" (the buy stop is still waiting) or
-    "open" (filled, no exit yet: exit and R are at the last close, not taken).
-
-    Conservative fills: a bar that opens over the entry fills at its open (a gap costs you); a bar that
-    reaches both the stop and the target counts the stop; a bar that opens under the stop exits at its open.
-    The fill bar: 5-minute bars cannot say whether its low came before or after the fill. "worst" counts
-    the stop whenever the bar reaches it; "close" only when the bar also closes at or under it. The truth
-    is in between (a 1-minute check on 17 sessions put it closer to "close")."""
-    entry, stop, target = lv["entry"], lv["stop"], lv.get("target")
-    last_entry = min(lv.get("last_entry_slot", flat_slot), flat_slot)
-    end = len(row) - 1
-    fill, k = None, None
-    for i in range(start, min(last_entry, end) + 1):
-        b = row[i]
-        if b["h"] >= entry:
-            fill, k = max(entry, b["o"]), i
-            break
-    if fill is None:
-        return {"status": "no fill" if end >= last_entry else "pending", "R": 0.0, "pct": 0.0, "fill": None,
-                "exit": None, "fill_slot": None, "exit_slot": None}
-    out, why, j = None, None, None
-    for i in range(k, min(flat_slot, end) + 1):
-        b = row[i]
-        hit = b["l"] <= stop
-        if hit and i == k and fill > b["o"] and ambiguous == "close":
-            hit = b["c"] <= stop
-        if hit:
-            out, why, j = (min(stop, b["o"]) if i > k else stop), "loss", i
-            break
-        if target is not None and b["h"] >= target:
-            out, why, j = max(target, b["o"]) if i > k else target, "win", i
-            break
-    if out is None:
-        if end >= flat_slot:
-            out, why, j = row[flat_slot]["c"], "flat", flat_slot
-        else:
-            out, why, j = row[end]["c"], "open", None
-    cost = fill * cost_pct / 100.0 * 2
-    gross = out - fill
-    return {"status": why, "fill": round(fill, 4), "exit": round(out, 4), "fill_slot": k, "exit_slot": j,
-            "R": round((gross - cost) / (entry - stop), 3), "pct": round((gross - cost) / fill * 100, 3)}
-
-
-def closed_row(slots, upto):
-    """{slot: bar} -> [bar] for slots 0..upto (closed bars only), gaps filled flat. None without bar 0."""
-    if 0 not in slots:
-        return None
-    row = []
-    for i in range(upto + 1):
-        b = slots.get(i)
-        if b is None:
-            pc = row[-1]["c"]
-            b = {"t": None, "o": pc, "h": pc, "l": pc, "c": pc, "v": 0, "filled": True}
-        row.append(b)
-    return row
-
-
-def slots_for(day, st, cal=None):
-    """(first entry slot, last entry slot, flat slot) for a day: bars are 5 minutes from 09:30."""
-    n = st["range_minutes"] // STEP
-    before = shift_for_close(day, hhmm(st["no_entries_before"]), cal)
-    after = shift_for_close(day, hhmm(st["no_entries_after"]), cal)
-    flat = shift_for_close(day, hhmm(st["flat_by"]), cal)
-    first = max(n, (U.minutes_of(before) - 570) // STEP)
-    last = (U.minutes_of(after) - 570) // STEP - 1          # the bar that closes at no_entries_after
-    flat_slot = (U.minutes_of(flat) - 570) // STEP - 1      # the bar that closes at flat_by
-    return first, last, flat_slot
-
-
-def slot_time(day, slot):
-    """The ET time the bar in `slot` closes."""
-    return datetime.datetime.combine(day, U.REG_OPEN) + datetime.timedelta(minutes=STEP * (slot + 1))

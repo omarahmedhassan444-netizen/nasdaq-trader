@@ -6,9 +6,10 @@ description: >-
   anything about the US stock market or a US stock: is the market open, can I
   trade today (news days), what is in play, the study guide's setups (ICT
   2022, TJR, Werlein, Powell) and its rules, an entry, stop and target for a
-  ticker, the odds from history, position size, a risk check, an order ticket
-  to type into a broker by hand, news, SEC filings, insider buying, earnings,
-  the backtests, the journal and phone alerts. Real-time TradingView data and
+  ticker, the models replayed on its past sessions, position size at the
+  guide's risk, a risk check, an order ticket to type into a broker by hand,
+  the trade log, news, SEC filings, insider buying, earnings, the backtest,
+  the journal and phone alerts. Real-time TradingView data and
   SEC EDGAR. Paper trading by default; it never places an order, never
   connects to a broker and never asks for a login.
 license: MIT
@@ -16,7 +17,7 @@ license: MIT
 
 # NASDAQ Trader
 
-Thirteen tools in one skill, for day trading US stocks from Egypt. Each tool
+Fourteen tools in one skill, for day trading US stocks from Egypt. Each tool
 has its own guide in this folder: read the guide before you run its tool.
 
 ## First, in every conversation
@@ -41,7 +42,9 @@ Every command in the guides runs from `~/nasdaq-trader`.
 
 - **Network.** The tools need `data.tradingview.com`,
   `scanner.tradingview.com`, `news-headlines.tradingview.com`, `www.sec.gov`
-  and `data.sec.gov` (and `ntfy.sh` for phone alerts). If one is blocked, name
+  and `data.sec.gov`; the news calendar `nfs.faireconomy.media` or
+  `economic-calendar.tradingview.com`, the halts `www.nasdaqtrader.com`, and
+  `ntfy.sh` for phone alerts. If one is blocked, name
   the host and stop: in the Claude app the user allows these domains for code
   execution in Settings, under Capabilities. Do not retry in a loop.
 - **The user's numbers.** A conversation in the Claude app starts with the
@@ -50,7 +53,9 @@ Every command in the guides runs from `~/nasdaq-trader`.
   or in what you remember about them), write them into `trader-us/config.json`
   (`budget`, `max_loss_per_trade_usd`, `max_daily_loss_usd`) before any size
   or risk check. Otherwise say that the example numbers are in use. Never set
-  `"paper": false` on your own.
+  `"paper": false` on your own. The guide's risk caps each ticket under the
+  user's own max loss (ICT 1% of the budget, TJR 3%, Werlein 2%, Powell 1%) and
+  a day at 3%; `"guide_risk": false` turns that off, only if the user asks.
 
 ## Which guide
 
@@ -59,22 +64,24 @@ The guides are in this skill's folder, next to this SKILL.md.
 | The user asks | Read |
 | --- | --- |
 | is the market open, the clock, set an alert, phone alerts | `nasdaq-alerts/GUIDE.md` |
-| what is in play, pre-market movers, today's picks | `nasdaq-scanner/GUIDE.md` |
-| an entry for one stock, a watchlist | `nasdaq-entry/GUIDE.md` |
-| the stop and the target | `nasdaq-exit/GUIDE.md` |
-| the odds from history, replay a setup | `nasdaq-timemachine/GUIDE.md` |
+| what is in play, pre-market movers, today's focus, a stock's daily bias | `nasdaq-scanner/GUIDE.md` |
+| the guide's setups on one stock now, a watchlist | `nasdaq-entry/GUIDE.md` |
+| the stop, TP1, the target and managing the trade | `nasdaq-exit/GUIDE.md` |
+| the models on a stock's past sessions, the weekend review | `nasdaq-timemachine/GUIDE.md` |
 | how many shares | `nasdaq-budget/GUIDE.md` |
 | the risk check (limits, T+1, PDT, earnings) | `nasdaq-risk/GUIDE.md` |
 | the ticket, yes or no to it, log a fill, flatten | `nasdaq-broker/GUIDE.md` |
+| log a closed trade, my win rate, average R, the week | `nasdaq-journal/GUIDE.md` |
 | news and SEC filings | `nasdaq-news/GUIDE.md` |
 | earnings and fundamentals | `nasdaq-analyst/GUIDE.md` |
 | insider buying and selling | `nasdaq-insiders/GUIDE.md` |
-| start my day, status, charts, quotes, news days, the journal, the backtests, the gates | `nasdaq-data/GUIDE.md` |
+| start my day, status, charts, quotes, news days, the setup journal, the backtest, the gates | `nasdaq-data/GUIDE.md` |
 | can I trade today, the guide's rules, the checklist, ICT / TJR / Werlein / Powell | `nasdaq-playbook/GUIDE.md` |
 
-A guide that says `/nasdaq-entry MGNI` means: follow `nasdaq-entry/GUIDE.md`
-for MGNI. One stock from idea to ticket goes entry, exit, timemachine,
-budget, risk, broker, in that order.
+A guide that says `/nasdaq-entry NET` means: follow `nasdaq-entry/GUIDE.md`
+for NET. One stock from idea to ticket goes entry, exit, budget, risk,
+broker, in that order (timemachine to study it first); a closed trade goes
+to the journal.
 
 ## The whole trading day
 
@@ -82,11 +89,13 @@ budget, risk, broker, in that order.
 before the open until the close (about seven hours). A conversation in the
 Claude app cannot keep it running: for the full live day the user runs it on
 their own computer (`README.md`, "Install"). Here, run the tools one at a time:
-`nasdaq-playbook/playbook.py today` and `status` before the open,
-`nasdaq-scanner/scan.py sip` at 16:35 Cairo (15:35 in the 6-hour weeks), then
-the steps above for the pick the user chooses. Files
-in a Claude app conversation do not carry over to the next one: the paper
-journal that unlocks real money is the one kept by `day.py` on the computer.
+`nasdaq-playbook/playbook.py today`, `status` and `nasdaq-scanner/scan.py
+premarket` before the open, `nasdaq-scanner/scan.py inplay` at 16:35 Cairo
+(15:35 in the 6-hour weeks) for the stocks in play and the 1-2 FOCUS stocks,
+then `nasdaq-entry/entry.py watch` on the focus and the steps above for a
+setup that passes. Files in a Claude app conversation do not carry over to
+the next one: the journal that opens a model's edge gate is the one kept by
+`day.py` on the computer.
 
 ## Rules every answer keeps
 
@@ -96,19 +105,20 @@ journal that unlocks real money is the one kept by `day.py` on the computer.
   New York time unless it ends in "Cairo": `--now "2026-12-09 16:40 Cairo"`.
 - **State the data delay** the tools report, and tell the user to check the
   live price in their broker app before acting.
-- **Paper by default.** The opening-range rule lost money after costs in its
-  backtest (about -0.06R a trade) and the guide's four models have too few
-  trades to show an edge, so every ticket is PAPER until its own journal
-  shows one (`journal.py gate`, `paper.py gate`). Going live is the user's
-  own decision, in their own config. Not financial advice.
-- **Study days.** FOMC, CPI, PPI and NFP days are study days: setups, no
-  tickets (`nasdaq-data/newsday.py`).
+- **Paper by default.** The guide's four models have too few filled trades
+  to show an edge (13 sessions of 300 stocks: 61 setups passed every rule,
+  3 filled with the 5-minute heads-up), so every model's tickets are PAPER
+  until its own journal shows one (`nasdaq-data/journal.py gate`). Going live
+  is the user's own decision, in their own config. Not financial advice.
+- **Study days.** CPI, PPI, NFP and FOMC days, the day before CPI, PPI and
+  NFP, NFP week after Wednesday, bank holidays and blank-calendar days are
+  study days: setups, no tickets (`nasdaq-data/newsday.py`).
 - **Nothing here places an order.** Never connect to a broker, never ask for
   logins, passwords, PINs, card or account details. Every order is a ticket
   the user types in by hand, only after `nasdaq-risk` passed that exact order
   today and the user said an explicit yes to that one ticket.
 - **The 5-minute rule.** Every action gets a warning at least 5 minutes before
-  the user has to act. A trigger without one is LATE: skip it. Never shorten
-  the warning.
+  the user has to act. A setup without one is LATE: skip it, never chase.
+  Never shorten the warning.
 - No options, margin borrowing, short selling or leverage. Flat by 22:50
   Cairo (15:50 ET): nothing is held overnight.

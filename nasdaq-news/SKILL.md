@@ -93,20 +93,22 @@ sets `sec_user_agent`).
 ## Safety
 
 - Not financial advice. This is software that reads public data and does arithmetic. A PASS is a
-  rules check, not a recommendation. Most people who day trade lose money, and the rule day.py
-  trades lost money after costs in its backtest (-0.06R a trade).
-- Paper trading by default (`"paper": true`), and the edge gate (`"require_paper_edge": true`) keeps
-  every ticket paper until the paper journal shows an edge. Going live is the user's own decision,
+  rules check, not a recommendation. Most people who day trade lose money, and the guide's four
+  models have too few filled trades in their backtest to show an edge: most of their setups never
+  fill with the 5-minute heads-up.
+- Paper trading by default (`"paper": true`), and each model's edge gate (`"require_paper_edge": true`)
+  keeps its tickets paper until its own journal shows an edge. Going live is the user's own decision,
   in their own config.
 - Nothing in this pack places an order or connects to a broker. Every order is a ticket the user
   enters by hand, and only after nasdaq-risk passed that exact order today and the user said an
   explicit yes to that one ticket in the chat. Never ask for logins, passwords, PINs, card or
   account details.
 - Prices are TradingView's real-time US feed (Cboe One); if TradingView reports a delay, the tools
-  say "N min late". Tell the user to check the live quote in their broker app before acting: a buy
-  stop becomes a market order and can fill above its price in a fast move.
+  say "N min late". Tell the user to check the live quote in their broker app before acting: a
+  limit fills at its price or better, or not at all; a stop-loss can fill below its price in a
+  fast move or a gap.
 - The 5-minute rule: every action gets a warning at least 5 minutes before the user has to act. A
-  trigger that came without one is LATE: skip it. Never shorten the warning.
+  setup that came without one is LATE: skip it, never chase. Never shorten the warning.
 - No options, margin borrowing, short selling or leverage. US rules the risk check keeps: T+1
   settlement (a cash account buys only with settled cash), the PDT rule while the user's broker
   still applies it, and no day trade on an earnings day.

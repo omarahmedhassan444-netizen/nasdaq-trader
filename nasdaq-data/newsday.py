@@ -17,7 +17,7 @@ The rules, each named where it comes from:
     Powell skips the AM session on FOMC days. These days are STUDY days: the tool still finds
     and journals the setups (TJR D48: mock-trade banned days), it prints no ticket.
   - NFP week: trade Monday to Wednesday only (ICT Ep36, Ep37: finish by Wednesday); never the day
-    before the jobs report (Powell).
+    before the jobs report, CPI or PPI (Powell's third no-trade red flag: pre-CPI/PPI/NFP).
   - Other Red/Orange releases during the session: no new entry from 5 minutes before to
     news_wait_min (30) after (TJR D19: wait 15-30 minutes; skip if huge wicks), at half size
     (TJR D39: de-risk 0.5x on news days). FOMC minutes at 14:00: the same window.
@@ -25,10 +25,10 @@ The rules, each named where it comes from:
     (TJR D38: a strict ban, even in forex).
   - The day before a holiday: half size (TJR D38); a Friday before a Monday holiday: the AM
     session only (ICT Ep35: trade Friday AM only, take Monday off). An early close: AM only.
-  - A blank day (no Red/Orange US event): ICT skips it (Ep40: killzones only on news days;
-    Caleb in Ep39: full size only on Medium/High news days). For stocks, a stock with its own
-    catalyst (earnings, news, a gap on volume) is its own news: blank days trade those only, at
-    half size. A blank Monday is a No-News Monday: close the laptop (Powell).
+  - A blank day (no Red/Orange US event): no trading, a study day (ICT checklist 2: skip blank-calendar
+    days; Ep40: trade the killzones strictly on news-driver days; Caleb in Ep39: full size only on
+    Medium/High news days). A blank Monday is a No-News Monday: close the laptop (Powell).
+    "blank_day": "catalyst" in the config instead trades stocks with their own catalyst at half size.
 Not financial advice.
 """
 
@@ -50,7 +50,7 @@ TV_URL = "https://economic-calendar.tradingview.com/events?from=%s&to=%s&countri
 BANNED = ("CPI", "PPI", "NFP", "FOMC")
 WORDS = {"CPI": "CPI (inflation)", "PPI": "PPI (producer prices)", "NFP": "the jobs report (NFP)",
          "FOMC": "the FOMC rate decision"}
-DEFAULTS = {"news_wait_min": 30, "blank_day": "catalyst", "no_news_monday": "skip", "min_size": 0.25}
+DEFAULTS = {"news_wait_min": 30, "blank_day": "skip", "no_news_monday": "skip", "min_size": 0.25}
 
 
 class NewsError(Exception):
@@ -186,6 +186,17 @@ def refresh(path=LOCAL, now_utc=None, http=None):
     return source, errors
 
 
+def ensure(day, now_utc=None, path=LOCAL, http=None):
+    """Refresh the live calendar when it does not cover `day` yet (a live tool's first read of the day).
+    -> the errors, if any (never raises: the shipped dates still apply)"""
+    if _covered(load(path), day):
+        return []
+    try:
+        return refresh(path, now_utc, http)[1]
+    except Exception as e:                 # a calendar that cannot be read must not stop the tool
+        return ["the economic calendar: %s" % e]
+
+
 def load(path=LOCAL, static=STATIC):
     """The calendar the rules read: the shipped banned releases plus the live file.
     -> {"events": [...], "covered": [(first, last)], "source"}"""
@@ -315,6 +326,12 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
             v["cautions"].append("Wednesday of NFP week: ICT's last trading day this week (Ep36)")
     elif nfp and day == nfp and "NFP" not in kinds:
         no("the jobs report day (assumed: the first Friday; TJR D19, ICT Ep37)")
+    nxt_day = U.add_trading_days(day, 1, cal)
+    for k in ("CPI", "PPI"):
+        e = [x for x in events if x["kind"] == k and x["date"] == nxt_day.isoformat()]
+        if e and k not in kinds:
+            no("the day before %s (%s %s): Powell's red flag (pre-CPI/PPI/NFP), no trading" % (
+                WORDS[k], nxt_day.strftime("%a %Y-%m-%d"), _at(nxt_day, e[0]["time"] or "08:30")))
 
     bh = bank_holidays(day.year).get(day)
     if bh:
@@ -375,7 +392,7 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
         if day.weekday() == 0 and cfg["no_news_monday"] == "skip":
             no("No-News Monday: no Red/Orange US event today; Powell closes the laptop")
         elif cfg["blank_day"] == "skip":
-            no("a blank day (no Red/Orange US event): ICT skips it (Ep40)")
+            no("a blank day (no Red/Orange US event): ICT skips it (checklist 2, Ep40: killzones only on news days)")
         elif cfg["blank_day"] == "catalyst":
             v["catalyst_only"] = True
             half("a blank day (no Red/Orange US event): only stocks with their own catalyst, half size "

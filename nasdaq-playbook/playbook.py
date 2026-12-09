@@ -39,9 +39,9 @@ CHECKLIST = [
     "Daily swings, equal highs/lows, unfilled FVGs, breakers; daily order blocks with their 4 levels.",
     "The week's opening gap kept all week.",
     "3-day context (Daily Rebalance, Purge and Revert), outside day/consolidation, mid-range chop, the Rattlesnake Rule.",
-    "Overnight exhaustion skips the AM; a run before 07:00 ET means a deeper pullback and 09:30 SMT.",
-    "The opens marked: the pre-market open (the stock's midnight), 08:30 and the bellwether.",
-    "Session pools: pre-market high/low, swings before 09:30, equal highs/lows, Three Drives, 15m parent FVGs.",
+    "Overnight exhaustion skips the AM; a run before {07:00} means a deeper pullback and SMT at {09:30}.",
+    "The opens marked: the {04:00} pre-market open (the stock's midnight), the {08:30} open and the bellwether.",
+    "Session pools: pre-market high/low, swings before {09:30}, equal highs/lows, Three Drives, 15m parent FVGs.",
     "SMT: the stock against its index (QQQ or SPY).",
     "Killzones and news rules; never FOMC/NFP live while learning.",
     "The two triggers (a liquidity raid, an old FVG) and the PM variants.",
@@ -84,18 +84,24 @@ def cmd_today(a):
     print("  %-42s %s" % ("no new entries after", U.et_clock(st["no_entries_after"], day)))
     print("  %-42s %s" % ("flat by", U.et_clock(st["flat_by"], day)))
     j = JR.load()
-    lad = JR.ladder(j)
-    ml = float(cfg.get("max_loss_per_trade_usd") or 0)
+    lad = JR.ladder(j, day)
     print("")
-    if ml:
-        f = lad["factor"] * (v["size"] if v["trade"] else 1.0)
-        print("Risk a trade: %s x%g = %s (%s)." % (U.money(ml), round(f, 3), U.money(ml * f), lad["why"]))
-        bud = float(cfg.get("budget") or 0)
-        if bud:
-            print("Your max loss is %.1f%% of your %s budget (ICT: 1%% max, 0.25-0.5%% while learning; TJR 1-3%%; "
-                  "Werlein 1-2%%)." % (100 * ml / bud, U.money(bud)))
-    print("Caps: %s filled trade(s) a day, %s tickets at most, two losses end the day, 3 minutes between trades, "
-          "the PM on paper when the AM won." % (cfg.get("trades_per_day") or 1, cfg.get("max_trades_per_day") or 3))
+    print("Drawdown ladder (ICT Ep41): x%g, %s." % (lad["factor"], lad["why"]))
+    if v["trade"] and (cfg.get("max_loss_per_trade_usd") or cfg.get("budget")):
+        print("Risk a ticket today (the guide's, as day.py and nasdaq-budget set it; a long against the daily bias "
+              "gets no ticket, or half of it with models_settings \"counter_trend\": \"half\"):")
+        for m in M.MODELS:
+            tr = JR.ticket_risk(cfg, m, j, v, day)
+            print("  %-22s %s%s" % (M.NAMES[m], JR.risk_text(tr), "" if tr["real"] else ", paper"))
+        dc, dwhy = JR.daily_cap(cfg)
+        if dc:
+            print("  %-22s %s (%s); the day's tickets share it (TJR D29)" % ("the whole day", U.money(dc), dwhy))
+        if cfg.get("guide_risk", True):
+            print("  \"guide_risk\": false in your config starts every ticket from your max_loss_per_trade_usd.")
+    print("Caps: %s filled trade(s) a day, %s tickets at most, %s a week, two losses end the day, 3 minutes between "
+          "trades, the PM on paper when the AM won, 1-2 focus stocks (TJR D29)." % (
+              cfg.get("trades_per_day") or 1, cfg.get("max_trades_per_day") or 3,
+              cfg.get("max_trades_per_week", 3) or "no cap on trades"))
     return 0
 
 
@@ -104,14 +110,15 @@ def cmd_checklist(a):
     cfg = U.read_config(fallback=True)[0] or {}
     v = N.verdict(day, N.load(N.LOCAL), cfg)
     auto = {2: ("TRADE day" if v["trade"] else "STUDY day") + ("; " + "; ".join(v["reasons"]) if v["reasons"] else ""),
-            11: "blackouts: " + (", ".join("%s-%s" % (U.cairo_hm(x, day), U.cairo_hm(y, day))
-                                           for x, y, _ in v["blackouts"]) or "none") + " (Cairo)",
+            11: "blackouts: " + (", ".join("%s to %s" % (U.et_clock(x, day), U.et_clock(y, day))
+                                           for x, y, _ in v["blackouts"]) or "none"),
             16: "day.py sizes each ticket to your max loss and attaches the stop",
             17: "day.py enforces the ladder and the caps",
             20: "day.py journals every setup after the close (journal.py week)"}
     print("ICT's 20-item checklist for %s (the tool's answer where it has one):" % day.strftime("%a %Y-%m-%d"))
     for k, item in enumerate(CHECKLIST, 1):
-        print("%2d. [ ] %s" % (k, item))
+        # the guide's New York times, as you read them: "{08:30}" -> "15:30 Cairo (08:30 ET)" on that day
+        print("%2d. [ ] %s" % (k, re.sub(r"\{(\d\d:\d\d)\}", lambda m: U.et_clock(m.group(1), day), item)))
         if k in auto:
             print("        tool: %s" % auto[k])
     print("")

@@ -1,14 +1,17 @@
 # NASDAQ Trader
 
-13 Claude skills for day trading US stocks from Egypt: every day-tradable
+14 Claude skills for day trading US stocks from Egypt: every day-tradable
 stock on NASDAQ, NYSE, NYSE American and Cboe, watched live for the study
 guide's four setups (ICT 2022 Mentorship, TJR Boot Camp, Justin Werlein's
-Forever Model, Powell Trades' 10 AM model), with the guide's news days, risk
-ladder, exits and journal built in. Also: real-time charts, a Stocks in Play
-scanner, news and SEC filings, insider trades, earnings, an entry timer with a
-5-minute warning, an exit planner, a time machine that replays 10,000
-sessions, a risk check, a position sizer, order tickets you enter by hand,
-alerts on your phone, and the whole guide as a searchable playbook.
+Forever Model, Powell Trades' 10 AM model), and nothing else: the guide's news
+days, risk, drawdown ladder, exits and journal built in. Also: real-time
+charts, a Stocks in Play scanner with the guide's pre-open grade, news and SEC
+filings, insider trades, earnings, the four models on any one stock with a
+5-minute heads-up, the guide's exit plan (TP1, TP2, the stop ladder, the 2-hour
+hold), a time machine that replays the models on a stock's past sessions, a
+position sizer at the guide's risk, a risk check, order tickets you enter by
+hand, a trade log, alerts on your phone, and the whole guide as a searchable
+playbook.
 
 **Every time is Cairo time.** The US market runs on New York time; every tool
 prints Cairo time first and New York in brackets: `16:35 Cairo (09:35 ET)`.
@@ -26,8 +29,8 @@ The price in your broker app is the one that fills: check it before you act.
 **Nothing here places an order.** It never connects to a broker and never
 asks for a login, password, PIN, card or account number. Every order is a
 ticket you type into your own broker app, after `/nasdaq-risk` passes it and
-you say "yes" to that one ticket. Paper trading is the default, and a paper
-edge gate keeps it that way until the paper journal shows an edge.
+you say "yes" to that one ticket. Paper trading is the default, and each
+model's edge gate keeps its tickets paper until its own journal shows an edge.
 
 **Every action gets a 5-minute warning.** GET READY at 16:30 Cairo before the
 16:35 picks; a limit ticket comes 5 minutes before you may place it; a warning
@@ -64,7 +67,7 @@ written in it); add the word Cairo to give Cairo time:
 
 ```bash
 python3 nasdaq-alerts/alerts.py add --at "22:45 Cairo" --label "check the trade"
-python3 nasdaq-scanner/scan.py sip --now "2026-12-07 16:40 Cairo"
+python3 nasdaq-scanner/scan.py inplay --now "2026-12-07 16:40 Cairo"
 ```
 
 ## Install
@@ -101,11 +104,15 @@ python3 nasdaq-data/us_data.py setup
 
 It makes `trader-us/config.json` from `nasdaq-budget/config.example.json`
 (paper, $25,000 budget, $100 max loss a trade, $300 a day) and never
-overwrites yours. Set the budget and the max loss to your own.
+overwrites yours. Set the budget and the max loss to your own: the guide's
+risk then caps each ticket below yours where the guide asks for less (see
+[Your risk, the guide's way](#your-risk-the-guides-way)).
 
 Python 3.8 or newer. The network must reach `data.tradingview.com`,
 `scanner.tradingview.com`, `news-headlines.tradingview.com`, `www.sec.gov`
-and `data.sec.gov` (and `ntfy.sh` for phone alerts).
+and `data.sec.gov`; the news calendar `nfs.faireconomy.media` (or
+`economic-calendar.tradingview.com`), the halts `www.nasdaqtrader.com`, and
+`ntfy.sh` for phone alerts.
 
 ## The whole day in one command
 
@@ -118,56 +125,71 @@ open (on a Mac, launchd can start it at 15:00 Cairo every weekday). What it
 does, in order:
 
 1. **The day's rules.** The news calendar (Red and Orange US events only)
-   decides a trade day or a study day: FOMC, CPI, PPI and NFP days are STUDY
-   days (the setups are found and journaled, no ticket). Other releases block
-   entries from 5 minutes before to 30 after, at half size. It prints the
-   risk for one trade after the drawdown ladder and each model's edge gate.
-2. **The universe.** Every common stock on NASDAQ, NYSE, NYSE American and
-   Cboe at $5 or more with $20M or more traded a day (about 1,750 stocks),
+   decides a trade day or a study day: CPI, PPI, NFP and FOMC days, the day
+   before CPI, PPI and NFP, NFP week after Wednesday, US bank holidays, the
+   Friday before a Monday holiday and days with no Red or Orange news are
+   STUDY days (the setups are found and journaled, no ticket). Other releases
+   block entries from 5 minutes before to 30 after, at half size, and a
+   resting limit is cancelled before the blackout starts.
+2. **The risk.** Each model's risk a ticket, the guide's way (below), the
+   drawdown ladder, the day's cap, and each model's edge gate.
+3. **The universe.** Every common stock on NASDAQ, NYSE, NYSE American and
+   Cboe at $5 or more with $20M or more traded a day (about 1,700 stocks),
    with today's trading halts and earnings dates.
-3. **The context.** SPY, QQQ, DIA and IWM daily bias, the dollar index, and
-   the NQ and ES futures overnight.
-4. **GET READY** at 16:30 Cairo. At 16:35 Cairo the 20 stocks with the
+4. **The context.** SPY, QQQ, DIA and IWM daily bias, the dollar index, and
+   the NQ and ES futures overnight (an exhausted overnight skips the AM).
+5. **GET READY** at 16:30 Cairo. At 16:35 Cairo the 20 stocks with the
    highest opening-range volume against their own average (1.5x or more,
-   no earnings today, not halted) become the watchlist. Each gets its daily
-   bias, its map (old highs and lows, gaps, order blocks) and its catalyst.
-5. **Every minute** until 22:30 Cairo it reads their 1-minute bars (and QQQ
+   no earnings today, not halted) are in play. Each gets its daily bias, its
+   map (old highs and lows, the opens, gaps, order blocks) and its index. The
+   2 highest with a bullish daily bias and no weekly trend against it are
+   today's FOCUS, the only stocks that can get a ticket (TJR: one or two
+   charts, never thirty); the others are watched and journaled.
+6. **Every minute** until 22:30 Cairo it reads their 1-minute bars (and QQQ
    or SPY for SMT) and runs the four models. A setup that passes every rule
-   becomes a ticket: size, risk check, the ticket to type in by hand.
-6. **The trade is managed the guide's way**, each step an alert on the Mac
+   becomes a ticket: size, risk check, the BUY LIMIT to type in by hand 5
+   minutes later. If the price comes back to the limit inside those 5
+   minutes, the setup is LATE: skipped, never chased.
+7. **The trade is managed the guide's way**, each step an alert on the Mac
    and the phone: place the limit, cancel it if unfilled, half off at the
-   first target with the stop to breakeven, the stop up at 50% and 75% of
-   the way, out after 2 hours, flat by 22:50 Cairo.
-7. **After the close** every setup (taken, skipped and study) is played out
+   first target with the stop to breakeven, half the rest at the second, the
+   stop up at 50% and 75% of the way, out when the setup's premise breaks or
+   after 2 hours, flat by 22:50 Cairo.
+8. **After the close** every setup (taken, skipped and study) is played out
    on the day's bars and journaled per model, with ICT's measures.
 
-What it prints (a replay of 2026-12-07 with the example config):
+What it prints (a replay of 2026-12-07 with the example config, shortened):
 
 ```
 NASDAQ day.py  Mon 2026-12-07  16:20 Cairo (09:20 ET)  PAPER
-Risk a trade today: $100.00 x0.5 = $50.00 (no open drawdown: full risk; news size x0.5).
-Edge gate TJR: shut, PAPER: 0 filled trades over 0 sessions (needs 30 over 10).
-16:30 Cairo  GET READY  At 16:35 Cairo (09:35 ET) the stocks in play are picked and the models start watching them.
-16:35 Cairo  5 stocks had a complete opening range; 4 in play for the models (opening-range RVOL >= 1.5x, highest first):
-17:40 Cairo  SETUP  JD TJR model 3 (sweep + BOS + FVG): entry $26.14, stop $26.06, target $26.32 (1:2.2), grade A.
-TICKET  TJR model 3 (sweep + BOS + FVG): BUY LIMIT 464 JD at $26.14, bracket stop $26.06, take-profit $26.32
-(the 16:55 Cairo (09:55 ET) swing high), 1:2.2. Place it at 17:45 Cairo (10:45 ET), not before (the 5-minute
-heads-up), unless JD has come back to $26.14 by then: then skip it, never chase. Cancel it at 18:00 Cairo
-(11:00 ET) if it has not filled.
-17:45 Cairo  ALERT  Place the BUY LIMIT 464 JD at $26.14 now: bracket stop $26.06, take-profit $26.32.
-18:20 Cairo  ALERT  JD hit the stop $26.06: you are out (the bracket's stop sells it).
-22:20 Cairo  SETUP  MGNI ICT 2022 liquidity raid: entry $29.85, stop $29.56, target $30.84 (1:3.4), grade A+.
-No ticket: 1 trade today already (trades_per_day; TJR D21: 1 a day).
+News: Mon 2026-12-07: TRADE (size x0.5)
+Risk a ticket: ICT 2022 $100.00 (yours; the guide allows $250.00); TJR $100.00 (yours; the guide allows $750.00); Werlein Forever $100.00 (yours; the guide allows $500.00); Powell 10 AM $100.00 (yours; the guide allows $250.00).
+Today x0.5: no open drawdown: full risk; news size x0.5.
+16:35 Cairo  4 stocks had a complete opening range; 4 in play for the models (opening-range RVOL >= 1.5x, highest first):
+  MOD    RVOL  12.03x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
+  TSLA   RVOL   4.39x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
+  GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
+  NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
+Focus: NET: the only stock that can get a ticket today (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, no tickets.
+16:53 Cairo  SETUP  NET ICT 2022: liquidity raid: entry $373.36, stop $369.99, target $385.85 (1:3.7), grade A. Building the ticket...
+TICKET  ICT 2022: liquidity raid: BUY LIMIT 13 NET at $373.36, bracket stop $369.99, take-profit $385.85 (yesterday's high), 1:3.7. TP1 $377.57 (the 16:41 Cairo (09:41 ET) swing high): sell 6 and move the stop to breakeven $373.36. ... Place it at 16:58 Cairo (09:58 ET), not before (the 5-minute heads-up), unless NET has come back to $373.36 by then: then skip it, never chase. Cancel it at 17:28 Cairo (10:28 ET) if it has not filled. At the stop you lose about $46.50; risk $50.00 = $100.00 (yours; the guide allows $250.00) x0.5 (the news size x0.5). ...
+16:57 Cairo  ALERT  NET came back to $373.36 during the 5-minute heads-up, before you could place the limit. Skip it: never chase.
+17:03 Cairo  SETUP  NET Powell 10 AM: 10 AM open: entry $374.03, stop $372.36, target $385.85 (1:7.1), grade C. Building the ticket...
+17:04 Cairo  ALERT  NET ran to $375.93 before the limit was filled: the move is gone. Skip it (or cancel the unfilled limit): never chase.
+SUMMARY  Tickets: 2 (NET ICT 2022, NET Powell 10 AM). ... Your tickets: NET ICT 2022 late, NET Powell 10 AM missed. ... Paper mode.
 ```
 
+Both of that morning's setups were right about the move and neither could be
+taken: the first came back inside the heads-up, the second ran without
+filling. That is the guide's rule working as written: no chase.
+
 The models and the rules behind each line are in
-[`nasdaq-playbook/PLAYBOOK.md`](nasdaq-playbook/PLAYBOOK.md). The older rule,
-the Stocks in Play opening-range breakout with a buy stop, still runs as a
-paper shadow every day and as its own engine:
+[`nasdaq-playbook/PLAYBOOK.md`](nasdaq-playbook/PLAYBOOK.md).
 
 ```bash
-python3 nasdaq-data/day.py --engine orb      # the opening-range breakout day
 python3 nasdaq-data/day.py --study           # a study day on purpose: setups, no tickets
+python3 nasdaq-data/day.py --models ict2022,powell10
+python3 nasdaq-data/day.py --offline tests/fixtures/day1m --now "2026-12-07 09:20"   # the replay above
 ```
 
 ## The study guide, as rules
@@ -185,10 +207,11 @@ the same price action to US stocks, long only, from a cash account.
 - Every setup needs 3 confluences, the model's R:R, a stop wide enough that
   the spread, slippage and fees cost at most 0.25R (ICT Ep24), a daily bias
   not against it, and a clean chart (ICT's Rattlesnake Rule).
-- Risk: your max loss a trade, times the drawdown ladder (half after a
-  loss, a quarter after two in a row), times the day's news size. Two
-  losses end the day, 3 minutes between trades, one filled trade a day by
-  default (TJR D21), the PM on paper when the AM won.
+- Risk: the guide's risk for the model (below), times the drawdown ladder
+  (half after a loss until half of it is won back, a quarter after two in a
+  row), times the day's news size. Two losses end the day, 3 minutes between
+  trades, one filled trade a day by default (TJR D21), 3 a week (ICT's model
+  once a week while it is learning), the PM on paper when the AM won.
 - Each model has its own edge gate: its tickets stay PAPER until its own
   record shows 30 filled trades over 10 sessions with an average R after
   costs above zero by more than one standard error.
@@ -204,11 +227,25 @@ python3 nasdaq-data/journal.py gate             # each model's paper record
 python3 nasdaq-data/journal.py week             # the weekend review
 ```
 
-**Your risk against the guide.** ICT risks 1% of the account at most (0.25%
-to 0.5% while learning), TJR 1-3%, Werlein 1-2%. A $50 max loss on a $2,000
-budget is 2.5%. `playbook.py today` prints this comparison every day; the
-tool never changes your numbers by itself (set `max_loss_per_trade_usd` to
-20 for 1%).
+### Your risk, the guide's way
+
+A ticket risks your `max_loss_per_trade_usd`, but never more than the guide
+allows for its model, as a share of your budget:
+
+| model | the guide's most | on real money, the first 30 trades | where it says so |
+| --- | --- | --- | --- |
+| ICT 2022 | 1% | 0.5% | Ep7, Ep41: 0.25-0.5% while developing, 1% max |
+| TJR | 3% | 1% | D13, D46: 1-3%; D27: 1% going live |
+| Werlein | 2% | 0.5% | $5-$10 to start, 1-2% max |
+| Powell 10 AM | 1% | 0.5% | he gives no number: the guide's standard |
+
+A day risks at most 3% of the budget (TJR D13) and your
+`max_daily_loss_usd`. Then the ladder, the news size and the bias size cut it
+further. On a $2,000 budget with a $50 max loss: ICT and Powell $20 a ticket,
+Werlein $40, TJR $50, $60 a day. Every tool says where its number came from
+("$20.00 (1% of $2,000.00: ICT ...)"). `"guide_risk": false` in your config
+goes back to your own max loss for every ticket; nothing ever edits your
+config for you.
 
 ## Do the models work? The backtest
 
@@ -216,71 +253,44 @@ tool never changes your numbers by itself (set `max_loss_per_trade_usd` to
 python3 nasdaq-data/modeltest.py --top 300 --interval 1m
 ```
 
-The four models exactly as `day.py` runs them (the 20-stock watchlist, the
-5-minute heads-up, the costs rule, the caps), on 1-minute bars of the 300
-most traded US stocks, 13 sessions from 2026-11-19 to 2026-12-08, with fees
-and slippage:
+The four models exactly as `day.py` runs them (20 stocks in play a day, the
+FOCUS rule, the 5-minute heads-up, the costs rule, the caps), on 1-minute
+bars of the 300 most traded US stocks, 13 sessions from 2026-11-19 to
+2026-12-08, with fees and slippage:
 
-| | setups that passed the rules | filled (with the heads-up) | win rate | average R | total R |
-| --- | --- | --- | --- | --- | --- |
-| ICT 2022 | 27 | 3 | 33% | +0.24R | +0.73R |
-| TJR | 16 | 5 | 60% | +0.50R | +2.51R |
-| Werlein | 30 | 2 | 50% | +0.55R | +1.09R |
-| Powell 10 AM | 0 | 0 | | | |
-| **day.py's tickets (trade days, the caps)** | | **3** | **33%** | **+0.17R** (SE 1.36) | **+0.51R** |
+| | setups that passed every rule | how they ended | filled with the heads-up | placed instantly (against the rule) |
+| --- | --- | --- | --- | --- |
+| ICT 2022 | 20 | missed 13, late 3, no fill 3, filled 1 | 1: -1.15R | 4: -0.07R a trade |
+| TJR | 19 | missed 11, no fill 6, late 1, filled 1 | 1: -0.34R | 2: -0.77R a trade |
+| Werlein | 21 | late 14, missed 6, filled 1 | 1: +0.44R | 15: -0.52R a trade (-7.8R) |
+| Powell 10 AM | 1 | missed 1 | none | none |
+| **day.py's tickets (trade days, FOCUS, the caps)** | **14 sent** | | **0 filled** | |
 
-**Three trades mean nothing yet.** The average is well within one standard
-error of zero, 13 sessions are one market regime, and today's most traded
-stocks are a survivor list. A run that left out the stocks with a red
-opening range showed +0.37R on 6 tickets: a few stocks more or less change
-the answer. Most setups never fill in time: 31 of the 73 came back to the
-entry during the 5-minute heads-up (LATE, skipped; 23 of them Werlein's) and
-29 ran to the target before the limit filled. Of the 6,045 setups the models
-found, 4,864 had a stop too tight for a stock's costs. That is why every
-model starts on PAPER behind its own gate.
+**There is no evidence of an edge.** Of 3,036 setups the models found, 61
+passed every rule (1,562 had a stop too tight for a stock's costs, 969 came
+outside their window). With the 5-minute heads-up only 3 of the 61 filled
+(-1.0R in all): 31 ran to the target before the limit filled (MISSED: a
+missed trade costs nothing), 18 came back to the limit inside the heads-up
+(LATE: skipped, never chased), 9 never came back. Placed the moment they
+confirmed, which the guide's rule forbids, 21 filled and lost 9.6R. 13
+sessions are one market regime and today's most traded stocks are a survivor
+list. That is why every model starts on PAPER behind its own edge gate, and
+why the journal counts only your own forward record.
 
-## Does the opening-range rule work? Its backtest
-
-```bash
-python3 nasdaq-data/backtest.py
-```
-
-The opening-range rule (`nasdaq-data/rule.py`, `day.py --engine orb`) on the
-300 most traded NASDAQ stocks, 64 sessions from 2026-09-08 to 2026-12-07, with fees (0.003% a side)
-and slippage (0.05% a side):
-
-| version | filled trades | worst-case fill | on bar closes |
-| --- | --- | --- | --- |
-| **the rule: top 20, RVOL >= 1x, 5-minute range, 3R target** | 887 | **-0.063R** (win 41.9%) | -0.054R (win 42.2%) |
-| top 5, RVOL >= 2x | 228 | -0.124R | -0.106R |
-| no target, hold to 22:50 Cairo | 887 | -0.053R | -0.053R |
-| 15-minute range | 819 | -0.113R | -0.108R |
-
-**It lost money after costs.** No version tried made money: on 15-minute bars
-the answer flipped with the fill assumption (+0.19R to -0.85R a trade), so the
-rule was tested on 5-minute bars; daily bars of the same pool lost on average
-both overnight and open-to-close. These are months of 5-minute bars, one
-market regime, and today's most traded stocks (survivorship). That is why
-paper is the default and why the gate exists:
-
-```bash
-python3 nasdaq-data/paper.py score     # the paper record against the backtest
-python3 nasdaq-data/paper.py gate      # LOCKED until 30+ trades over 10+ sessions, positive after one standard error
-```
-
-## The thirteen
+## The fourteen
 
 | skill | what it does |
 | --- | --- |
-| `/nasdaq-data` | US data, the calendar in Cairo time, `day.py`, the news days, the journal, the backtests and the gates |
-| `/nasdaq-scanner` | pre-market movers, the Stocks in Play at 16:35 Cairo, daily setups |
+| `/nasdaq-data` | US data, the calendar in Cairo time, `day.py`, the news days, the setup journal, the backtest and the gates |
+| `/nasdaq-scanner` | before the open the day, the market and the movers graded; at 16:35 Cairo the stocks in play and today's FOCUS; any stock's daily bias |
 | `/nasdaq-news` | headlines and SEC filings that are new since you last looked |
-| `/nasdaq-entry` | the buy stop: in play or not, PLACE THE BUY STOP, TRIGGERED, LATE |
-| `/nasdaq-exit` | the stop, the 3R target and the 22:50 Cairo flat-by |
-| `/nasdaq-timemachine` | 10,000 replays of the rest of the session from the stock's own bars |
-| `/nasdaq-budget` | shares from your max loss, capped by position, order and cash |
-| `/nasdaq-risk` | PASS or BLOCK: stop, losses, time window, T+1, PDT, earnings |
+| `/nasdaq-entry` | the four models on one stock now: the BUY LIMIT, when to place it (the 5-minute heads-up), LATE, MISSED |
+| `/nasdaq-exit` | the model's stop, TP1, TP2 and target, the stop ladder, the 2-hour hold, the flat-by; managing the open trade |
+| `/nasdaq-timemachine` | the four models replayed on a stock's past sessions with ICT's study measures; the weekend review |
+| `/nasdaq-budget` | shares at the guide's risk for the model, with the ladder and the news size, capped by position, order and cash |
+| `/nasdaq-risk` | PASS or BLOCK: the guide's rules, the caps, the windows, T+1, PDT, earnings |
 | `/nasdaq-broker` | the ticket you type into your broker app, and your yes |
+| `/nasdaq-journal` | your closed trades: TJR's seven-part journal, P&L in R after costs, the week |
 | `/nasdaq-alerts` | the market clock in Cairo time, price and time alerts, Mac and phone |
 | `/nasdaq-analyst` | the quarters, the estimates, the surprises, the next report |
 | `/nasdaq-insiders` | Form 4, Form 144 and 13D/13G: who bought, who sold, who plans to |
@@ -292,9 +302,13 @@ python3 nasdaq-data/paper.py gate      # LOCKED until 30+ trades over 10+ sessio
 - "Can I trade today?": `/nasdaq-playbook today`. "What does the guide say
   about order blocks?": `/nasdaq-playbook rules order block`.
 - "Is the US market open?": `/nasdaq-alerts clock`.
-- "What's in play?" after 16:35 Cairo: `/nasdaq-scanner sip`.
-- One stock by hand: `/nasdaq-entry MGNI`, then `/nasdaq-exit`,
-  `/nasdaq-timemachine`, `/nasdaq-budget`, `/nasdaq-risk`, `/nasdaq-broker`.
+- "What's moving before the open?": `/nasdaq-scanner premarket`. "What's in
+  play?" after 16:35 Cairo: `/nasdaq-scanner inplay`.
+- One stock by hand: `/nasdaq-entry NET`, then `/nasdaq-exit`,
+  `/nasdaq-budget`, `/nasdaq-risk`, `/nasdaq-broker`; `/nasdaq-timemachine
+  NET` to study how the models did on it.
+- "I got stopped out" / "log this trade": `/nasdaq-journal`. "How did I do
+  this week?": `/nasdaq-journal week`.
 - "Any news on my stocks?": `/nasdaq-news`. "Are insiders buying?":
   `/nasdaq-insiders`. "How were the earnings?": `/nasdaq-analyst`.
 - Phone alerts: `python3 nasdaq-alerts/alerts.py notify-setup`, then
@@ -318,31 +332,32 @@ the new `nasdaq-trader.skill` in its place.
 python3 -m unittest discover -s tests -v
 ```
 
-Offline, on real files from 2026-12-07 and 2026-12-08: five stocks' bars
-(MGNI was the top stock in play that day), MGNI's SEC filings and Form 4/144
-documents, headlines and CareDx's fundamentals. The Cairo and New York clock
-rules are checked against the time zone database for every half hour from
-2015 to 2030.
+Offline, on real files from 2026-12-07 and 2026-12-08: the 1-minute,
+5-minute, daily, extended-hours and QQQ bars of NET, MOD, TSLA and GDDY
+(NET's ICT 2022 setup that morning is the example above), five more stocks'
+5-minute bars, MGNI's SEC filings and Form 4/144 documents, headlines and
+CareDx's fundamentals. The Cairo and New York clock rules are checked against
+the time zone database for every half hour from 2015 to 2030.
 
 ## Fine print
 
 - This is not financial advice. It is software that reads public data and does
-  arithmetic. Most people who day trade lose money; the opening-range rule
-  lost money after costs in its backtest, and the guide's models have too
-  few trades to show an edge yet.
+  arithmetic. Most people who day trade lose money, and the guide's four
+  models have too few filled trades to show an edge: with the 5-minute
+  heads-up most of their setups never fill.
 - The study guide's educators guarantee nothing: TJR LLC does not track
   student performance or guarantee profits, and Werlein said (in a video
   re-uploaded in February 2026) that he was not profitable live.
 - Paper trading by default. Going live is your decision, in your own config,
-  and the edge gate has to be open too (`require_paper_edge`).
+  and the model's own edge gate has to be open too (`require_paper_edge`).
 - No options, margin borrowing, short selling or leverage.
 - US rules the risk check keeps: a cash account buys only with settled cash
   (T+1); the $25,000 pattern-day-trader rule ended on June 4, 2026, but
   brokers may keep it until October 20, 2027 (`broker_enforces_pdt`); no day
   trade on an earnings day.
-- A limit buy fills at its price or better, or not at all; a buy stop becomes a
-  market order when it triggers and can fill above its price; a stop-loss can
-  fill below. A gap or a halt can skip all of them.
+- A limit buy fills at its price or better, or not at all; a stop-loss
+  becomes a market order when it triggers and can fill below its price. A
+  gap or a halt can skip both.
 - Egypt's clock rule built in: summer time (UTC+3) from the last Friday of
   April to the last Thursday of October, as since 2023. If Egypt changes it,
   `update.py` brings the fix.
@@ -356,8 +371,10 @@ nasdaq-trader/
   .claude-plugin/              plugin.json and marketplace.json: the nasdaq-trader plugin
   nasdaq-data/                 us_data.py, pool.py, day.py, update.py, make_skill.py (the Claude app skill),
                                ict.py (price action), bias.py (the daily bias), models.py (the four models),
-                               newsday.py (news days), journal.py (journal, ladder, gates), modeltest.py,
-                               rule.py, backtest.py, paper.py (the opening-range rule), calendar.json, econ.json
+                               stock.py (one stock's day), newsday.py (news days), journal.py (the setup
+                               journal, the ladder, the gates), modeltest.py (the backtest), rule.py (the
+                               stocks in play), calendar.json, econ.json
+  nasdaq-journal/              tradelog.py: your closed trades in trader-us/journal.csv
   nasdaq-playbook/             PLAYBOOK.md (every rule of the study guide) and playbook.py
   nasdaq-*/                    one folder per skill: SKILL.md and its tool
   tests/                       unittest suite + offline fixtures

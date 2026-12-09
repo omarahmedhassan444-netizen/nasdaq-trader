@@ -36,9 +36,11 @@ def _intact(level, side, bars_after):
 def draws(daily, price):
     """The liquidity resting above and below `price` on the daily chart (ICT Ep2): old swing highs
     (buy stops) and lows (sell stops) still untouched, relative equal highs/lows, and unfilled daily
-    FVGs. -> {"above": [(price, name)], "below": [(price, name)]} nearest first."""
+    FVGs. -> {"above": [(price, name)], "below": [(price, name)], "zones_below": [{"top", "bottom", "name"}]}
+    nearest first. zones_below are the unfilled daily bullish FVGs under the price: ICT Ep24's second
+    trigger is a tap into an older higher-time-frame FVG (piercing its edge is enough)."""
     sw = I.swings(daily)
-    above, below = [], []
+    above, below, zones = [], [], []
     for s in sw:
         after = daily[s["i"] + 1:]
         if s["side"] == "high" and s["price"] > price and _intact(s["price"], "high", after):
@@ -59,10 +61,13 @@ def draws(daily, price):
         if f["side"] == "bear" and f["bottom"] > price:
             above.append((f["bottom"], "daily bearish FVG %.2f-%.2f" % (f["bottom"], f["top"])))
         if f["side"] == "bull" and f["top"] < price:
-            below.append((f["top"], "daily bullish FVG %.2f-%.2f" % (f["bottom"], f["top"])))
+            name = "daily bullish FVG %.2f-%.2f" % (f["bottom"], f["top"])
+            below.append((f["top"], name))
+            zones.append({"top": f["top"], "bottom": f["bottom"], "name": name})
     above.sort(key=lambda x: x[0])
     below.sort(key=lambda x: -x[0])
-    return {"above": above, "below": below}
+    zones.sort(key=lambda z: -z["top"])
+    return {"above": above, "below": below, "zones_below": zones}
 
 
 def bias(daily, price=None):
@@ -146,6 +151,21 @@ def bias(daily, price=None):
     return out
 
 
+
+def preopen_grade(b):
+    """TJR D44: grade a chart 30 minutes before the open on its daily bias, and skip chop, conflicting
+    time frames and counter-daily trades. -> (grade, why); grade "A", "B" or "skip"."""
+    b = b or {}
+    if b.get("bias") == "bullish":
+        if b.get("weekly") == "down":
+            return "skip", "conflicting time frames: a bullish daily inside a falling weekly (TJR D44)"
+        if b.get("weekly") == "up":
+            return "A", "daily bias bullish, the weekly rising with it"
+        return "B", "daily bias bullish, the weekly in a range"
+    if b.get("bias") == "bearish":
+        return "skip", "daily bias bearish: a long is counter-daily (TJR D44)"
+    return "skip", "no daily bias: chop (TJR D44; ICT Ep40)"
+
 def three_day(daily, atr=None):
     """ICT's 3-day context from the last three daily bars (oldest first). -> {"flags": [...], "levels": {...}}"""
     out = {"flags": [], "levels": {}}
@@ -221,7 +241,7 @@ def day_map(daily, day, ext=None, price=None):
     for k, g in enumerate(gaps["nwog"]):
         lv["NWOG%d_CE" % (k + 1)] = g["ce"]
     px = price if price is not None else (daily[-1]["c"] if daily else None)
-    dr = draws(daily, px) if daily and px is not None else {"above": [], "below": []}
+    dr = draws(daily, px) if daily and px is not None else {"above": [], "below": [], "zones_below": []}
     return {"levels": dict((k, v) for k, v in lv.items() if v is not None), "draws": dr, "gaps": gaps,
             "three_day": td, "pm": pm}
 

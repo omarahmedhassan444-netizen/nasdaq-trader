@@ -10,7 +10,9 @@
 
 Every setup the models find goes in trader-us/journal-models.json, the ones you were sent as a
 ticket and the ones that failed a rule or came on a study day (TJR D45, Werlein: log the skipped
-setups too). Each one is played out on the day's bars after the close (models.simulate) with the
+setups too). A trade you log yourself (nasdaq-journal: tradelog.py log) becomes its setup's result,
+with the models' playback kept beside it ("played"), so the ladder, the caps, the gate and the
+reviews count what you actually did. Each one is played out on the day's bars after the close (models.simulate) with the
 measures ICT Ep4 asks for: the minutes from the structure shift to the fill, the fill's clock
 time, how long it ran, the most it went against you before it paid (in R), and whether it
 reached the internal (TP1) and external (target) liquidity.
@@ -20,7 +22,18 @@ The risk ladder (the guide's drawdown rules, on your max_loss_per_trade_usd):
   - after two losses in a row, a quarter (three straight losses then cost 1.75x, not 3x);
   - two losing tickets in a day end the day (Werlein, Powell: stop after two losses);
   - trades_per_day tickets a day (1: TJR D21, D29), and when the AM won, the PM is paper only
-    (Caleb in ICT Ep39: demo the PM if the AM won); 3 minutes between trades (Werlein).
+    (Caleb in ICT Ep39: demo the PM if the AM won); 3 minutes between trades (Werlein);
+  - max_trades_per_week filled trades a week (3: Powell trades about 3 a week; TJR D44: the best
+    traders take most days off);
+  - three winning tickets in a row: a warning, never more size (TJR D25, Werlein: winning
+    streaks are the danger zone);
+  - real money goes back to paper after heavy losses (TJR D27): two real losses in a row, or 3R
+    lost on real tickets in the last 5 sessions; it comes back when 5 paper tickets after that
+    add up to more than zero.
+The guide's risk ("guide_risk", on unless the config says false): a ticket risks your
+max_loss_per_trade_usd but never more than the guide allows for its model (ICT 1% of the budget,
+TJR 3%, Werlein 2%, Powell 1%; a model's first 30 real trades less: ICT 0.5%, TJR 1%, Werlein 0.5%,
+Powell 0.5%), and a day risks at most 3% of the budget (TJR D13) and your max_daily_loss_usd.
 The edge gate: a model's tickets stay PAPER until its own record has 30 filled trades over 10
 sessions and its average R after costs is positive by more than one standard error.
 Not financial advice.
@@ -40,7 +53,7 @@ import us_data as U  # noqa: E402
 JOURNAL = os.path.join(U.WORK, "journal-models.json")
 MIN_TRADES = 30
 MIN_DAYS = 10
-FILLED = ("win", "loss", "be", "tp1 + be", "flat", "time")
+FILLED = ("win", "loss", "be", "tp1 + be", "flat", "time", "invalid")
 
 
 def load(path=JOURNAL):
@@ -63,13 +76,20 @@ def key(s):
 
 
 def add(doc, setups):
-    """Add or update setups (by date, symbol, model and confirm time). -> how many were new."""
+    """Add or update setups (by date, symbol, model and confirm time). -> how many were new. A setup you logged
+    your own fills for (nasdaq-journal: "yours") keeps them as its result; the models' playback goes to
+    "played"."""
     have = dict((key(s), k) for k, s in enumerate(doc["setups"]))
     new = 0
     for s in setups:
         k = key(s)
         if k in have:
-            doc["setups"][have[k]].update(s)
+            old = doc["setups"][have[k]]
+            if old.get("yours") and "result" in s:
+                s = dict(s)
+                old["played"] = s.pop("result")
+                s["ticketed"] = True
+            old.update(s)
         else:
             doc["setups"].append(s)
             have[k] = len(doc["setups"]) - 1
@@ -80,15 +100,16 @@ def add(doc, setups):
 def row(s, res=None, ticketed=False, study=False, size=None):
     """The journal's copy of a setup (models.make) and its played-out result (models.simulate)."""
     keep = ("date", "symbol", "model", "name", "variant", "confirm_hm", "live_hm", "expire_hm", "entry", "stop", "tp1",
-            "target", "risk", "rr", "rr_tp1", "grade", "confluences", "why_not", "tp1_label", "target_label", "notes")
+            "tp2", "target", "risk", "rr", "rr_tp1", "rr_tp2", "grade", "extras", "setup", "confluences", "why_not",
+            "tp1_label", "tp2_label", "target_label", "notes", "session", "focus", "real")
     out = dict((k, s.get(k)) for k in keep)
     out["ticketed"] = bool(ticketed)
     out["study"] = bool(study)
     if size is not None:
         out["size"] = size
     if res:
-        out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "mae_r", "wait_min", "held_min",
-                                                        "reason", "fill_hm", "exit_hm", "exit"))
+        out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "tp2_hit", "mae_r", "wait_min",
+                                                        "held_min", "reason", "fill_hm", "exit_hm", "exit"))
     return out
 
 
@@ -102,9 +123,13 @@ def tickets(doc, before=None):
     return sorted(out, key=lambda s: (s["date"], s.get("confirm_hm") or ""))
 
 
-def ladder(doc, day=None):
-    """The drawdown ladder from your ticketed trades. -> {"factor", "why", "streak"}"""
-    rs = [s["result"]["R"] for s in tickets(doc) if s["result"]["status"] in FILLED and s["result"].get("R") is not None]
+def ladder(doc, day=None, today=()):
+    """The drawdown ladder (ICT Ep41) from your ticketed trades, trade by trade: tickets before `day` (all of
+    them without one), then `today`, the R of the day's own filled tickets so far, oldest first.
+    -> {"factor", "why", "streak"}"""
+    rs = [s["result"]["R"] for s in tickets(doc, before=day.isoformat() if day else None)
+          if s["result"]["status"] in FILLED and s["result"].get("R") is not None]
+    rs += [r for r in today if r is not None]
     streak = 0
     for r in reversed(rs):
         if r < 0:
@@ -137,6 +162,138 @@ def day_state(doc, day):
     losses = [s for s in t if (s.get("result") or {}).get("status") == "loss"]
     am_won = any((s.get("result") or {}).get("R", 0) > 0 and (s.get("confirm_hm") or "") < "12:00" for s in t)
     return {"tickets": len(t), "losses": len(losses), "am_won": am_won}
+
+
+def week_trades(doc, day, model=None):
+    """Filled tickets in `day`'s Monday-to-Friday week before `day` (the weekly cap adds today's own);
+    model: only that model's."""
+    mon = (day - datetime.timedelta(days=day.weekday())).isoformat()
+    return sum(1 for s in tickets(doc) if mon <= s["date"] < day.isoformat() and s["result"]["status"] in FILLED
+               and (model is None or s["model"] == model))
+
+
+def real_trades(doc, model):
+    """A model's filled real-money tickets (its first ones start at the guide's learning size)."""
+    return sum(1 for s in tickets(doc) if s["model"] == model and s.get("real") and s["result"]["status"] in FILLED)
+
+
+# the guide's risk (day.py and nasdaq-budget's size.py both read it)
+GUIDE_RISK = {"ict2022": (0.5, 1.0), "tjr": (1.0, 3.0), "werlein": (0.5, 2.0), "powell10": (0.5, 1.0)}
+GUIDE_WHY = {"ict2022": "ICT: 0.25-0.5% while developing, 1% max (Ep7, Ep41)",
+             "tjr": "TJR: 1% going live (D27), 1-3% max (D13, D46)",
+             "werlein": "Werlein: $5-$10 to start, 1-2% max",
+             "powell10": "Powell gives no number: the guide's standard, ICT's 0.5% / 1%"}
+GUIDE_DAILY_PCT = 3.0       # TJR D13: a 1-3% daily risk cap
+LEARNING_WEEK = {"ict2022": 1}   # ICT: one trade a week while a model is learning (the guide's overview; Ep1)
+LEARN_TRADES = 30           # real filled trades of a model before its full size
+
+
+def per_trade(cfg, model, real, doc):
+    """The most one ticket of `model` may lose, before the ladder and the day's size factors.
+    -> (dollars, why)"""
+    ml = float(cfg.get("max_loss_per_trade_usd") or 0)
+    bud = float(cfg.get("budget") or 0)
+    if not cfg.get("guide_risk", True) or not bud:
+        return ml, "your max_loss_per_trade_usd"
+    learn, top = GUIDE_RISK[model]
+    first = bool(real) and real_trades(doc, model) < LEARN_TRADES
+    pct = learn if first else top
+    cap = round(bud * pct / 100.0, 2)
+    if ml and ml <= cap + 0.005:
+        return ml, "yours; the guide allows %s" % U.money(cap)
+    return cap, "%g%% of %s: %s%s" % (pct, U.money(bud), GUIDE_WHY[model],
+                                      "; a model's first %d real trades" % LEARN_TRADES if first else "")
+
+
+def real_money(cfg, doc, model, day):
+    """Whether a ticket of `model` is real money on `day`, the way day.py decides it: "paper": false, the model's
+    own paper record proven (the edge gate; "require_paper_edge": false skips it), and not sent back to paper
+    (TJR D27). day.py also keeps the PM on paper when the AM won (Caleb, ICT Ep39)."""
+    if cfg.get("paper", True):
+        return False
+    if cfg.get("require_paper_edge", True) and not gate(doc, model)["open"]:
+        return False
+    return not back_to_paper(doc, day)
+
+
+def ticket_risk(cfg, model, doc, verdict, day, bias_size=1.0, bias_notes=(), today=(), real=None):
+    """One ticket's max loss, the way day.py sets it: the model's risk per ticket (per_trade) x the drawdown
+    ladder (ICT Ep41) x the day's news size (newsday.verdict) x the setup's bias size (models.bias_check).
+    today: the R of the day's filled tickets so far; real: None decides it with real_money.
+    -> {"max_loss", "base", "how", "factor", "why": [reasons for the factor], "real", "ladder"}"""
+    if real is None:
+        real = real_money(cfg, doc, model, day)
+    base, how = per_trade(cfg, model, real, doc)
+    lad = ladder(doc, day, today)
+    news = float(verdict.get("size", 1.0)) if verdict.get("trade", True) else 1.0
+    bias = float(bias_size or 1.0)
+    f = lad["factor"] * news * bias
+    why = ([lad["why"]] if lad["factor"] != 1 else []) + (["the news size x%g" % news] if news != 1 else []) + \
+        (list(bias_notes or []) if bias != 1 else [])
+    return {"max_loss": round(base * f, 2), "base": base, "how": how, "factor": round(f, 4), "why": why,
+            "real": bool(real), "ladder": lad}
+
+
+def risk_parts(r):
+    """How ticket_risk got there: "$20.00 (1% of $2,000.00: ...) x0.5 (the news size x0.5)"."""
+    out = "%s (%s)" % (U.money(r["base"]), r["how"])
+    if r["factor"] != 1:
+        out += " x%g (%s)" % (round(r["factor"], 3), "; ".join(r["why"]))
+    return out
+
+
+def risk_text(r):
+    """ticket_risk as one line: "risk $10.00 = $20.00 (1% of $2,000.00: ...) x0.5 (the news size x0.5)"."""
+    return "risk %s = %s" % (U.money(r["max_loss"]), risk_parts(r))
+
+
+def daily_cap(cfg):
+    """The most a day may risk. -> (dollars or 0, why)"""
+    d = float(cfg.get("max_daily_loss_usd") or 0)
+    bud = float(cfg.get("budget") or 0)
+    if not cfg.get("guide_risk", True) or not bud:
+        return d, "your max_daily_loss_usd"
+    g = round(bud * GUIDE_DAILY_PCT / 100.0, 2)
+    if d and d <= g:
+        return d, "your max_daily_loss_usd"
+    return g, "TJR D13: %g%% of your %s budget%s" % (GUIDE_DAILY_PCT, U.money(bud),
+                                                     "; your max_daily_loss_usd is %s" % U.money(d) if d else "")
+
+
+def win_streak(doc):
+    """Winning tickets in a row, newest back."""
+    n = 0
+    for s in reversed([x for x in tickets(doc) if x["result"]["status"] in FILLED]):
+        if (s["result"].get("R") or 0) > 0:
+            n += 1
+        else:
+            break
+    return n
+
+
+def back_to_paper(doc, day):
+    """TJR D27: drop straight back to paper after heavy losses. -> reason or None"""
+    t = [s for s in tickets(doc, before=day.isoformat()) if s["result"]["status"] in FILLED]
+    real = [s for s in t if s.get("real")]
+    if not real:
+        return None
+    since = None
+    if len(real) >= 2 and all((s["result"].get("R") or 0) < 0 for s in real[-2:]):
+        since = real[-1]["date"]
+        why = "two real-money losses in a row"
+    else:
+        dates = sorted(set(s["date"] for s in t))[-5:]
+        lost = sum(s["result"]["R"] for s in real if s["date"] in dates and (s["result"].get("R") or 0) < 0)
+        if lost <= -3:
+            since = real[-1]["date"]
+            why = "%.1fR lost on real-money tickets in the last 5 sessions" % lost
+    if not since:
+        return None
+    after = [s for s in t if s["date"] > since and not s.get("real")]
+    if len(after) >= 5 and sum(s["result"]["R"] for s in after[:5]) > 0:
+        return None
+    return ("%s: back to paper (TJR D27: drop straight back to demo after heavy losses) until 5 paper tickets "
+            "add up to more than zero (%d so far)" % (why, len(after)))
 
 
 # ---------------------------------------------------------------- the per-model gate

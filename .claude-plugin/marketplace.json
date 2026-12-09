@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "nasdaq-trader",
-      "description": "Thirteen Claude skills for day trading US stocks on real-time data, with every time in Cairo time: every day-tradable stock on NASDAQ, NYSE, NYSE American and Cboe watched live for the study guide's four setups (ICT 2022, TJR, Werlein, Powell), the guide's news days, risk ladder, exits and journal, a playbook of its rules, a Stocks in Play scanner, news and SEC filings, an entry timer with a 5-minute warning, an exit planner, a time machine, a risk check (T+1, PDT, earnings), a position sizer, order tickets you enter by hand (paper by default, never without your yes), price alerts, an earnings analyst and a Form 4 insider tracker.",
+      "description": "Fourteen Claude skills for day trading US stocks on real-time data, the study guide's way only, with every time in Cairo time: every day-tradable stock on NASDAQ, NYSE, NYSE American and Cboe watched live for the guide's four setups (ICT 2022, TJR, Werlein, Powell), the guide's news days, risk, drawdown ladder, exits and journal, a playbook of its rules, a Stocks in Play scanner with the pre-open grade, news and SEC filings, the four models on one stock with a 5-minute heads-up, the guide's exit plan, a time machine that replays the models, a risk check (T+1, PDT, earnings), a position sizer at the guide's risk, order tickets you enter by hand (paper by default, never without your yes), a trade log, price alerts, an earnings analyst and a Form 4 insider tracker.",
       "source": "./",
       "category": "productivity",
       "homepage": "https://github.com/omarahmedhassan444-netizen/nasdaq-trader"

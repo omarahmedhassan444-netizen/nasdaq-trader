@@ -129,9 +129,22 @@ class Verdict(unittest.TestCase):
         mon = self.v("2026-12-07", doc)
         self.assertFalse(mon["trade"])                                       # No-News Monday
         tue = self.v("2026-12-08", doc)
+        self.assertFalse(tue["trade"])                                       # ICT checklist 2: skip blank days
+        self.assertTrue(tue["study"])
+        self.assertIn("blank day", tue["reasons"][0])
+        tue = self.v("2026-12-08", doc, {"blank_day": "catalyst"})
         self.assertEqual((tue["trade"], tue["catalyst_only"], tue["size"]), (True, True, 0.5))
-        self.assertFalse(self.v("2026-12-08", doc, {"blank_day": "skip"})["trade"])
-        self.assertTrue(self.v("2026-12-07", doc, {"no_news_monday": "trade"})["trade"])
+        self.assertTrue(self.v("2026-12-07", doc, {"no_news_monday": "trade", "blank_day": "catalyst"})["trade"])
+
+    def test_the_days_before_cpi_and_ppi_are_for_study(self):
+        doc = doc_with([{"date": "2026-12-10", "time": "08:30", "title": "CPI", "kind": "CPI", "impact": "high"},
+                        {"date": "2026-12-15", "time": "08:30", "title": "PPI", "kind": "PPI", "impact": "high"}],
+                       covered=(("2026-12-07", "2026-12-18"),))
+        mon = self.v("2026-12-14", doc)                                      # PPI on Tuesday the 15th
+        self.assertFalse(mon["trade"])
+        self.assertTrue(any("the day before PPI" in r for r in mon["reasons"]))
+        wed = self.v("2026-12-09", doc)                                      # FOMC, and CPI on Thursday
+        self.assertTrue(any("the day before CPI" in r for r in wed["reasons"]))
 
     def test_lines_read_in_cairo(self):
         out = "\n".join(N.lines(self.v("2026-12-09")))

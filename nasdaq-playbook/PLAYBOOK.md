@@ -299,14 +299,14 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - FVGs needn't fully fill (unlike Chris Lori's liquidity voids). [TOOL] the limit sits at the gap's edge.
 - The 1m-5m model = scalping; day trading = 15m/5m around midnight PO3. [KNOW]
 - Fast-market lunch: retracing into a discount FVG going into lunch. [KNOW]
-- Four entries inside a discount FVG: (1) an OTE limit 62-79%, (2) Turtle Soup, (3) an FVG edge limit below 50%, (4) a buy stop above the prior swing high (least preferred). [TOOL] (3) is the default; (1) is a confluence.
+- Four entries inside a discount FVG: (1) an OTE limit 62-79%, (2) Turtle Soup, (3) an FVG edge limit below 50%, (4) a buy stop above the prior swing high (least preferred). [TOOL] (3) is the default; (1) is a confluence; (4) is never used: every ticket is a limit, so nothing is chased.
 - Roll on Barchart the day next-quarter OI passes. [N/A]
 
 ### Ep39
 - Time first, PD array second; normal ranges obey programmed boundaries until intervention (FOMC). Equal lows are not automatic reversals (a 4070 breach to the daily FVG at 4040). [KNOW]
 - Bearish breaker: a raid above highs, a break of the prior low, a return to the lowest down-close candle before the stop-run high (needs a downside DOL). [TOOL] ict.breaker (both sides).
 - Failed order flow: multiple sell-side sweeps with no expansion + piercing a supporting bearish OB = trim. [KNOW]
-- Caleb's 5-point ES model: (1) 8:30: sell above / buy below the midnight open; take 5 handles ($250 a mini) and stop; (2) 9:30 only if 8:30 was missed or stopped; (3) 1:30 PM / 3-4 PM MOC; demo the PM if the AM won; (4) full size only on Medium/High news days. [TOOL] (2) the open; (3) PM tickets are PAPER when the AM won; (4) blank days are half size. [STOCKS] (1) stocks don't trade at 08:30 for most retail brokers' tickets.
+- Caleb's 5-point ES model: (1) 8:30: sell above / buy below the midnight open; take 5 handles ($250 a mini) and stop; (2) 9:30 only if 8:30 was missed or stopped; (3) 1:30 PM / 3-4 PM MOC; demo the PM if the AM won; (4) full size only on Medium/High news days. [TOOL] (2) the open; (3) PM tickets are PAPER when the AM won; (4) blank days are study days (half size with "blank_day": "catalyst"). [STOCKS] (1) stocks don't trade at 08:30 for most retail brokers' tickets.
 
 ### Ep40
 - Realistic bias: (1) weekly expansion, (2) top-down DOL W, D, 4H, 1H, 15m, 5m-1m, (3) Forex Factory Red/Orange (ignore Yellow), (4) killzones only on news days. [TOOL] bias.py, newsday.py.
@@ -339,7 +339,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 
 ### ICT's 20-item checklist (`playbook.py checklist` prints it with today's answers)
 1. NY time zone; Forex.com feed; no JPY; front month on Barchart; roll when OI exceeds. [TOOL] Cairo and NY times; [N/A] the rest.
-2. Red/Orange only; ignore Yellow; skip blank days; stop by Wednesday on NFP weeks; Friday AM only before Monday holidays. [TOOL] newsday.py (blank days: catalyst stocks only at half size by default; "blank_day": "skip" skips them).
+2. Red/Orange only; ignore Yellow; skip blank days; stop by Wednesday on NFP weeks; Friday AM only before Monday holidays. [TOOL] newsday.py (blank days are study days by default; "blank_day": "catalyst" trades stocks with their own catalyst at half size).
 3. Weekly expansion bias + seasonals (never predict the close); DXY risk-on/off. [TOOL] bias.py, the dollar index.
 4. Daily swings, equal highs/lows, unfilled FVGs, breakers; daily OBs with 4 levels. [TOOL] bias.day_map, ict.
 5. The Sunday 6 PM gap extended all week. [STOCKS] the new-week opening gap from daily bars.
@@ -596,14 +596,16 @@ No-News Mondays [TOOL newsday, "no_news_monday": "skip"]; pre-news London [N/A];
 
 ## Your settings against the guide
 
-| Setting | Yours | The guide |
-|---|---|---|
-| max_loss_per_trade_usd | $50 on $2,000 = 2.5% | ICT 1% max (0.25-0.5% learning); TJR 1-3%; Werlein 1-2% |
-| max_daily_loss_usd | $150 | TJR 1-3% a day |
-| trades_per_day | 1 | TJR D21; ICT 1 a week while learning |
-| paper | true | everyone: demo first |
+| Setting | Yours | The guide | What the tools use ("guide_risk" on, the default) |
+|---|---|---|---|
+| max_loss_per_trade_usd | $50 on $2,000 = 2.5% | ICT 1% max (0.25-0.5% learning); TJR 1-3%; Werlein 1-2% | ICT and Powell $20 (1%), Werlein $40 (2%), TJR $50 (yours: under 3%) |
+| max_daily_loss_usd | $150 | TJR 1-3% a day | $60 (3%: TJR D13) |
+| trades_per_day | 1 | TJR D21; ICT 1 a week while learning | 1 a day, 3 a week, ICT 2022 once a week while learning |
+| paper | true | everyone: demo first | paper, and each model's edge gate |
 
-The tool prints this comparison every morning; it never changes your numbers by itself.
+The tool prints this comparison every morning (`playbook.py today`). It never edits your config:
+the guide's risk caps each ticket below your max loss where the guide asks for less, and
+`"guide_risk": false` in your config turns that off.
 
 ## Sources (as given in the guide)
 

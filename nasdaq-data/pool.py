@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""The pool and who is in play: shared by nasdaq-scanner (scan.py premarket and sip)
-and day.py, so the stocks you are shown are the stocks the rule trades.
+"""The pool and who is in play: shared by nasdaq-scanner (scan.py premarket and inplay),
+modeltest.py and day.py, so the stocks you are shown are the stocks the models watch.
 
-  pool_rows      the most traded NASDAQ stocks over min_price, from TradingView's
+  pool_rows      every day-tradable US common stock over min_price, from TradingView's
                  screener (one request), with their pre-market numbers and next
                  earnings date
   premarket      the pre-market movers among them (gap and volume before 09:30)
   earnings_map   {SYMBOL: "YYYY-MM-DD HH:MM"} New York time of the next report
   history        5-minute bars (enough sessions for the relative volume) and daily
                  bars for a list of tickers, or the same from saved files
-  rank           the rule's candidates on one day (rule.candidate), the in-play
-                 list (rule.in_play) and each one's levels (rule.levels)
+  rank           the candidates on one day (rule.candidate) and the in-play list
+                 (rule.in_play)
+  watchlist      the stocks in play for the models (green or red opening range)
+  premarket_grade  a pre-market mover graded on its daily bias (TJR D44)
+  in_play_info   a stock in play graded the guide's way: its daily bias, map and
+                 pre-open grade (TJR D44)
+  focus          today's FOCUS: the one or two charts that can get a ticket (TJR D4, D29)
 
 Every failure names the ticker and the reason; a ticker is never dropped silently.
 """
@@ -21,9 +26,9 @@ import os
 
 import us_data as E
 import rule as R
+import bias as B
 
-POOL = 2000                  # every liquid US stock (about 1,700 over $5 and $20 million a day); the ORB
-                             # backtest's pool was the 300 most traded NASDAQ stocks
+POOL = 2000                  # every liquid US stock (about 1,700 over $5 and $20 million a day)
 SESSIONS = R.DEFAULTS["rvol_days"] + 2
 DAILY_BARS = 40
 
@@ -150,7 +155,7 @@ def save_earnings(path, emap, now_utc):
 # ---------------------------------------------------------------- bars
 
 def read_saved(folder):
-    """A folder with 5m/ and 1d/ chart files (backtest.py --save writes it) -> ({sym: bars}, {sym: bars})."""
+    """A folder with 5m/ and 1d/ chart files (modeltest.py --save writes it) -> ({sym: bars}, {sym: bars})."""
     def load(sub):
         out = {}
         d = os.path.join(folder, sub)
@@ -158,7 +163,13 @@ def read_saved(folder):
             return out
         for name in sorted(os.listdir(d)):
             if name.endswith((".json", ".json.gz")):
-                bars, meta = E.bars_of_chart(json.loads(E.read_text(os.path.join(d, name))))
+                doc = json.loads(E.read_text(os.path.join(d, name)))
+                if "bars" in doc:                         # {"symbol", "exchange", "bars"} (modeltest.py --save)
+                    bars, meta = doc["bars"], doc
+                    if doc.get("exchange") and doc.get("symbol"):
+                        E.LISTING[doc["symbol"]] = doc["exchange"]
+                else:
+                    bars, meta = E.bars_of_chart(doc)
                 out[E.norm_symbol(meta.get("symbol") or name.split(".")[0])] = bars
         return out
     if not os.path.isdir(folder):
@@ -196,7 +207,7 @@ def closed_only(bars, now_utc, step=300):
 def rank(intraday, daily, day, st, earnings=None, now_utc=None):
     """The rule on one day for every ticker. -> (candidates, in_play, skipped)
     candidates: every rule.candidate() (with "why_not" for the ones that do not qualify)
-    in_play:    the top_n by RVOL, each with its "levels" (entry, stop, target, risk)
+    in_play:    the top_n by RVOL that pass every floor (rule.in_play)
     skipped:    {SYMBOL: reason} for tickers with no complete range today"""
     cands, skipped = [], {}
     n = st["range_minutes"] // R.STEP
@@ -212,17 +223,10 @@ def rank(intraday, daily, day, st, earnings=None, now_utc=None):
         c = R.candidate(sym, days, day, ctx, st, earnings)
         if c is not None:
             cands.append(c)
-    top = R.in_play(cands, st)
-    for c in top:
-        try:
-            c["levels"] = R.levels(c, st)
-        except R.RuleError as e:
-            c["levels"] = None
-            c["why_not"] = str(e)
-    return cands, [c for c in top if c.get("levels")], skipped
+    return cands, R.in_play(cands, st), skipped
 
 
-# reasons of the opening-range rule that do not keep a stock off the models' watchlist: its RVOL floor
+# reasons rule.py's in-play test gives that do not keep a stock off the models' watchlist: its RVOL floor
 # is the watchlist's own min_rvol, and a red opening range is often the raid the models buy (ICT's Judas swing)
 SOFT_WHY = ("the opening range is red", "relative volume ")
 
@@ -241,3 +245,48 @@ def watchlist(cands, n, min_rvol, halted=None, earnings=None):
             continue
         out.append(c)
     return out[:n]
+
+
+def before(daily, day):
+    """The daily bars from before `day` (today's bar is not a closed day yet)."""
+    return [b for b in daily or [] if E.et_of_ts(b["t"]).date() < day]
+
+
+def in_play_info(c, daily, day, ext=None, gap=None):
+    """A stock in play (a watchlist() candidate) graded the guide's way: its daily bias on the 09:30 open
+    (bias.py), its map (ext: the extended-hours bars, for the pre-market high, low and open) and the
+    pre-open grade (TJR D44: skip chop, conflicting time frames and counter-daily trades).
+    -> {"daily", "bias", "map", "grade": (grade, why), "catalyst"}"""
+    dd = before(daily, day)
+    o930 = (c.get("range") or {}).get("open")
+    b = B.bias(dd, o930)
+    return {"daily": dd, "bias": b, "map": B.day_map(dd, day, ext, o930), "grade": B.preopen_grade(b),
+            "catalyst": "opening-range RVOL %.1fx%s" % (
+                c["rvol"], (", a %+.1f%% pre-market gap" % gap) if gap and abs(gap) >= 2 else "")}
+
+
+def premarket_grade(m, daily, day):
+    """A pre-market mover (premarket()) graded before the open (TJR D44: 30 minutes before; skip chop,
+    conflicting time frames and counter-daily trades) on its daily bias at the pre-market price.
+    -> (grade, why, bias), or None with fewer than 10 daily bars."""
+    dd = before(daily, day)
+    if len(dd) < 10:
+        return None
+    price = m.get("premarket_price") or dd[-1]["c"] * (1 + float(m.get("premarket_gap") or 0) / 100.0)
+    b = B.bias(dd, price)
+    g, why = B.preopen_grade(b)
+    return g, why, b
+
+
+GRADE_ORDER = {"A+": 0, "A": 1, "B": 2}
+
+
+def focus(watch, info, n):
+    """Today's FOCUS (TJR D4: cut the watchlist to one or two; D29: the single-chart rule): the n best of
+    the stocks in play by pre-open grade (A before B; "skip" never), then by opening-range RVOL (the order
+    of `watch`). n = 0: every stock in play. -> [symbols], best first."""
+    if not n:
+        return list(watch)
+    ranked = [s for s in watch if info[s]["grade"][0] in GRADE_ORDER]
+    ranked.sort(key=lambda s: (GRADE_ORDER[info[s]["grade"][0]], watch.index(s)))
+    return ranked[:n]

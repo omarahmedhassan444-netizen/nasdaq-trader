@@ -170,6 +170,22 @@ def swings(bars, n=1, upto=None):
     return out
 
 
+def two_candle_swings(bars, upto=None):
+    """TJR D6, the 2-candle rule: an up-close candle followed by a down-close candle makes a HIGH at the
+    higher of their two wicks; a down-close candle followed by an up-close candle makes a LOW at the
+    lower of their two wicks. Known once the second candle has closed.
+    -> [{"i" (the second candle), "side", "price", "t"}], in time order."""
+    last = (len(bars) - 1) if upto is None else upto
+    out = []
+    for k in range(1, last + 1):
+        a, b = bars[k - 1], bars[k]
+        if up(a) and down(b):
+            out.append({"i": k, "side": "high", "price": max(a["h"], b["h"]), "t": b["t"]})
+        elif down(a) and up(b):
+            out.append({"i": k, "side": "low", "price": min(a["l"], b["l"]), "t": b["t"]})
+    return out
+
+
 def tiers(sw):
     """ICT Ep12, the swing tiers, added as "tier" to each swing (in place; returns sw):
     ST  short-term: any 3-candle swing;

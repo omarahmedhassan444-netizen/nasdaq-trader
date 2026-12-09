@@ -41,7 +41,8 @@ def kinds(ev):
     return [e["kind"] for e in ev]
 
 
-COST_R = 10.0 * (0.05 + 0.003) / 100 * 2 / 0.1        # slippage and fees both ways, in R
+FEE_R = 10.0 * 0.003 * 2 / 100 / 0.1                  # the fees both ways, in R (a limit pays no spread)
+SLIP_R = 10.0 * 0.05 / 100 / 0.1                       # the slippage of a stop or market exit, in R
 FLAT_I = 379                                           # the 1-minute bar that closes at 15:50
 
 
@@ -66,7 +67,7 @@ class Walk(unittest.TestCase):
         res, ev = M.walk(setup(), bars, self.st, FLAT_I)
         self.assertEqual(res["status"], "tp1 + be")
         self.assertEqual(kinds(ev), ["place", "fill", "tp1", "be"])
-        self.assertAlmostEqual(res["R"], 0.5 - COST_R, places=3)       # half off at +1R, the rest at breakeven
+        self.assertAlmostEqual(res["R"], 0.5 - FEE_R - 0.5 * SLIP_R, places=3)   # half off at +1R, the rest at the stop
         self.assertEqual((res["fill_hm"], res["wait_min"]), ("09:36", 6))
         self.assertEqual([e["at"] for e in ev], [5, 7, 9, 10])         # each known when its bar has closed
 
@@ -91,8 +92,35 @@ class Walk(unittest.TestCase):
         bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.0, 10.01, 9.85, 9.9)] + [FLAT] * 3)
         res, ev = M.walk(setup(), bars, self.st, FLAT_I)
         self.assertEqual(res["status"], "loss")
-        self.assertAlmostEqual(res["R"], -1 - COST_R, places=3)
+        self.assertAlmostEqual(res["R"], -1 - FEE_R - SLIP_R, places=3)
         self.assertEqual(kinds(ev)[-1], "stop")
+
+    def test_tp1_tp2_and_the_target_pay_fees_only(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.05, 10.12, 10.04, 10.1),
+                                       (10.1, 10.22, 10.08, 10.2), (10.2, 10.31, 10.18, 10.3)] + [FLAT] * 3)
+        res, ev = M.walk(setup(tp2=10.2), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "win")
+        self.assertEqual(kinds(ev), ["place", "fill", "tp1", "tp2", "target"])
+        self.assertAlmostEqual(res["R"], 0.5 * 1 + 0.25 * 2 + 0.25 * 3 - FEE_R, places=3)
+        self.assertTrue(res["tp2_hit"])
+
+    def test_a_close_under_a_rebalanced_intermediate_low_ends_the_trade(self):
+        rows = [FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.01, 10.08, 10.01, 10.07), (10.07, 10.12, 10.06, 10.11),
+                             (10.11, 10.12, 10.04, 10.05), (10.05, 10.1, 10.05, 10.09), (10.09, 10.09, 10.02, 10.03)]
+        res, ev = M.walk(setup(tp1=None, target=10.5), bars_from(rows + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual(res["status"], "invalid")                     # ICT Ep12: the premise broke
+        self.assertEqual(kinds(ev), ["place", "fill", "invalid"])
+        self.assertEqual((ev[-1]["price"], ev[-1]["stop"]), (10.03, 10.04))
+        self.assertAlmostEqual(res["R"], 0.3 - FEE_R - SLIP_R, places=3)
+        _, msg, urgent = M.event_text(setup(), ev[-1], 100, D, self.st)
+        self.assertIn("intermediate low $10.04", msg)
+        self.assertTrue(urgent)
+
+    def test_powells_limit_dies_past_079(self):
+        bars = bars_from([FLAT] * 5 + [(10.05, 10.09, 10.04, 10.08)] + [FLAT] * 5)
+        res, ev = M.walk(setup(cancel_above=10.08), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "missed")
+        self.assertIn("0.79", res["reason"])
 
     def test_no_fill_by_the_cancel_time(self):
         bars = bars_from([FLAT] * 40)
@@ -105,6 +133,18 @@ class Walk(unittest.TestCase):
         res, ev = M.walk(setup(), bars, self.st, FLAT_I)
         self.assertEqual(res["status"], "open")
         self.assertEqual(kinds(ev), ["place", "fill"])
+
+
+class Grades(unittest.TestCase):
+    def test_only_the_extras_make_the_grade(self):
+        self.assertEqual([M.grade_of(n) for n in (0, 1, 2, 3, 5)], ["C", "B", "A", "A+", "A+"])
+        self.assertTrue(M.grade_ok("A+", "A+"))
+        self.assertTrue(M.grade_ok("A+", "A"))
+        self.assertFalse(M.grade_ok("A", "A+"))
+        self.assertTrue(M.grade_ok("C", None))
+        st = M.settings({"models_settings": {"grade_extras": {"A+": 4}, "min_grade": "A"}})
+        self.assertEqual((M.grade_of(3, st), st["min_grade"]), ("A", "A"))
+        self.assertEqual(M.settings()["grade_extras"]["A+"], 3)         # the defaults stay as they were
 
 
 class EarlyClose(unittest.TestCase):
@@ -265,6 +305,39 @@ HALTS = """<?xml version="1.0" encoding="utf-8"?>
 <ndaq:IssueSymbol>BRK/B</ndaq:IssueSymbol><ndaq:ReasonCode>M1</ndaq:ReasonCode>
 <ndaq:ResumptionTradeTime>09:50:00</ndaq:ResumptionTradeTime></item>
 </channel></rss>"""
+
+
+class LimitPrices(unittest.TestCase):
+    """A ticket's prices on the US price grid, and a resting limit cancelled before a news blackout (TJR D19)."""
+
+    def ctx(self, blackouts=()):
+        return {"step": 1, "bars": bars_from([FLAT] * 400), "symbol": "TEST", "day": D, "market": {},
+                "news": {"blackouts": list(blackouts)} if blackouts else {}, "map": {"levels": {}},
+                "bias": {"bias": "bullish", "why": ["the daily broke up"]}}
+
+    def test_targets_are_floored_to_the_tick(self):
+        # a sell limit at or under the level, so it fills when the level trades: 10.1075 -> 10.10, not 10.11
+        s = M.make(self.ctx(), "tjr", "model 3", 10, 10.0, 9.9, {"tp1": 10.1075, "target": 10.3349}, ["sweep"],
+                   [("x", "one")], M.settings())
+        self.assertEqual((s["tp1"], s["target"], s["rr"]), (10.1, 10.33, 3.3))
+
+    def test_the_ladder_is_on_the_grid(self):
+        self.assertEqual(M.on_grid(379.6049, 373.36), 379.6)
+        self.assertEqual(M.on_grid(370.8325, 373.36, down=True), 370.83)          # a stop rounds down
+        self.assertEqual(M.on_grid(370.83, 373.36, down=True), 370.83)
+        self.assertEqual((M.on_grid(0.12346, 0.5), M.on_grid(0.12346, 0.5, down=True)), (0.1235, 0.1234))
+
+    def test_a_limit_is_cancelled_before_a_news_blackout(self):
+        st = M.settings()
+        self.assertEqual(M.expire_index(self.ctx(), "tjr", 10, st), 45)          # live 09:46, 30 minutes
+        c = self.ctx([("10:00", "10:30", "ISM Services PMI at 10:00")])
+        self.assertEqual(M.expire_index(c, "tjr", 10, st), 29)                     # gone at 10:00, not 10:16
+        self.assertEqual(M.expire_index(c, "tjr", 70, st), 89)                     # after it: to 11:00 as usual
+        s = M.make(c, "tjr", "model 3", 10, 10.0, 9.9, {"target": 10.33}, ["sweep"], [("x", "one")], st)
+        self.assertEqual((s["live_hm"], s["expire_hm"]), ("09:46", "10:00"))
+        s = M.make(c, "tjr", "model 3", 25, 10.0, 9.9, {"target": 10.33}, ["sweep"], [("x", "one")], st)
+        self.assertEqual(s["why_not"], "no time: the limit would go live at 17:01 Cairo (10:01 ET), when its window "
+                                       "or the last entry time has passed or a news blackout has started")
 
 
 class Universe(unittest.TestCase):

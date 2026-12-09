@@ -4,7 +4,9 @@
     python3 alerts.py clock                          # is the market open? next open / close (Cairo and ET)
     python3 alerts.py quote CDNA --write             # quotes -> trader-us/prices.json
     python3 alerts.py quote --holdings --write       # every ticker in your portfolio and plan
-    python3 alerts.py add --from-plan                # fill, stop, target, warnings, cancel and flat-by times
+    python3 alerts.py add --from-plan                # every step of the plan (exit.py plan --write): place,
+                                                     # fill, cancel, TP1, TP2, the ladder, stop, target, 2 hours,
+                                                     # flat by 15:50
     python3 alerts.py add --symbol CDNA --stop 84.06
     python3 alerts.py add --symbol CDNA --target 93.70
     python3 alerts.py add --at 15:45 --label "5-minute warning: sell by 15:50" --before-close
@@ -23,7 +25,6 @@ Rule types:
   below / stop    the price is at or below "price"
   warn_above      GET READY: the price is at or above "price" (on the way to a target)
   warn_below      GET READY: the price is at or below "price" (on the way to a stop)
-  fill            the day's high reached "price": a buy stop there has filled
   fill_below      the price is at or below "price": a buy limit there has filled
   pct_move        the price moved "pct" percent or more from the previous close
                   (or from "ref" if you give one); "direction": "up" or "down"
@@ -39,19 +40,18 @@ Rule types:
 A rule with "after": ID is watched only once rule ID has rung today; one with
 "unless": ID only while rule ID has not.
 
-The 5-minute rule. add --from-plan writes, for the plan's day:
-  - for a buy-stop plan (sip): a fill alert at the buy stop; 5 minutes before
-    no_entries_after (15:25 for 15:30) a warning to cancel it if it has not
-    filled, then the cancel time itself (both skipped once it filled)
-  - a GET READY warning halfway from the entry to the stop, and halfway to the
-    target, then the stop and the target themselves (after the fill)
-  - a time warning 5 minutes before flat_by (15:45 for 15:50), then flat_by
-  - for a limit plan (the guide's setups, nasdaq-data/models.py): PLACE NOW at
-    good_from (5 minutes after the setup: the heads-up), a fill alert at the
-    limit, the cancel warning and the cancel at good_until (both skipped once
-    it filled), TP1 (sell half, the stop to breakeven), the risk ladder (the
-    stop 25% closer halfway to the target, breakeven at 75%), and the 2-hour
-    hold limit after the fill (ICT Ep21), with its 5-minute warning
+The 5-minute rule. add --from-plan reads a plan of the guide's four models
+(nasdaq-exit: exit.py plan --write; every entry is a BUY LIMIT) and writes, for
+the plan's day:
+  - PLACE NOW at good_from: 5 minutes after the setup (the heads-up), never
+    before; skip it if the price came back to the entry first (never chase)
+  - a fill alert at the limit; 5 minutes before good_until a warning to cancel
+    it if it has not filled, then the cancel itself (both skipped once it filled)
+  - after the fill: TP1 (sell half, the stop to breakeven: ICT Ep14), TP2 (sell
+    half of what is left: TJR D37), the risk ladder (the stop 25% closer halfway
+    to the target, breakeven at 75%; skipped once TP1 moved it to breakeven),
+    the stop, the target, the 2-hour hold limit (ICT Ep21) with its 5-minute
+    warning, and a warning 5 minutes before flat_by (15:45 for 15:50), then flat_by
 so you hear about every action at least 5 minutes before you have to take it
 in your broker app, whenever the clock or the price allows it.
 
@@ -254,7 +254,7 @@ def _read(path, default):
 
 # ---------------------------------------------------------------- rules
 
-LEVEL_TYPES = {"above", "below", "stop", "target", "warn_above", "warn_below", "fill", "fill_below"}
+LEVEL_TYPES = {"above", "below", "stop", "target", "warn_above", "warn_below", "fill_below"}
 PRICE_TYPES = LEVEL_TYPES | {"pct_move", "opening_bell", "time"}
 NO_QUOTE = {"opening_bell", "time"}
 
@@ -318,7 +318,7 @@ def ring_time(rule, status):
 
 
 LEVEL_WORDS = {"stop": "stop", "target": "target", "warn_below": "GET READY level",
-               "warn_above": "GET READY level", "fill": "buy stop", "fill_below": "buy limit"}
+               "warn_above": "GET READY level", "fill_below": "buy limit"}
 
 
 def evaluate(rules, quotes, status, state, now_utc):
@@ -330,16 +330,16 @@ def evaluate(rules, quotes, status, state, now_utc):
     stamp = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     rings = []
     for r in rules:
+        if not active(r, today):
+            continue                       # another day's rule (an old plan's) is not even read
         validate(r)
         rid = r.get("id") or "%s-%s" % (r.get("symbol", "market"), r["type"])
-        if not active(r, today):
-            continue
         if r.get("after") and not _rang_today(rung.get(r["after"]), today):
             continue
         if r.get("unless") and _rang_today(rung.get(r["unless"]), today):
             continue
         typ = {"stop": "below", "target": "above", "warn_below": "below", "warn_above": "above",
-               "fill": "above", "fill_below": "below"}.get(r["type"], r["type"])
+               "fill_below": "below"}.get(r["type"], r["type"])
         if typ == "opening_bell":
             if status["open"] and not _rang_today(rung.get(rid), today):
                 rings.append({"id": rid, "symbol": "", "message": "Opening bell: the US market is open (%s)%s."
@@ -372,10 +372,10 @@ def evaluate(rules, quotes, status, state, now_utc):
                     msg += " Open your broker app now and get the %s sell ready." % sym
                 elif sym and r.get("action") == "cancel-warn":
                     msg += " Open your broker app: if the %s %s has not filled, you cancel it in 5 minutes." % (
-                        sym, r.get("order") or "buy stop")
+                        sym, r.get("order") or "buy limit")
                 elif sym and r.get("action") == "cancel":
                     msg += (" If the %s %s has not filled, CANCEL it now (and its bracket): no new trades "
-                            "after this." % (sym, r.get("order") or "buy stop"))
+                            "after this." % (sym, r.get("order") or "buy limit"))
                 elif sym and r.get("action") == "place":
                     msg += " " + (r.get("note") or "Place the %s order now." % sym)
                 rings.append({"id": rid, "symbol": sym, "message": msg})
@@ -389,15 +389,11 @@ def evaluate(rules, quotes, status, state, now_utc):
         late = E.delay_phrase(q.get("delay_seconds") or 0)
         if typ in ("above", "below"):
             hit = p >= r["price"] if typ == "above" else p <= r["price"]
-            if r["type"] == "fill" and not hit and isinstance(q.get("high"), (int, float)):
-                hit = q["high"] >= r["price"]      # the day's high: a buy stop fills on the touch
             if hit and rid not in rung:
                 word = "at or above" if typ == "above" else "at or below"
                 label = LEVEL_WORDS.get(r["type"], "alert level")
                 head = "GET READY: " if r["type"].startswith("warn_") else (
-                    "FILLED? " if r["type"] in ("fill", "fill_below") else "")
-                if r["type"] == "fill":
-                    word = "the day's high reached"
+                    "FILLED? " if r["type"] == "fill_below" else "")
                 rings.append({"id": rid, "symbol": sym, "message": "%s%s %s $%s%s: %s your %s $%s%s."
                               % (head, sym, "is" if status["open"] else "last", _px(p), late, word, label,
                                  _px(r["price"]), (" (" + r["note"] + ")") if r.get("note") else "")})
@@ -446,74 +442,30 @@ def _when(hhmm, day, moves=False):
 
 
 def rules_from_plan(plan, cfg_flat_by=None, cfg_cutoff=None):
-    """trader-us/plan.json -> for a buy-stop plan the fill and the cancel warnings; GET READY warnings,
-    the stop, the target, a 5-minute warning before flat_by and flat_by itself, all for the plan's day."""
+    """trader-us/plan.json (a limit plan of the guide's four models, from nasdaq-exit) -> the rules for
+    every step of it, for the plan's day."""
     if not isinstance(plan, dict) or not plan.get("symbol"):
-        raise AlertError("the plan has no symbol (run nasdaq-exit first)")
+        raise AlertError("the plan has no symbol (make one with nasdaq-exit: exit.py plan --write)")
     sym = str(plan["symbol"]).upper()
     lo = sym.lower()
-    out = []
-    for key in ("stop", "target"):
+    for key in ("entry", "stop", "target"):
         v = plan.get(key)
         if not isinstance(v, (int, float)) or v <= 0:
-            raise AlertError("the plan has no %s (run nasdaq-exit)" % key)
-    entry, stop, target = plan.get("entry"), float(plan["stop"]), float(plan["target"])
-    sc = 10000 if stop < 1 else 100
-    buy_stop = str(plan.get("order_type") or "") == "buy stop" and isinstance(entry, (int, float))
-    limit = str(plan.get("order_type") or "") == "limit" and isinstance(entry, (int, float))
-    fill_id = "%s-plan-fill" % lo
-    pday = _plan_day(plan)
-    if limit:
-        return _limit_rules(plan, sym, lo, float(entry), stop, target, pday, cfg_flat_by, cfg_cutoff, fill_id)
-    if buy_stop:
-        # a time from the plan is already set for its day (moved up for an early close); only the
-        # config's everyday time moves with the close when the rule rings
-        cut = plan.get("good_until") or cfg_cutoff or "15:30"
-        cut_moves = not plan.get("good_until")
-        if _hhmm(cut) is None:
-            raise AlertError("no_entries_after %r is not a time like 15:30" % cut)
-        out.append({"id": fill_id, "symbol": sym, "type": "fill", "price": float(entry),
-                    "note": "check your fill; the bracket stop %s and target %s are live now" % (_px(stop), _px(target))})
-        out.append({"id": "%s-cancel-warning" % lo, "symbol": sym, "type": "time", "at": _minus(cut, LEAD_MIN),
-                    "label": "%d-minute warning: cancel the unfilled buy stop at %s" % (
-                        LEAD_MIN, _when(cut, pday, cut_moves)),
-                    "before_close": cut_moves, "action": "cancel-warn", "unless": fill_id})
-        out.append({"id": "%s-cancel" % lo, "symbol": sym, "type": "time", "at": cut,
-                    "label": "no new trades after %s" % _when(cut, pday, cut_moves), "before_close": cut_moves,
-                    "action": "cancel", "unless": fill_id})
-    if isinstance(entry, (int, float)) and stop < entry < target:
-        warn_lo = round(entry - WARN_SHARE * (entry - stop), 4 if sc == 10000 else 2)
-        warn_hi = round(entry + WARN_SHARE * (target - entry), 4 if sc == 10000 else 2)
-        out.append({"id": "%s-plan-warn-stop" % lo, "symbol": sym, "type": "warn_below", "price": warn_lo,
-                    "note": "halfway to the stop %s: open your broker app" % _px(stop)})
-        out.append({"id": "%s-plan-warn-target" % lo, "symbol": sym, "type": "warn_above", "price": warn_hi,
-                    "note": "halfway to the target %s: open your broker app" % _px(target)})
-    for key, word in (("stop", "plan stop"), ("target", "plan target")):
-        label = plan.get("%s_label" % key)
-        out.append({"id": "%s-plan-%s" % (lo, key), "symbol": sym, "type": key, "price": float(plan[key]),
-                    "note": word + (": " + label if label else "")})
-    flat = plan.get("flat_by") or cfg_flat_by or "15:50"
-    flat_moves = not plan.get("flat_by")    # nasdaq-exit already moved the plan's flat_by for an early close
-    if _hhmm(flat) is None:
-        raise AlertError("the plan's flat_by %r is not a time like 15:50" % flat)
-    out.append({"id": "%s-flat-by-warning" % lo, "symbol": sym, "type": "time", "at": _minus(flat, LEAD_MIN),
-                "label": "%d-minute warning: sell by %s" % (LEAD_MIN, _when(flat, pday, flat_moves)),
-                "before_close": flat_moves, "action": "warn"})
-    out.append({"id": "%s-flat-by" % lo, "symbol": sym, "type": "time", "at": flat,
-                "label": "flat by close", "before_close": flat_moves, "action": "flatten"})
-    if buy_stop:
-        for r in out:
-            if r["id"] != fill_id and not r.get("unless"):
-                r["after"] = fill_id
-    if plan.get("date"):
-        for r in out:
-            r["date"] = str(plan["date"])
-    return out
+            raise AlertError("the plan has no %s (make one with nasdaq-exit: exit.py plan --write)" % key)
+    if str(plan.get("order_type") or "") != "limit":
+        raise AlertError("the plan's order is %r: the guide's setups enter with a BUY LIMIT only. Make the plan "
+                         "with nasdaq-exit: exit.py plan --write" % plan.get("order_type"))
+    entry, stop, target = float(plan["entry"]), float(plan["stop"]), float(plan["target"])
+    if not stop < entry < target:
+        raise AlertError("the plan's prices make no sense: the stop %s, the entry %s and the target %s must rise "
+                         "in that order (long only)" % (_px(stop), _px(entry), _px(target)))
+    return _limit_rules(plan, sym, lo, entry, stop, target, _plan_day(plan), cfg_flat_by, cfg_cutoff,
+                        "%s-plan-fill" % lo)
 
 
 def _limit_rules(plan, sym, lo, entry, stop, target, pday, cfg_flat_by, cfg_cutoff, fill_id):
     """A limit plan (the guide's setups): place at good_from, the fill, cancel at good_until, TP1 and
-    breakeven, the risk ladder, the 2-hour hold limit, the stop, the target and flat_by."""
+    breakeven, TP2, the risk ladder, the 2-hour hold limit, the stop, the target and flat_by."""
     out = []
     gf = plan.get("good_from")
     if gf is not None and _hhmm(gf) is None:
@@ -543,20 +495,34 @@ def _limit_rules(plan, sym, lo, entry, stop, target, pday, cfg_flat_by, cfg_cuto
     out.append({"id": "%s-cancel" % lo, "symbol": sym, "type": "time", "at": cut, "order": "buy limit",
                 "label": "the limit's time is up at %s" % _when(cut, pday), "action": "cancel", "unless": fill_id})
     after = []
+    tp1_id = None
     if isinstance(tp1, (int, float)) and entry < tp1 < target:
-        after.append({"id": "%s-plan-tp1" % lo, "symbol": sym, "type": "above", "price": float(tp1),
+        tp1_id = "%s-plan-tp1" % lo
+        after.append({"id": tp1_id, "symbol": sym, "type": "above", "price": float(tp1),
                       "note": "TP1 (%s): sell %d%% now and move the stop to breakeven %s (ICT Ep14)" % (
                           plan.get("tp1_label") or "internal liquidity", int(plan.get("partial_pct") or 50),
                           _px(entry))})
+        tp2 = plan.get("tp2")
+        if isinstance(tp2, (int, float)) and tp1 < tp2 < target:
+            after.append({"id": "%s-plan-tp2" % lo, "symbol": sym, "type": "above", "price": float(tp2),
+                          "note": "TP2 (%s): sell %d%% of what you still hold; the rest rides to the target %s with "
+                                  "the stop at breakeven %s (TJR D37: scale out across the targets)" % (
+                                      plan.get("tp2_label") or "the next liquidity",
+                                      int(plan.get("partial2_pct") or 50), _px(target), _px(entry))})
     lad = plan.get("ladder") or {}
     if isinstance(lad.get("50"), (int, float)):
-        after.append({"id": "%s-plan-ladder-50" % lo, "symbol": sym, "type": "above", "price": float(lad["50"]),
-                      "note": "halfway to the target: move the stop up to %s, 25%% closer (the risk ladder)" %
-                              _px(lad.get("stop_at_50") or entry - 0.75 * (entry - stop))})
+        r50 = {"id": "%s-plan-ladder-50" % lo, "symbol": sym, "type": "above", "price": float(lad["50"]),
+               "note": "halfway to the target: move the stop up to %s, 25%% closer (the risk ladder)" %
+                       _px(lad.get("stop_at_50") or entry - 0.75 * (entry - stop))}
+        if tp1_id:
+            r50["unless"] = tp1_id            # TP1 already moved the stop to breakeven
+        after.append(r50)
     if isinstance(lad.get("75"), (int, float)):
-        after.append({"id": "%s-plan-ladder-75" % lo, "symbol": sym, "type": "above", "price": float(lad["75"]),
-                      "note": "75%% of the way to the target: move the stop to breakeven %s (the risk ladder)" %
-                              _px(entry)})
+        r75 = {"id": "%s-plan-ladder-75" % lo, "symbol": sym, "type": "above", "price": float(lad["75"]),
+               "note": "75%% of the way to the target: move the stop to breakeven %s (the risk ladder)" % _px(entry)}
+        if tp1_id:
+            r75["unless"] = tp1_id
+        after.append(r75)
     for key, word in (("stop", "plan stop"), ("target", "plan target")):
         label = plan.get("%s_label" % key)
         after.append({"id": "%s-plan-%s" % (lo, key), "symbol": sym, "type": key, "price": float(plan[key]),
@@ -698,7 +664,8 @@ def cmd_check(a):
     if rings and not a.no_notify:
         cfg = _read(a.config, {}) or {}
         for r in rings:
-            urgent = any(w in r["id"] for w in ("-plan-stop", "-flat-by", "-cancel")) and "warn" not in r["id"]
+            urgent = any(w in r["id"] for w in ("-plan-stop", "-flat-by", "-cancel", "-place", "-hold", "-plan-tp1",
+                                                "-plan-tp2")) and "warn" not in r["id"]
             title = "NASDAQ %s%s" % ("STOP " if r["id"].endswith("-plan-stop") else "", r.get("symbol") or "alert")
             sent, errs = E.notify(title, r["message"], cfg, urgent=urgent)
             for e in errs:

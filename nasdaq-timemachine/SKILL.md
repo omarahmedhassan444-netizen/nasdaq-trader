@@ -1,101 +1,129 @@
 ---
 name: nasdaq-timemachine
 description: >-
-  Time Machine for a planned US day trade. Replays the rest of the session
-  10,000 times from the stock's own 5-minute bars at the same time of day over
-  its last ~60 sessions, and reports how often the target came first, the stop
-  came first or neither by the 22:50 Cairo flat-by (15:50 New York), the
-  median price then, the
-  average R, and what the Stocks in Play rule itself did on that stock in that
-  history. Reads trader-us/plan.json from /nasdaq-exit. Seeded and
-  repeatable. Use when the user says "what are the odds", "replay this
-  trade", "simulate it", "how often does the stop hit", "is 3R realistic",
-  or after /nasdaq-exit.
-argument-hint: "[run | chart] [--plan trader-us/plan.json] [--seed N] [--replays N]"
+  Time Machine for US day trades, the study guide's way: runs the four models
+  (ICT 2022, TJR, Werlein, Powell 10 AM) on one stock's past sessions exactly
+  as day.py runs them (the daily bias, the day's map, that day's news rules,
+  QQQ/SPY for SMT), plays every setup out with the 5-minute heads-up (LATE and
+  MISSED are skipped, never chased), the guide's exits and costs, and prints
+  ICT Ep4's study measures with a first-person note for each one, then each
+  model's record on that stock. Also the weekend "static review" of the
+  journal (TJR D42): 1-2 setups a day, the week per model, the losing-week
+  check and TJR's seven-part journal. Use when the user says "backtest NET",
+  "how did the models do on this stock", "replay the setups", "study
+  examples", "weekend review", "review my week", or after /nasdaq-exit.
+argument-hint: "[run TICKER | run --plan | review] [--interval 1m|5m] [--days N] [--models ict2022,tjr,werlein,powell10] [--week YYYY-MM-DD]"
 ---
 
 # nasdaq-timemachine
 
-The Time Machine answers one question before the money goes in: on days like
-this stock's recent days, how did a trade like this one end? It is a
-simulation from the stock's own history, not a forecast.
+The Time Machine is a study tool: past prices only, never a forecast. ICT Ep4
+asks for backtesting examples to train the eye; TJR D42 asks for a static
+review every weekend. This skill does both.
 
 `${CLAUDE_SKILL_DIR}` below is this skill's folder (where this SKILL.md lives).
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run                    # from trader-us/plan.json
-python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run --seed 7 --write   # save trader-us/timemachine.json
-python3 "${CLAUDE_SKILL_DIR}/timemachine.py" chart                  # an ASCII fan of the replays
-python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run --symbol MGNI --entry 30.66 --stop 29.61 --target 33.81 --setup sip
+python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run NET                  # every session NET has 1-minute bars for (~12)
+python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run NET --interval 5m    # 5-minute bars: ~60 sessions, coarser entries
+python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run --plan               # the stock and model of trader-us/plan.json
+python3 "${CLAUDE_SKILL_DIR}/timemachine.py" run NET --models ict2022,powell10 --all
+python3 "${CLAUDE_SKILL_DIR}/timemachine.py" review                   # last week's journal (TJR D42)
+python3 "${CLAUDE_SKILL_DIR}/timemachine.py" review --week 2026-12-07 --write
 ```
 
-Flags: `--replays N` (10,000), `--window N` (draw from the same time of day
-+- N bars, 2), `--until HH:MM` (New York, or "22:30 Cairo"; default the plan's
-flat-by), `--offline PATH`, `--now "2026-12-07 09:36"` (New York) or
-`--now "2026-12-07 16:36 Cairo"`, `--json`. The report prints Cairo time.
+`run` flags: `--plan` (`--plan-path`), `--interval 1m|5m`, `--days N` (only
+the last N sessions), `--models`, `--all` (also the setups that broke a
+rule), `--offline DIR` (a saved folder: `modeltest.py --save` writes one),
+`--now`, `--config`, `--write PATH` (default `trader-us/timemachine.json`) or
+`--no-write`. `review` flags: `--week` (any day of the week; default the week
+just ended), `--per-day N` (1-2), `--journal`, `--write [PATH]` (default
+`trader-us/review-<Monday>.md`), `--now`. Every time prints in Cairo time with
+New York in brackets.
 
-## How it works
+## run: the models on one stock's past
 
-1. Reads the plan: entry, stop, target, entry time, flat-by.
-2. Reads 5-minute bars for the last ~60 full sessions (early closes and
-   thin days left out, named).
-3. Each replay builds the rest of the session one bar at a time, each bar
-   drawn whole (its open, high, low and close moves) from the same time of day
-   in history, scaled to today's price. A bar that touches both the stop and
-   the target counts as the stop (the worst case).
-4. Then the history check: the rule in `nasdaq-data/rule.py` run on each of
-   those sessions, as day.py trades it, with how often the stock was in play
-   and how its trades ended.
+For each session:
 
-## Reading the numbers
+1. Was the stock in play (its opening range's relative volume against its own
+   14 sessions, as day.py ranks it at 09:35) and its pre-open grade (TJR D44:
+   A, B or skip)? In play with an A or B is FOCUS: the stock day.py would
+   have traded.
+2. The four models on its bars, exactly as day.py runs them, and every setup
+   played out the way a ticket is: the BUY LIMIT goes live after the 5-minute
+   heads-up (LATE when the price came back inside it, MISSED when it ran to
+   the target without filling), TP1 half off with the stop to breakeven, TP2,
+   the stop ladder, the premise-broken exit, the 2-hour hold, flat by 15:50
+   New York, fees both sides and the slippage of a stop or market exit.
+3. For each setup that passed every rule, ICT Ep4's five measures: the
+   minutes from the structure shift to the fill, the fill's clock time, how
+   long it ran, the most it went against you before it paid (in R), and
+   whether it reached the internal (TP1) and external (target) liquidity;
+   and a factual, positive, first-person note (ICT Ep27, checklist 20).
+4. Each model's record on this stock: all sessions, and the FOCUS days only.
 
-- At 3R a trade breaks even if the target comes first in 25% of the replays
-  that hit one side. The report says how far above or below that it was.
-- "neither" is common for a 3R target: most replays end at the flat-by price
-  (22:50 Cairo).
-- Average R is before costs. Costs (fees and slippage) take about 0.03R to
-  0.1R more a trade, more on a tight stop.
-
-## Example: MGNI, 2026-12-07 (replayed)
+## Example: NET, 2026-12-07 (the saved 1-minute bars)
 
 ```
-MGNI buy, Monday 2026-12-07: entry 30.66 at 16:40 Cairo (09:40 ET) (bar 1), stop 29.61, target 33.81 (3R, risk 1.05 a share).
-10,000 replays of the rest of the session, 16:40 to 22:50 Cairo (15:50 ET) (74 five-minute bars), seed 1.
-  target first   1.3 %
-  stop first     16.6 %
-  neither        82.2 %   still open at 22:50 Cairo
-  green          45.2 %   target first, or above the entry at 22:50 Cairo
-  Price at 22:50 Cairo: median 30.57, 90 % of replays between 29.35 and 31.84.
-  Average R: -0.031 (R = the 1.05 risk: +3R at the target, -1R at the stop).
-History: the rule itself on MGNI's last 62 sessions: in play 10 times, filled 9: 0 target, 3 stop, 6 flat.
+Time machine: NET, 1 sessions of 1m bars (2026-12-07 to 2026-12-07), saved files (tests/fixtures/day1m); models: ICT 2022, Powell 10 AM.
+Each setup played out with the 5-minute heads-up, the guide's exits and costs; ICT Ep4's measures for the ones that filled.
+
+Mon 2026-12-07  in play, RVOL 1.6x; daily bias bullish, pre-open grade B: FOCUS for day.py. 5 setups, 2 passed the rules.
+  16:53 Cairo (09:53 ET) ICT 2022  LATE
+    ICT 2022, liquidity raid (grade A): liquidity raid: the 16:44 Cairo (09:44 ET) swing low. I planned a BUY LIMIT at $373.36, the stop $369.99, the target $385.85 (1:3.7). The price came back to it during my 5-minute heads-up, so I let it go: I never chase.
+  17:03 Cairo (10:03 ET) Powell 10 AM  MISSED
+    Powell 10 AM, 10 AM open (grade C): the 17:00 Cairo (10:00 ET) open 374.02: the first push under it took 372.38 (manipulation). I planned a BUY LIMIT at $374.03, the stop $372.36, the target $385.85 (1:7.1). The price ran to the first target without filling my limit: a missed trade costs nothing.
+
+NET's record here (setups that passed every rule):
+  ICT 2022         1 passed the rules (late 1); none filled.
+                   on the days day.py would have had NET as FOCUS: 1 passed the rules (late 1); none filled.
+  Powell 10 AM     1 passed the rules (missed 1); none filled.
+                   on the days day.py would have had NET as FOCUS: 1 passed the rules (missed 1); none filled.
+Rules that stopped the rest: outside the model's window 3.
 ```
 
-That day the buy stop filled in the 16:35 Cairo bar and the stop was hit: -1.03R after
-costs in the paper journal.
+## review: the weekend static review (TJR D42)
+
+No bar replay: 1-2 setups for each day of the week from the setup journal
+(`trader-us/journal-models.json`, which day.py writes after each close), your
+own tickets first, then the best grade that passed every rule; each with its
+confluences, ICT Ep4's measures and the first-person note. Then the week's
+numbers per model, TJR D41's streak check (two losing days are not a losing
+streak; two or three losing weeks are: audit, make small surgical changes,
+never abandon a proven model), your notes and habit rating (`journal.py note`
+and `rate`), and TJR D46's seven-part journal to finish in writing.
+
+## Reading it
+
+- A dozen sessions of 1-minute bars is a small sample. Most setups end LATE
+  or MISSED: the heads-up costs fills, and that is the guide's rule, kept.
+- The edge gate (`nasdaq-data/journal.py gate`) counts only the forward
+  record in the journal, never these replays.
 
 ## What it never does
 
 It never calls a trade good or bad, never changes the plan, and never places
-an order. A simulation cannot see earnings, news, halts or gaps that the
-history never had.
+an order. Replays cannot see earnings, news or halts the bars do not show.
 
 ## Safety
 
 - Not financial advice. This is software that reads public data and does arithmetic. A PASS is a
-  rules check, not a recommendation. Most people who day trade lose money, and the rule day.py
-  trades lost money after costs in its backtest (-0.06R a trade).
-- Paper trading by default (`"paper": true`), and the edge gate (`"require_paper_edge": true`) keeps
-  every ticket paper until the paper journal shows an edge. Going live is the user's own decision,
+  rules check, not a recommendation. Most people who day trade lose money, and the guide's four
+  models have too few filled trades in their backtest to show an edge: most of their setups never
+  fill with the 5-minute heads-up.
+- Paper trading by default (`"paper": true`), and each model's edge gate (`"require_paper_edge": true`)
+  keeps its tickets paper until its own journal shows an edge. Going live is the user's own decision,
   in their own config.
 - Nothing in this pack places an order or connects to a broker. Every order is a ticket the user
   enters by hand, and only after nasdaq-risk passed that exact order today and the user said an
   explicit yes to that one ticket in the chat. Never ask for logins, passwords, PINs, card or
   account details.
 - Prices are TradingView's real-time US feed (Cboe One); if TradingView reports a delay, the tools
-  say "N min late". Tell the user to check the live quote in their broker app before acting: a buy
-  stop becomes a market order and can fill above its price in a fast move.
+  say "N min late". Tell the user to check the live quote in their broker app before acting: a
+  limit fills at its price or better, or not at all; a stop-loss can fill below its price in a
+  fast move or a gap.
 - The 5-minute rule: every action gets a warning at least 5 minutes before the user has to act. A
-  trigger that came without one is LATE: skip it. Never shorten the warning.
+  setup that came without one is LATE: skip it, never chase. Never shorten the warning.
 - No options, margin borrowing, short selling or leverage. US rules the risk check keeps: T+1
   settlement (a cash account buys only with settled cash), the PDT rule while the user's broker
   still applies it, and no day trade on an earnings day.
