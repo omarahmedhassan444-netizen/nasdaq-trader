@@ -1,0 +1,142 @@
+"""The news-day rules (newsday.py): banned releases, NFP week, holidays, blackouts, blank days."""
+
+import datetime
+import json
+import os
+import unittest
+
+from _load import load, workdir
+
+E = load("nasdaq-data", "us_data")
+N = load("nasdaq-data", "newsday")
+
+FF = json.dumps([
+    {"title": "FOMC Statement", "country": "USD", "date": "2026-12-09T14:00:00-05:00", "impact": "High",
+     "forecast": "", "previous": ""},
+    {"title": "Federal Funds Rate", "country": "USD", "date": "2026-12-09T14:00:00-05:00", "impact": "High"},
+    {"title": "Crude Oil Inventories", "country": "USD", "date": "2026-12-09T10:30:00-05:00", "impact": "Medium"},
+    {"title": "CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "High"},
+    {"title": "Unemployment Claims", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "Medium"},
+    {"title": "ADP Non-Farm Employment Change", "country": "USD", "date": "2026-12-02T08:15:00-05:00",
+     "impact": "High"},
+    {"title": "ISM Services PMI", "country": "USD", "date": "2026-12-11T10:00:00-05:00", "impact": "High"},
+    {"title": "Prelim UoM Consumer Sentiment", "country": "USD", "date": "2026-12-11T10:00:00-05:00",
+     "impact": "Low"},
+    {"title": "German ZEW", "country": "EUR", "date": "2026-12-08T05:00:00-05:00", "impact": "High"},
+    {"title": "Bank Holiday", "country": "USD", "date": "2026-12-25T00:00:00-05:00", "impact": "Holiday"},
+])
+
+TV = json.dumps({"status": "ok", "result": [
+    {"title": "Inflation Rate MoM", "country": "US", "importance": 1, "date": "2026-12-10T13:30:00.000Z"},
+    {"title": "Fed Interest Rate Decision", "country": "US", "importance": 1, "date": "2026-12-09T19:00:00.000Z"},
+    {"title": "Redbook YoY", "country": "US", "importance": -1, "date": "2026-12-08T13:55:00.000Z"},
+    {"title": "GDP", "country": "DE", "importance": 1, "date": "2026-12-08T07:00:00.000Z"}]})
+
+
+def doc_with(events, covered=(("2026-12-07", "2026-12-13"),)):
+    return {"events": events, "covered": [tuple(c) for c in covered]}
+
+
+class Parse(unittest.TestCase):
+    def test_classify(self):
+        cases = {"CPI m/m": "CPI", "Core CPI y/y": "CPI", "Inflation Rate MoM": "CPI", "PPI m/m": "PPI",
+                 "Non-Farm Employment Change": "NFP", "Unemployment Rate": "NFP", "FOMC Statement": "FOMC",
+                 "Federal Funds Rate": "FOMC", "FOMC Meeting Minutes": "FOMC-minutes",
+                 "ADP Non-Farm Employment Change": "other", "Unemployment Claims": "other",
+                 "Core PCE Price Index m/m": "other", "Bank Holiday": "holiday"}
+        for t, k in cases.items():
+            self.assertEqual(N.classify(t), k, t)
+
+    def test_forex_factory(self):
+        ev = N.parse_ff(FF)
+        self.assertNotIn("German ZEW", [e["title"] for e in ev])          # USD only
+        fomc = [e for e in ev if e["kind"] == "FOMC"]
+        self.assertEqual((fomc[0]["date"], fomc[0]["time"], fomc[0]["impact"]), ("2026-12-09", "14:00", "high"))
+        hol = [e for e in ev if e["kind"] == "holiday"][0]
+        self.assertEqual((hol["time"], hol["impact"]), (None, "holiday"))
+
+    def test_tradingview(self):
+        ev = N.parse_tv(TV)
+        self.assertEqual([(e["kind"], e["date"], e["time"], e["impact"]) for e in ev],
+                         [("CPI", "2026-12-10", "08:30", "high"), ("FOMC", "2026-12-09", "14:00", "high"),
+                          ("other", "2026-12-08", "08:55", "low")])
+
+    def test_refresh_keeps_a_file(self):
+        work = workdir()
+        path = os.path.join(work, "econ.json")
+
+        def http(url, host=None):
+            if "thisweek" in url:
+                return FF
+            raise N.U.USDataError("%s answered HTTP 404" % host)
+        src, errs = N.refresh(path, E.et_to_utc(datetime.datetime(2026, 12, 9, 7, 0)), http)
+        self.assertEqual(src, "Forex Factory")
+        self.assertEqual(len(errs), 1)
+        doc = N.load(path)
+        self.assertEqual(doc["covered"], [("2026-12-07", "2026-12-13")])
+        # the live week replaces the shipped events of that week
+        self.assertEqual(sorted(e["source"] for e in doc["events"] if e["date"] == "2026-12-10"),
+                         ["forexfactory", "forexfactory"])
+
+
+class Verdict(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = N.load(os.path.join(workdir(), "none.json"))       # the shipped dates only
+
+    def v(self, iso, doc=None, cfg=None):
+        return N.verdict(datetime.date.fromisoformat(iso), doc or self.doc, cfg)
+
+    def test_fomc_day_is_a_study_day(self):
+        v = self.v("2026-12-09")
+        self.assertEqual((v["trade"], v["study"], v["am"], v["pm"]), (False, True, False, False))
+        self.assertIn("FOMC", v["reasons"][0])
+
+    def test_cpi_ppi_nfp_days(self):
+        for iso in ("2026-12-10", "2026-12-15", "2027-01-08"):
+            self.assertFalse(self.v(iso)["trade"], iso)
+
+    def test_nfp_week(self):
+        self.assertTrue(self.v("2027-01-06")["trade"])                       # Wednesday: the last day
+        self.assertIn("day before the jobs report", self.v("2027-01-07")["reasons"][0])
+
+    def test_bank_holidays(self):
+        self.assertIn("Columbus", self.v("2026-10-12")["reasons"][0])
+        self.assertIn("Veterans", self.v("2026-11-11")["reasons"][0])
+        self.assertEqual(N.bank_holidays(2027), {datetime.date(2027, 10, 11): "Columbus Day (Indigenous Peoples' Day)",
+                                                 datetime.date(2027, 11, 11): "Veterans Day"})
+
+    def test_friday_before_a_monday_holiday(self):
+        v = self.v("2027-01-15")
+        self.assertEqual((v["trade"], v["am"], v["pm"]), (True, True, False))
+        self.assertLess(v["size"], 1)
+
+    def test_closed(self):
+        v = self.v("2026-12-25")
+        self.assertEqual((v["trade"], v["study"]), (False, False))
+
+    def test_blackout_after_a_session_release(self):
+        doc = doc_with(N.parse_ff(FF))
+        v = self.v("2026-12-11", doc)
+        self.assertTrue(v["trade"])
+        self.assertEqual(v["blackouts"][0][:2], ("09:55", "10:30"))
+        self.assertEqual(N.blocked_at(v, "10:10")[:15], "ISM Services PM")
+        self.assertIsNone(N.blocked_at(v, "10:30"))
+        self.assertEqual(v["size"], 0.5)
+
+    def test_blank_days(self):
+        doc = doc_with([])
+        mon = self.v("2026-12-07", doc)
+        self.assertFalse(mon["trade"])                                       # No-News Monday
+        tue = self.v("2026-12-08", doc)
+        self.assertEqual((tue["trade"], tue["catalyst_only"], tue["size"]), (True, True, 0.5))
+        self.assertFalse(self.v("2026-12-08", doc, {"blank_day": "skip"})["trade"])
+        self.assertTrue(self.v("2026-12-07", doc, {"no_news_monday": "trade"})["trade"])
+
+    def test_lines_read_in_cairo(self):
+        out = "\n".join(N.lines(self.v("2026-12-09")))
+        self.assertIn("21:00 Cairo (14:00 ET)", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

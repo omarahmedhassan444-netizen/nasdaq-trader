@@ -252,7 +252,8 @@ class Day(unittest.TestCase):
     def test_the_whole_day_replayed(self):
         w = workdir()
         journal = os.path.join(w, "paper_journal.json")
-        code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--journal", journal], w)
+        code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--journal", journal,
+                                               "--engine", "orb"], w)
         self.assertEqual(code, 0, out)
         self.assertIn("PAPER", out.splitlines()[0])
         self.assertIn("Session 16:30 Cairo (09:30 ET) to 23:00 Cairo (16:00 ET)", out)
@@ -266,6 +267,41 @@ class Day(unittest.TestCase):
         doc = read_json(journal)
         mgni = [t for t in doc["trades"] if t["symbol"] == "MGNI"][0]
         self.assertEqual((mgni["status"], mgni["R"], mgni["ticketed"]), ("loss", -1.031, True))
+
+    def test_the_models_day_replayed(self):
+        """The guide's models on the same day: one limit ticket, its events, the caps, the journal."""
+        w = workdir()
+        journal = os.path.join(w, "journal-models.json")
+        code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--models-journal",
+                                               journal, "--journal", os.path.join(w, "paper.json")], w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Models: ICT 2022, TJR, Werlein Forever, Powell 10 AM", out)
+        self.assertIn("News: Mon 2026-12-07: TRADE (size x0.5)", out)
+        self.assertIn("Risk a trade today: $100.00 x0.5 = $50.00", out)
+        self.assertIn("4 in play for the models", out)
+        self.assertIn("TICKET  TJR model 3 (sweep + BOS + FVG): BUY LIMIT 464 JD at $26.14, bracket stop $26.06, "
+                      "take-profit $26.32", out)
+        self.assertIn("Place it at 17:45 Cairo (10:45 ET), not before (the 5-minute heads-up)", out)
+        self.assertIn("Cancel it at 18:00 Cairo (11:00 ET) if it has not filled", out)
+        self.assertIn("17:45 Cairo  ALERT  Place the BUY LIMIT 464 JD at $26.14 now", out)
+        self.assertIn("18:20 Cairo  ALERT  JD hit the stop $26.06", out)
+        self.assertIn("No ticket: 1 trade today already (trades_per_day; TJR D21: 1 a day)", out)
+        self.assertTrue(out.rstrip().endswith("Paper mode."))
+        doc = read_json(journal)
+        jd = [s for s in doc["setups"] if s["symbol"] == "JD"][0]
+        self.assertEqual((jd["ticketed"], jd["result"]["status"], jd["result"]["fill_hm"]), (True, "loss", "10:45"))
+        self.assertEqual(len(doc["setups"]), 8)
+
+    def test_a_study_day_has_no_tickets(self):
+        w = workdir()
+        code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--study",
+                                               "--models-journal", os.path.join(w, "j.json"),
+                                               "--journal", os.path.join(w, "paper.json")], w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("STUDY DAY: no tickets", out.splitlines()[0])
+        self.assertIn("STUDY  JD TJR model 3 (sweep + BOS + FVG)", out)
+        self.assertNotIn("TICKET", out)
+        self.assertTrue(read_json(os.path.join(w, "j.json"))["setups"][0]["study"])
 
     def test_no_config_no_live_day(self):
         w = workdir()

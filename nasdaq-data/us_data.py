@@ -1041,8 +1041,9 @@ UNIVERSE_COLUMNS = ["name", "description", "type", "exchange", "close", "change"
                     "market_cap_basic", "sector", "industry", "ATR", "gap", "premarket_change", "premarket_gap",
                     "premarket_volume", "premarket_close", "float_shares_outstanding",
                     "earnings_release_next_date", "earnings_release_date", "RSI", "SMA20", "SMA50", "SMA200",
-                    "high", "low", "open", "price_52_week_high", "price_52_week_low", "postmarket_change"]
-EXCHANGES = ("NASDAQ",)
+                    "high", "low", "open", "price_52_week_high", "price_52_week_low", "postmarket_change", "typespecs"]
+EXCHANGES = ("NASDAQ", "NYSE", "AMEX", "CBOE")    # every US stock exchange listing (AMEX = NYSE American)
+NOT_STOCKS = ("preferred", "etf", "etn", "fund", "closedend", "unit", "warrant", "right", "structured")
 
 
 def scan_request(columns=None, limit=1000, exchanges=EXCHANGES, min_price=None, min_value=None,
@@ -1069,10 +1070,14 @@ def parse_scan(text, columns=None):
     rows = []
     for r in doc.get("data") or []:
         d = dict(zip(columns, r.get("d") or []))
-        sym = str(r.get("s", "")).split(":")[-1]
+        full = str(r.get("s", ""))
+        sym = full.split(":")[-1]
         if not sym:
             continue
         d["symbol"] = sym.replace("/", ".")
+        ex = full.split(":")[0].upper() if ":" in full else None
+        if ex in US_LISTINGS and d["symbol"] not in LISTING:
+            LISTING[d["symbol"]] = ex          # charts and quotes ask for NYSE:IBM, not NASDAQ:IBM
         rows.append(d)
     return rows
 
@@ -1083,6 +1088,62 @@ def universe(columns=None, exchanges=EXCHANGES, limit=1000, min_price=None, min_
     text = _http("https://%s/america/scan" % SCAN_HOST,
                  scan_request(columns, limit, exchanges, min_price, min_value, sort_by, extra))
     return parse_scan(text, columns)
+
+
+HALTS_URL = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+HALT_REASONS = {"LUDP": "a volatility pause (limit up-limit down)", "LUDS": "a volatility pause (straddle)",
+                "T1": "news pending", "T2": "news released", "T3": "news and resumption times",
+                "T5": "a single-stock trading pause", "T6": "extraordinary market activity",
+                "T12": "more information requested", "H4": "non-compliance", "H9": "not current in its filings",
+                "H10": "an SEC trading suspension", "H11": "a regulatory concern",
+                "MWC1": "the market-wide circuit breaker (level 1)", "MWC2": "the market-wide circuit breaker (level 2)",
+                "MWC3": "the market-wide circuit breaker (level 3)", "IPO1": "an IPO not yet trading"}
+
+
+def parse_halts(text):
+    """Nasdaq Trader's trade-halt RSS (every US listing's halts, today's and recent) ->
+    [{"symbol", "date" (YYYY-MM-DD), "time" (HH:MM:SS ET), "reason", "why", "resumed" (HH:MM:SS or "")}]"""
+    import xml.etree.ElementTree as ET
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    text = text.lstrip("\ufeff").strip()
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as e:
+        raise USDataError("the halts feed is not XML: %s" % e)
+    ns = "{http://www.nasdaqtrader.com/}"
+    out = []
+    for it in root.iter("item"):
+        def g(tag):
+            el = it.find(ns + tag)
+            return (el.text or "").strip() if el is not None and el.text else ""
+        sym = g("IssueSymbol") or (it.findtext("title") or "").strip()
+        d = g("HaltDate")
+        try:
+            iso = datetime.datetime.strptime(d, "%m/%d/%Y").date().isoformat()
+        except ValueError:
+            continue
+        code = g("ReasonCode")
+        out.append({"symbol": sym.upper().replace("/", "."), "date": iso, "time": g("HaltTime")[:8], "reason": code,
+                    "why": HALT_REASONS.get(code, ("reason code %s" % code) if code else "no reason given"),
+                    "resumed": g("ResumptionTradeTime")[:8]})
+    return out
+
+
+def halts_today(now_utc=None, text=None):
+    """{SYMBOL: [halts today, New York date]} from Nasdaq Trader (all US exchanges). Raises USDataError."""
+    day = to_et(now_utc or utc_now()).date().isoformat()
+    rows = parse_halts(text if text is not None else _http(HALTS_URL))
+    out = {}
+    for h in rows:
+        if h["date"] == day:
+            out.setdefault(h["symbol"], []).append(h)
+    return out
+
+
+def halted_now(h):
+    """True when the newest of a stock's halts today has no resumption time yet."""
+    return bool(h) and not sorted(h, key=lambda x: x["time"])[-1]["resumed"]
 
 
 def news_url(sym=None, exchange=None):

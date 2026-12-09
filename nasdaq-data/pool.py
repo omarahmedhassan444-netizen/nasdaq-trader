@@ -22,7 +22,8 @@ import os
 import us_data as E
 import rule as R
 
-POOL = 300                   # the backtest's pool: the 300 most traded NASDAQ stocks
+POOL = 2000                  # every liquid US stock (about 1,700 over $5 and $20 million a day); the ORB
+                             # backtest's pool was the 300 most traded NASDAQ stocks
 SESSIONS = R.DEFAULTS["rvol_days"] + 2
 DAILY_BARS = 40
 
@@ -38,26 +39,52 @@ def _f(x):
         return None
 
 
+def day_tradable(r, min_price, min_dollar_volume):
+    """None when a screener row is a stock you can day trade here, else the reason: a common stock or
+    depositary receipt (no preferred, fund, ETF, unit or warrant) over min_price whose average dollar volume
+    (10-day average volume x price; the last session's value when there is no average) is at least
+    min_dollar_volume."""
+    if r.get("type") not in ("stock", "dr", None):
+        return "not a stock (%s)" % r.get("type")
+    specs = [str(x).lower() for x in (r.get("typespecs") or []) if x]
+    bad = [x for x in specs if x in E.NOT_STOCKS]
+    if bad:
+        return "a %s, not a common stock" % bad[0]
+    px = _f(r.get("close")) or 0
+    if px < min_price:
+        return "under $%g" % min_price
+    avg = _f(r.get("average_volume_10d_calc"))
+    dv = avg * px if avg else (_f(r.get("Value.Traded")) or 0)
+    if min_dollar_volume and dv < min_dollar_volume:
+        return "trades $%.1f million a day, under $%.0f million" % (dv / 1e6, min_dollar_volume / 1e6)
+    return None
+
+
 def pool_rows(cfg=None, limit=POOL, rows=None):
-    """The pool, most traded first: common stocks (and depositary receipts) on the config's exchanges over
-    min_price. rows = saved screener rows (parse_scan output) instead of the network."""
+    """The pool, most traded first: every common stock (and depositary receipt) on the config's exchanges
+    (default: NASDAQ, NYSE, NYSE American, Cboe) over min_price that trades at least min_dollar_volume a day.
+    rows = saved screener rows (parse_scan output) instead of the network."""
     cfg = cfg or {}
     min_price = float(cfg.get("min_price") or R.DEFAULTS["min_price"])
+    min_dv = float(cfg.get("min_dollar_volume") if cfg.get("min_dollar_volume") is not None
+                   else R.DEFAULTS["min_dollar_volume"])
     exchanges = tuple(cfg.get("exchanges") or E.EXCHANGES)
     if rows is None:
         try:
-            rows = E.universe(exchanges=exchanges, limit=max(limit * 2, 600), min_price=min_price)
+            rows = E.universe(exchanges=exchanges, limit=max(limit * 2, 600), min_price=min_price,
+                              min_value=min_dv / 4 if min_dv else None)
         except E.USDataError as e:
             raise PoolError(str(e))
     out = []
     blocked = {str(b).upper() for b in cfg.get("blocked") or []}
     for r in rows:
-        if r.get("type") not in ("stock", "dr", None) or r.get("exchange") not in exchanges + (None,):
+        if r.get("exchange") not in exchanges + (None,):
             continue
-        sym = E.norm_symbol(r.get("symbol") or "")
-        if not sym or sym in blocked:
+        try:
+            sym = E.norm_symbol(r.get("symbol") or "")
+        except E.USDataError:
             continue
-        if (_f(r.get("close")) or 0) < min_price:
+        if not sym or sym in blocked or day_tradable(r, min_price, min_dv):
             continue
         out.append(dict(r, symbol=sym))
     out.sort(key=lambda r: (-(_f(r.get("Value.Traded")) or 0), r["symbol"]))
@@ -193,3 +220,18 @@ def rank(intraday, daily, day, st, earnings=None, now_utc=None):
             c["levels"] = None
             c["why_not"] = str(e)
     return cands, [c for c in top if c.get("levels")], skipped
+
+
+def watchlist(cands, n, min_rvol, halted=None, earnings=None):
+    """The stocks in play for the models: the highest opening-range RVOL first, green or red, without a
+    data problem, earnings today or a halt."""
+    out = []
+    for c in sorted(cands, key=lambda c: (-(c.get("rvol") or 0), c["symbol"])):
+        if c.get("why_not") or (c.get("rvol") or 0) < min_rvol:
+            continue
+        if halted and c["symbol"] in halted:
+            continue
+        if earnings and c["symbol"] in earnings:
+            continue
+        out.append(c)
+    return out[:n]

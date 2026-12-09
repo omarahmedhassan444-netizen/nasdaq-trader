@@ -144,7 +144,8 @@ class Pack(unittest.TestCase):
     def test_only_stdlib_and_websocket(self):
         allowed_third_party = {"websocket"}
         local = {"us_data", "rule", "pool", "paper", "entry", "exit", "timemachine", "size", "check", "ticket",
-                 "alerts", "scan", "news", "facts", "insiders", "backtest", "day", "update"}
+                 "alerts", "scan", "news", "facts", "insiders", "backtest", "day", "update",
+                 "ict", "bias", "models", "newsday", "journal", "playbook"}
         import sys
         std = set(getattr(sys, "stdlib_module_names", ())) or None
         for s, f, path in tools():

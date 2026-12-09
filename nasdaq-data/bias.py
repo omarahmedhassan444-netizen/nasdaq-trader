@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""The daily bias and the day's map: where price is drawn, and the levels the models trade.
+
+  bias(daily)              ICT's three steps (Ep10: framework, the next draw on liquidity,
+                           premium/discount), TJR's daily BOS anchor (D34) and the weekly read
+                           (TJR D4 line chart; ICT Ep2 / Ep40 weekly expansion)
+  three_day(daily)         the 3-day context (ICT checklist 6): Daily Rebalance (Ep25), Purge and
+                           Revert (Ep19), Outside Day -> Consolidation Day (Ep32), mid-range chop
+                           (Ep7, Ep32), an indecisive daily candle (Ep9)
+  day_map(daily, ext, day) the liquidity pools and key opens of the day for one stock
+  market(...)              the index context: SPY/QQQ/DIA/IWM bias, the dollar index (rising DXY
+                           = risk-off, ICT Ep21), the index futures overnight (ICT Ep9, Powell)
+
+All prices are the stock's own; all times New York (the tools print Cairo with New York in
+brackets). Pure functions: no network.
+"""
+
+import datetime
+
+import ict as I
+import us_data as U
+
+
+def _line(bars):
+    """TJR D4's line-chart hack: closes only (the noise of the wicks removed)."""
+    return [{"t": b["t"], "o": b["c"], "h": b["c"], "l": b["c"], "c": b["c"], "v": b.get("v", 0)} for b in bars]
+
+
+def _intact(level, side, bars_after):
+    """A daily level nobody has traded through since: highs for "high", lows for "low"."""
+    if side == "high":
+        return all(b["h"] <= level for b in bars_after)
+    return all(b["l"] >= level for b in bars_after)
+
+
+def draws(daily, price):
+    """The liquidity resting above and below `price` on the daily chart (ICT Ep2): old swing highs
+    (buy stops) and lows (sell stops) still untouched, relative equal highs/lows, and unfilled daily
+    FVGs. -> {"above": [(price, name)], "below": [(price, name)]} nearest first."""
+    sw = I.swings(daily)
+    above, below = [], []
+    for s in sw:
+        after = daily[s["i"] + 1:]
+        if s["side"] == "high" and s["price"] > price and _intact(s["price"], "high", after):
+            above.append((s["price"], "daily swing high %s" % I.et(daily[s["i"]]).strftime("%m-%d")))
+        if s["side"] == "low" and s["price"] < price and _intact(s["price"], "low", after):
+            below.append((s["price"], "daily swing low %s" % I.et(daily[s["i"]]).strftime("%m-%d")))
+    tol = max(0.02, price * 0.002)
+    for e in I.equal_levels(sw, "high", tol):
+        if e["price"] > price:
+            above.append((e["price"], "daily equal highs x%d" % e["count"]))
+    for e in I.equal_levels(sw, "low", tol):
+        if e["price"] < price:
+            below.append((e["price"], "daily equal lows x%d" % e["count"]))
+    for f in I.fvgs(daily):
+        life = I.fvg_life(f, daily)
+        if life["filled"] is not None or life["inverted"] is not None:
+            continue
+        if f["side"] == "bear" and f["bottom"] > price:
+            above.append((f["bottom"], "daily bearish FVG %.2f-%.2f" % (f["bottom"], f["top"])))
+        if f["side"] == "bull" and f["top"] < price:
+            below.append((f["top"], "daily bullish FVG %.2f-%.2f" % (f["bottom"], f["top"])))
+    above.sort(key=lambda x: x[0])
+    below.sort(key=lambda x: -x[0])
+    return {"above": above, "below": below}
+
+
+def bias(daily, price=None):
+    """The daily bias of one chart from its daily bars (the days BEFORE today, oldest first).
+    -> {"bias": "bullish"|"bearish"|"neutral", "score", "why": [...], "weekly", "daily_bos",
+        "framework", "dol": (price, name) or None, "zone", "dealing_range"}"""
+    out = {"bias": "neutral", "score": 0.0, "why": [], "weekly": "range", "daily_bos": None,
+           "framework": None, "dol": None, "zone": None, "dealing_range": None}
+    if len(daily) < 10:
+        out["why"].append("fewer than 10 daily bars: no bias")
+        return out
+    price = daily[-1]["c"] if price is None else price
+    score = 0.0
+    # the weekly read: the line chart's structure
+    wk = I.weekly(daily)
+    wt = I.trend(I.swings(_line(wk))) if len(wk) >= 5 else "range"
+    out["weekly"] = wt
+    if wt != "range":
+        score += 1 if wt == "up" else -1
+        out["why"].append("weekly closes make %s (TJR D4)" % ("higher highs and lows" if wt == "up"
+                                                                else "lower lows and highs"))
+    # the daily BOS anchor (TJR D34): the last close beyond a daily swing
+    last = None
+    for b in I.breaks(daily):
+        last = b
+    if last:
+        out["daily_bos"] = {"dir": last["dir"], "level": last["level"],
+                            "date": I.et(daily[last["i"]]).date().isoformat()}
+        score += 1 if last["dir"] == "up" else -1
+        out["why"].append("the last daily break of structure was %s through %.2f on %s (TJR D34)" % (
+            "UP" if last["dir"] == "up" else "DOWN", last["level"], out["daily_bos"]["date"]))
+    # ICT step 1, the framework: what yesterday did at the old highs and lows
+    y, prior = daily[-1], daily[:-1]
+    psw = I.swings(prior)
+    lows = [s["price"] for s in psw if s["side"] == "low"][-3:] + [prior[-1]["l"]]
+    highs = [s["price"] for s in psw if s["side"] == "high"][-3:] + [prior[-1]["h"]]
+    took_low = [x for x in lows if y["l"] < x <= y["c"]]
+    took_high = [x for x in highs if y["h"] > x >= y["c"]]
+    if took_low and not took_high:
+        out["framework"] = "yesterday swept sell stops under %.2f and closed back above (ICT Ep10)" % min(took_low)
+        score += 1
+    elif took_high and not took_low:
+        out["framework"] = "yesterday swept buy stops over %.2f and closed back under (ICT Ep10)" % max(took_high)
+        score -= 1
+    if out["framework"]:
+        out["why"].append(out["framework"])
+    # ICT step 2, the next draw on liquidity
+    d = draws(daily, price)
+    up_d, dn_d = (d["above"][0] if d["above"] else None), (d["below"][0] if d["below"] else None)
+    if score > 0 and up_d:
+        out["dol"] = up_d
+    elif score < 0 and dn_d:
+        out["dol"] = dn_d
+    elif up_d and dn_d:
+        out["dol"] = up_d if (up_d[0] - price) <= (price - dn_d[0]) else dn_d
+    else:
+        out["dol"] = up_d or dn_d
+    if out["dol"]:
+        out["why"].append("the draw on liquidity: %s at %.2f (ICT Ep2: never pick tops or bottoms)" % (
+            out["dol"][1], out["dol"][0]))
+    # ICT step 3, premium or discount of the daily dealing range
+    hs = [s for s in psw + I.swings(daily) if s["side"] == "high"]
+    ls = [s for s in psw + I.swings(daily) if s["side"] == "low"]
+    if hs and ls:
+        hi = max(s["price"] for s in hs[-2:])
+        lo = min(s["price"] for s in ls[-2:])
+        if hi > lo:
+            pd = I.premium_discount(lo, hi, price)
+            out["zone"], out["dealing_range"] = pd["zone"], (lo, hi, pd["eq"])
+            if pd["zone"] == "discount":
+                score += 0.5
+            elif pd["zone"] == "premium":
+                score -= 0.5
+            out["why"].append("price is in the %s of the daily range %.2f-%.2f (%.0f%%; ICT Ep2)" % (
+                pd["zone"], lo, hi, pd["pct"]))
+    out["score"] = score
+    out["bias"] = "bullish" if score >= 1.5 else "bearish" if score <= -1.5 else "neutral"
+    if out["bias"] == "bearish":
+        out["why"].append("dual mindset (ICT Ep10): with a bearish daily bias up-candles are sells and the open "
+                          "gets a Judas swing above it; longs are counter-trend")
+    return out
+
+
+def three_day(daily, atr=None):
+    """ICT's 3-day context from the last three daily bars (oldest first). -> {"flags": [...], "levels": {...}}"""
+    out = {"flags": [], "levels": {}}
+    if len(daily) < 4:
+        return out
+    d3, d2, d1 = daily[-3], daily[-2], daily[-1]
+    atr = atr or I.atr(daily[-15:])
+    out["levels"] = {"three_day_high": max(d3["h"], d2["h"], d1["h"]),
+                     "three_day_low": min(d3["l"], d2["l"], d1["l"]),
+                     "yesterday_mid": (d1["h"] + d1["l"]) / 2.0}
+    if d1["h"] > d2["h"] and d1["l"] < d2["l"]:
+        out["flags"].append({"kind": "outside day", "caution": True,
+                             "text": "yesterday was an Outside Day: expect a choppy Consolidation Day; mid-range odds "
+                                     "are 50/50 (ICT Ep32)"})
+    if I.span(d1) > 0 and I.body(d1) <= 0.25 * I.span(d1):
+        out["flags"].append({"kind": "indecisive", "caution": False,
+                             "text": "yesterday's daily candle was indecisive: a short retracement, then continuation "
+                                     "(ICT Ep9)"})
+    wide = atr and I.span(d1) >= 1.5 * atr
+    if wide and I.down(d1) and d1["c"] < d2["l"]:
+        out["flags"].append({"kind": "daily rebalance", "caution": False, "level": d2["l"], "dir": "down",
+                             "text": "Daily Rebalance (ICT Ep25): after yesterday's wide bearish day, price may rally to "
+                                     "the day before's low %.2f (a doji) before dumping under yesterday's low" % d2["l"]})
+    if wide and I.up(d1) and d1["c"] > d2["h"]:
+        out["flags"].append({"kind": "daily rebalance", "caution": False, "level": d2["h"], "dir": "up",
+                             "text": "Daily Rebalance (ICT Ep25, mirrored): after yesterday's wide bullish day, price "
+                                     "may dip to the day before's high %.2f before running over yesterday's high" % d2["h"]})
+    if wide:
+        mid = out["levels"]["yesterday_mid"]
+        if abs(d1["c"] - mid) <= 0.1 * I.span(d1):
+            out["flags"].append({"kind": "mid-range", "caution": True,
+                                 "text": "price sits near 50%% (%.2f) of a large daily range: intraday surgical strikes at "
+                                         "nearby session liquidity only (ICT Ep7, Ep32)" % mid})
+    out["flags"].append({"kind": "purge and revert", "caution": False,
+                         "text": "Purge and Revert (ICT Ep19): a sweep of sell stops under a short-term low at or below "
+                                 "%.2f (50%% of yesterday) points back to the 3-day high %.2f" % (
+                                     out["levels"]["yesterday_mid"], out["levels"]["three_day_high"])})
+    return out
+
+
+def premarket(ext, day):
+    """Today's pre-market (04:00-09:30 New York) from extended-hours bars: high, low, the 04:00 open
+    (the stock's PO3 anchor, standing in for ICT's midnight open, Ep19) and the 08:30 open (the
+    news embargo lift, Ep19). -> dict or None."""
+    pre = [b for b in ext or [] if I.et(b).date() == day and I.et(b).time() < U.REG_OPEN]
+    if not pre:
+        return None
+    return {"high": max(b["h"] for b in pre), "low": min(b["l"] for b in pre), "open": pre[0]["o"],
+            "open_0830": I.open_at(pre, "08:30", day), "volume": sum(b.get("v", 0) for b in pre),
+            "first": I.et(pre[0]).strftime("%H:%M")}
+
+
+def day_map(daily, day, ext=None, price=None):
+    """The day's liquidity pools and key levels for one stock (daily = bars BEFORE `day`).
+    -> {"levels": {name: price}, "below_names", "above_names", "gaps", "three_day", "pm"}"""
+    lv = {}
+    if daily:
+        y = daily[-1]
+        lv.update({"PDH": y["h"], "PDL": y["l"], "PDC": y["c"]})
+        wk = I.weekly(daily)
+        if wk and I.et(wk[-1]).date() >= day - datetime.timedelta(days=day.weekday()):
+            wk = wk[:-1]                                    # this week is still forming
+        if wk:
+            lv.update({"PWH": wk[-1]["h"], "PWL": wk[-1]["l"]})
+    td = three_day(daily)
+    lv.update({"3DH": td["levels"].get("three_day_high"), "3DL": td["levels"].get("three_day_low")})
+    pm = premarket(ext, day)
+    if pm:
+        lv.update({"PMH": pm["high"], "PML": pm["low"], "PMO": pm["open"]})
+        if pm.get("open_0830") is not None:
+            lv["O0830"] = pm["open_0830"]
+    gaps = I.opening_gaps(daily) if daily else {"nwog": [], "ndog": None}
+    for k, g in enumerate(gaps["nwog"]):
+        lv["NWOG%d_CE" % (k + 1)] = g["ce"]
+    px = price if price is not None else (daily[-1]["c"] if daily else None)
+    dr = draws(daily, px) if daily and px is not None else {"above": [], "below": []}
+    return {"levels": dict((k, v) for k, v in lv.items() if v is not None), "draws": dr, "gaps": gaps,
+            "three_day": td, "pm": pm}
+
+
+def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):
+    """The index context of the day.
+    index_daily = {"SPY": daily bars, "QQQ": ..., "DIA": ..., "IWM": ...}
+    dxy_daily = the dollar index's daily bars
+    futures = {"NQ": 5m bars (overnight included), "ES": ...}
+    -> {"indexes": {sym: bias}, "dxy": {...}, "overnight": {...}, "flags": [...], "risk": "on"|"off"|"mixed"}"""
+    cfg = cfg or {}
+    out = {"indexes": {}, "dxy": None, "overnight": {}, "flags": [], "risk": "mixed"}
+    for sym, bars in (index_daily or {}).items():
+        if bars:
+            out["indexes"][sym] = bias(bars)
+    votes = [v["bias"] for v in out["indexes"].values()]
+    if dxy_daily and len(dxy_daily) >= 6:
+        ch = dxy_daily[-1]["c"] / dxy_daily[-6]["c"] - 1
+        b = bias(dxy_daily)
+        out["dxy"] = {"bias": b["bias"], "change_5d_pct": round(ch * 100, 2)}
+        if b["bias"] == "bullish" or ch > 0.005:
+            out["flags"].append("the dollar index is rising: risk-off, bearish for indexes (ICT Ep20, Ep21 teeter-totter)")
+            votes.append("bearish")
+        elif b["bias"] == "bearish" or ch < -0.005:
+            out["flags"].append("the dollar index is falling: risk-on (ICT Ep21)")
+            votes.append("bullish")
+    if votes:
+        bull, bear = votes.count("bullish"), votes.count("bearish")
+        out["risk"] = "on" if bull > bear and bull >= 2 else "off" if bear > bull and bear >= 2 else "mixed"
+    lim = {"NQ": float(cfg.get("overnight_nq_pct") or 2.8), "ES": float(cfg.get("overnight_es_pct") or 2.2)}
+    for sym, bars in (futures or {}).items():
+        if not bars or day is None:
+            continue
+        start = U.et_to_utc(datetime.datetime.combine(day - datetime.timedelta(days=1), datetime.time(18, 0)))
+        end = U.et_to_utc(datetime.datetime.combine(day, U.REG_OPEN))
+        on = [b for b in bars if U.ts_of(start) <= b["t"] < U.ts_of(end)]
+        if not on:
+            continue
+        hi, lo = max(b["h"] for b in on), min(b["l"] for b in on)
+        rng = (hi - lo) / lo * 100 if lo else 0
+        mid = I.open_at(on, "00:00", day)
+        o830 = I.open_at(on, "08:30", day)
+        early = [b for b in on if I.et(b).date() == day and I.et(b).time() < datetime.time(7, 0)]
+        info = {"high": hi, "low": lo, "range_pct": round(rng, 2), "midnight_open": mid, "open_0830": o830,
+                "london": I.session_range(on, "02:00", "05:00", day), "asia": I.session_range(on, "19:00", "21:00")}
+        if early and mid:
+            run = (early[-1]["c"] / mid - 1) * 100
+            info["pre7_run_pct"] = round(run, 2)
+            if abs(run) >= lim.get(sym, 2.5) / 2:
+                out["flags"].append("%s ran %.1f%% before 7 AM: expect a deeper pullback and look for 9:30 SMT "
+                                    "(ICT checklist 7)" % (sym, run))
+        out["overnight"][sym] = info
+        if rng >= lim.get(sym, 2.5):
+            out["flags"].append("RED FLAG: %s expanded %.1f%% overnight: overnight exhaustion, skip the AM and wait "
+                                "for the PM to raid the morning consolidation (ICT Ep9; Powell: 600-700+ NQ points)"
+                                % (sym, rng))
+            out["skip_am"] = True
+    return out

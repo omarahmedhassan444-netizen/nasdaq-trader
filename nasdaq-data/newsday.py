@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""The news-day rules: which days, and which minutes, the guide says to stay out.
+
+    python3 nasdaq-data/newsday.py                  # today's verdict
+    python3 nasdaq-data/newsday.py day 2026-12-10   # any day
+    python3 nasdaq-data/newsday.py week             # this week, day by day
+    python3 nasdaq-data/newsday.py refresh          # read the live calendar into trader-us/econ.json
+
+The calendar: Red (high) and Orange (medium) US events only; Yellow (low) is ignored (ICT Ep10,
+Ep40; TJR D19). Live from Forex Factory's weekly file, else TradingView's economic calendar,
+kept in trader-us/econ.json; the four banned releases are also shipped in nasdaq-data/econ.json
+(checked against the Fed and the BLS) so a day is never judged without them.
+
+The rules, each named where it comes from:
+  - CPI, PPI, NFP (the jobs report) and FOMC decision days: no trading. TJR D19 bans all four;
+    ICT Ep23 never trades FOMC live while learning and Ep37 makes NFP Friday a study day;
+    Powell skips the AM session on FOMC days. These days are STUDY days: the tool still finds
+    and journals the setups (TJR D48: mock-trade banned days), it prints no ticket.
+  - NFP week: trade Monday to Wednesday only (ICT Ep36, Ep37: finish by Wednesday); never the day
+    before the jobs report (Powell).
+  - Other Red/Orange releases during the session: no new entry from 5 minutes before to
+    news_wait_min (30) after (TJR D19: wait 15-30 minutes; skip if huge wicks), at half size
+    (TJR D39: de-risk 0.5x on news days). FOMC minutes at 14:00: the same window.
+  - US bank holidays when the stock market is open (Columbus Day, Veterans Day): no trading
+    (TJR D38: a strict ban, even in forex).
+  - The day before a holiday: half size (TJR D38); a Friday before a Monday holiday: the AM
+    session only (ICT Ep35: trade Friday AM only, take Monday off). An early close: AM only.
+  - A blank day (no Red/Orange US event): ICT skips it (Ep40: killzones only on news days;
+    Caleb in Ep39: full size only on Medium/High news days). For stocks, a stock with its own
+    catalyst (earnings, news, a gap on volume) is its own news: blank days trade those only, at
+    half size. A blank Monday is a No-News Monday: close the laptop (Powell).
+Not financial advice.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import us_data as U  # noqa: E402
+
+STATIC = os.path.join(HERE, "econ.json")
+LOCAL = os.path.join(U.WORK, "econ.json")
+FF_URLS = ("https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+           "https://nfs.faireconomy.media/ff_calendar_nextweek.json")
+TV_URL = "https://economic-calendar.tradingview.com/events?from=%s&to=%s&countries=US"
+BANNED = ("CPI", "PPI", "NFP", "FOMC")
+WORDS = {"CPI": "CPI (inflation)", "PPI": "PPI (producer prices)", "NFP": "the jobs report (NFP)",
+         "FOMC": "the FOMC rate decision"}
+DEFAULTS = {"news_wait_min": 30, "blank_day": "catalyst", "no_news_monday": "skip", "min_size": 0.25}
+
+
+class NewsError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- reading calendars
+
+def classify(title):
+    """An event title -> CPI | PPI | NFP | FOMC | FOMC-minutes | holiday | other."""
+    t = " " + str(title or "").lower() + " "
+    if "bank holiday" in t or t.strip() == "holiday":
+        return "holiday"
+    if ("minutes" in t) and ("fomc" in t or "fed" in t):
+        return "FOMC-minutes"
+    if ("fomc" in t or "federal funds rate" in t or "fed interest rate decision" in t or
+            "fed press conference" in t):
+        return "FOMC"
+    if "adp" in t:
+        return "other"
+    if " cpi" in t or "consumer price index" in t or (" inflation rate" in t and "pce" not in t):
+        return "CPI"
+    if " ppi" in t or "producer price" in t:
+        return "PPI"
+    if ("non-farm" in t or "nonfarm" in t or "non farm" in t or "unemployment rate" in t or
+            "average hourly earnings" in t):
+        return "NFP"
+    return "other"
+
+
+def _et_of_iso(text):
+    """An ISO time with an offset ("2026-12-09T14:00:00-05:00" or "...Z") -> a naive ET datetime."""
+    s = str(text).strip().replace("Z", "+00:00")
+    dt = datetime.datetime.fromisoformat(s)
+    if dt.tzinfo is not None:
+        utc = (dt - dt.utcoffset()).replace(tzinfo=None)
+        return U.to_et(utc)
+    return dt
+
+
+def _event(et_dt, title, impact, source, all_day=False):
+    return {"date": et_dt.date().isoformat(), "time": None if all_day else et_dt.strftime("%H:%M"),
+            "title": " ".join(str(title).split()), "impact": impact, "kind": classify(title), "source": source}
+
+
+def parse_ff(text):
+    """Forex Factory's weekly JSON -> US events: [{"date", "time" (ET or None all day), "title",
+    "impact": high|medium|low|holiday, "kind", "source"}]."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise NewsError("Forex Factory sent something that is not JSON")
+    out = []
+    for r in doc if isinstance(doc, list) else []:
+        if str(r.get("country", "")).upper() not in ("USD", "US"):
+            continue
+        imp = str(r.get("impact", "")).lower()
+        imp = {"high": "high", "medium": "medium", "low": "low", "holiday": "holiday"}.get(imp, "low")
+        try:
+            et_dt = _et_of_iso(r["date"])
+        except (KeyError, ValueError):
+            continue
+        all_day = imp == "holiday" or (et_dt.hour == 0 and et_dt.minute == 0 and imp in ("holiday", "low"))
+        out.append(_event(et_dt, r.get("title"), imp, "forexfactory", all_day))
+    return out
+
+
+def parse_tv(text):
+    """TradingView's economic calendar JSON -> US events (importance 1 high, 0 medium, -1 low)."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise NewsError("TradingView's calendar sent something that is not JSON")
+    out = []
+    for r in doc.get("result") or []:
+        if str(r.get("country", "")).upper() != "US":
+            continue
+        imp = {1: "high", 0: "medium"}.get(r.get("importance"), "low")
+        try:
+            et_dt = _et_of_iso(str(r["date"]).replace(".000", ""))
+        except (KeyError, ValueError):
+            continue
+        out.append(_event(et_dt, r.get("title") or r.get("indicator"), imp, "tradingview"))
+    return out
+
+
+def fetch_live(now_utc=None, http=None):
+    """The live calendar: Forex Factory (this week and next), else TradingView (two weeks).
+    -> (events, covered [(first, last) ET dates], source, errors)"""
+    http = http or U._http
+    now_utc = now_utc or U.utc_now()
+    today = U.to_et(now_utc).date()
+    monday = today - datetime.timedelta(days=today.weekday())
+    errors, events, covered = [], [], []
+    for k, url in enumerate(FF_URLS):
+        try:
+            evs = parse_ff(http(url, host="nfs.faireconomy.media"))
+        except (U.USDataError, NewsError) as e:
+            errors.append("Forex Factory %s: %s" % ("this week" if k == 0 else "next week", e))
+            continue
+        events += evs
+        start = monday + datetime.timedelta(days=7 * k)
+        covered.append((start.isoformat(), (start + datetime.timedelta(days=6)).isoformat()))
+    if covered:
+        return events, covered, "Forex Factory", errors
+    start, end = monday, monday + datetime.timedelta(days=13)
+    url = TV_URL % (start.isoformat() + "T00:00:00.000Z", (end + datetime.timedelta(days=1)).isoformat() +
+                    "T00:00:00.000Z")
+    try:
+        events = parse_tv(http(url, host="economic-calendar.tradingview.com"))
+        covered = [(start.isoformat(), end.isoformat())]
+        return events, covered, "TradingView", errors
+    except (U.USDataError, NewsError) as e:
+        errors.append("TradingView calendar: %s" % e)
+    return [], [], None, errors
+
+
+def refresh(path=LOCAL, now_utc=None, http=None):
+    """Read the live calendar and keep it in trader-us/econ.json (older weeks are kept).
+    -> (source or None, errors)"""
+    events, covered, source, errors = fetch_live(now_utc, http)
+    if not covered:
+        return None, errors
+    old = U.read_json(path, {}) or {}
+    keep = [e for e in old.get("events") or [] if not any(a <= e["date"] <= b for a, b in covered)]
+    ranges = [r for r in old.get("covered") or [] if not any(r[0] == a for a, b in covered)] + \
+        [list(c) for c in covered]
+    U.write_json(path, {"created_by": "nasdaq-data newsday.py", "source": source,
+                        "fetched": (now_utc or U.utc_now()).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "note": "US economic events, New York time. impact: high = Red, medium = Orange.",
+                        "covered": sorted(ranges), "events": sorted(keep + events,
+                                                                    key=lambda e: (e["date"], e["time"] or ""))})
+    return source, errors
+
+
+def load(path=LOCAL, static=STATIC):
+    """The calendar the rules read: the shipped banned releases plus the live file.
+    -> {"events": [...], "covered": [(first, last)], "source"}"""
+    st = U.read_json(static, {}) or {}
+    loc = U.read_json(path, {}) or {}
+    covered = [tuple(c) for c in loc.get("covered") or []]
+    events = [dict(e, impact="high", source="shipped") for e in st.get("events") or []]
+    live = loc.get("events") or []
+    # a live week replaces the shipped events of that week (the live file has the moved dates)
+    events = [e for e in events if not any(a <= e["date"] <= b for a, b in covered)] + live
+    return {"events": events, "covered": covered, "source": loc.get("source"), "fetched": loc.get("fetched")}
+
+
+# ---------------------------------------------------------------- holidays
+
+def bank_holidays(year):
+    """US bank holidays when the stock market is OPEN: Columbus (Indigenous Peoples') Day, the second
+    Monday of October, and Veterans Day, November 11 (Monday the 12th when the 11th is a Sunday;
+    none when it is a Saturday). -> {date: name}"""
+    out = {U._nth_weekday(year, 10, 0, 2): "Columbus Day (Indigenous Peoples' Day)"}
+    v = datetime.date(year, 11, 11)
+    if v.weekday() == 6:
+        v += datetime.timedelta(days=1)
+    if v.weekday() < 5:
+        out[v] = "Veterans Day"
+    return out
+
+
+def _closed(d, cal=None):
+    return not U.session(d, cal)
+
+
+def _next_weekday(d):
+    d += datetime.timedelta(days=1)
+    while d.weekday() >= 5:
+        d += datetime.timedelta(days=1)
+    return d
+
+
+# ---------------------------------------------------------------- the verdict
+
+def red_orange(events, day):
+    """The day's Red and Orange US events, by time."""
+    iso = day.isoformat()
+    out = [e for e in events if e["date"] == iso and e.get("impact") in ("high", "medium") and e["kind"] != "holiday"]
+    return sorted(out, key=lambda e: e["time"] or "")
+
+
+def nfp_date(events, day):
+    """The jobs-report date in `day`'s Monday-to-Friday week: known from the calendar, else assumed to be
+    the first Friday of the month when that Friday is in this week. -> (date, known) or (None, False)."""
+    mon = day - datetime.timedelta(days=day.weekday())
+    fri = mon + datetime.timedelta(days=4)
+    known = sorted({e["date"] for e in events if e["kind"] == "NFP" and mon.isoformat() <= e["date"] <= fri.isoformat()})
+    if known:
+        return datetime.date.fromisoformat(known[0]), True
+    # any known NFP in the same month means the first-Friday guess is wrong
+    month = "%04d-%02d" % (day.year, day.month)
+    if any(e["kind"] == "NFP" and e["date"].startswith(month) for e in events):
+        return None, False
+    if fri.day <= 7:
+        return fri, False
+    return None, False
+
+
+def _covered(cal_doc, day):
+    iso = day.isoformat()
+    return any(a <= iso <= b for a, b in cal_doc.get("covered") or [])
+
+
+def _at(day, hhmm):
+    return U.et_clock(hhmm, day)
+
+
+def verdict(day, cal_doc=None, cfg=None, cal=None):
+    """The guide's news-day rules for one New York date.
+    -> {"date", "trade", "study", "am", "pm", "size", "reasons", "cautions", "notes", "blackouts",
+        "events", "news_day", "catalyst_only", "known"}
+    trade False = no ticket today (study only when the market is open); size multiplies the risk;
+    blackouts = [("HH:MM", "HH:MM", why)] New York minutes with no new entry."""
+    cfg = dict(DEFAULTS, **{k: v for k, v in (cfg or {}).items() if k in DEFAULTS and v not in (None, "")})
+    cal_doc = cal_doc if cal_doc is not None else load()
+    events = cal_doc.get("events") or []
+    v = {"date": day.isoformat(), "trade": True, "study": False, "am": True, "pm": True, "size": 1.0,
+         "reasons": [], "cautions": [], "notes": [], "blackouts": [], "events": [], "news_day": False,
+         "catalyst_only": False, "known": _covered(cal_doc, day)}
+    sess = U.session(day, cal)
+    if not sess:
+        v.update(trade=False, am=False, pm=False)
+        v["reasons"].append("the US market is closed (%s)" % (U.trading_day(day, cal)[1] or "holiday"))
+        return v
+
+    def no(reason):
+        v["trade"] = False
+        v["study"] = True
+        v["reasons"].append(reason)
+
+    def half(reason):
+        v["size"] *= 0.5
+        v["cautions"].append(reason)
+
+    todays = red_orange(events, day)
+    v["events"] = todays
+    kinds = set(e["kind"] for e in todays)
+    for k in BANNED:
+        if k in kinds:
+            e = [x for x in todays if x["kind"] == k][0]
+            why = {"CPI": "TJR D19 bans CPI days",
+                   "PPI": "TJR D19 bans PPI days",
+                   "NFP": "TJR D19 bans NFP; ICT Ep37: NFP Friday is a 1m/5m study only",
+                   "FOMC": "TJR D19 bans FOMC days; ICT Ep23: never trade FOMC live while learning; Powell: no AM "
+                           "session on FOMC days"}[k]
+            no("%s at %s: no trading (%s)" % (WORDS[k], _at(day, e["time"] or "08:30"), why))
+    if "FOMC" in kinds:
+        v["notes"].append("ICT Ep23 on FOMC: knee-jerk, whipsaw, repricing about 14:30 ET into a discount FVG, "
+                          "then the real expansion; anchor Fibs wick to wick on FOMC/NFP (body to body normally).")
+
+    nfp, nfp_known = nfp_date(events, day)
+    if nfp and day < nfp:
+        nxt = U.add_trading_days(day, 1, cal)
+        if nxt == nfp:
+            no("the day before the jobs report (%s%s): Powell closes the laptop" % (
+                nfp.strftime("%a %Y-%m-%d"), "" if nfp_known else ", assumed: the first Friday"))
+        elif day.weekday() >= 3:
+            no("NFP week: ICT finishes NFP-week trading by Wednesday (Ep36, Ep37)")
+        elif day.weekday() == 2:
+            v["cautions"].append("Wednesday of NFP week: ICT's last trading day this week (Ep36)")
+    elif nfp and day == nfp and "NFP" not in kinds:
+        no("the jobs report day (assumed: the first Friday; TJR D19, ICT Ep37)")
+
+    bh = bank_holidays(day.year).get(day)
+    if bh:
+        no("%s: a US bank holiday with the stock market open; TJR D38 bans trading on bank holidays" % bh)
+
+    # the day before a holiday, and early closes
+    nwd = _next_weekday(day)
+    hol_next = _closed(nwd, cal) or nwd in bank_holidays(nwd.year)
+    if hol_next:
+        half("the next weekday (%s) is a holiday: half size (TJR D38)" % nwd.strftime("%a %Y-%m-%d"))
+        if day.weekday() == 4 and nwd.weekday() == 0:
+            v["pm"] = False
+            v["cautions"].append("Friday before a Monday holiday: the AM session only (ICT Ep35)")
+    if sess[1] < U.REG_CLOSE:
+        v["pm"] = False
+        half("early close at %s: AM only, half size (TJR D38, D39)" % _at(day, sess[1].strftime("%H:%M")))
+
+    # FOMC context
+    fomc_days = sorted({e["date"] for e in events if e["kind"] == "FOMC"})
+    nd = U.add_trading_days(day, 1, cal).isoformat()
+    if nd in fomc_days:
+        v["cautions"].append("the day before an FOMC decision: often a narrow range (ICT Ep29)")
+    mon = day - datetime.timedelta(days=day.weekday())
+    if any(mon.isoformat() <= d <= (mon + datetime.timedelta(days=4)).isoformat() for d in fomc_days):
+        v["notes"].append("FOMC week: keep this week's opening gap on the chart all week; true gaps are magnets "
+                          "(ICT Ep34)")
+
+    # releases inside the session
+    wait = int(cfg["news_wait_min"])
+    open_m = 9 * 60 + 30
+    close_m = sess[1].hour * 60 + sess[1].minute
+    in_session = False
+    for e in todays:
+        if not e["time"]:
+            continue
+        h, m = (int(x) for x in e["time"].split(":"))
+        t = h * 60 + m
+        if t < open_m:
+            continue
+        if t >= close_m:
+            continue
+        in_session = True
+        a, b = t - 5, t + (30 if e["kind"] in ("FOMC", "FOMC-minutes") else wait)
+        v["blackouts"].append(("%02d:%02d" % (a // 60, a % 60), "%02d:%02d" % (b // 60, b % 60),
+                               "%s (%s) at %s: wait %d minutes (TJR D19)" % (e["title"], e["impact"],
+                                                                             _at(day, e["time"]), b - t)))
+    if in_session and v["trade"]:
+        half("a Red/Orange release during the session: half size (TJR D39 de-risk)")
+    v["news_day"] = bool(todays)
+    pre = [e for e in todays if e["time"] and e["time"] < "09:30"]
+    if pre:
+        v["notes"].append("News before the open (%s): ICT Ep10's 8:30 smokescreen: the real move comes after the "
+                          "release; 9:30 is a volatility event, never a trigger by itself (Ep21)." %
+                          ", ".join("%s %s" % (e["title"], e["time"]) for e in pre[:4]))
+
+    # blank days
+    if not todays and v["known"]:
+        if day.weekday() == 0 and cfg["no_news_monday"] == "skip":
+            no("No-News Monday: no Red/Orange US event today; Powell closes the laptop")
+        elif cfg["blank_day"] == "skip":
+            no("a blank day (no Red/Orange US event): ICT skips it (Ep40)")
+        elif cfg["blank_day"] == "catalyst":
+            v["catalyst_only"] = True
+            half("a blank day (no Red/Orange US event): only stocks with their own catalyst, half size "
+                 "(ICT Ep40; Caleb, Ep39: full size only on news days)")
+    elif not v["known"]:
+        v["cautions"].append("the live calendar does not cover this day: only the shipped CPI/PPI/NFP/FOMC dates were "
+                             "checked. Look at Forex Factory (Red and Orange, USD) before you trade.")
+        if v["trade"]:
+            half("unchecked calendar: half size")
+    v["size"] = max(float(cfg["min_size"]), round(v["size"], 3)) if v["trade"] else 0.0
+    if not v["trade"]:
+        v["am"] = v["pm"] = False
+    return v
+
+
+def blocked_at(v, hhmm):
+    """The blackout that covers New York time hh:mm, or None."""
+    for a, b, why in v.get("blackouts") or []:
+        if a <= hhmm < b:
+            return why
+    return None
+
+
+def lines(v, day=None):
+    """A verdict as you read it."""
+    day = day or datetime.date.fromisoformat(v["date"])
+    out = []
+    head = "%s: %s" % (day.strftime("%a %Y-%m-%d"),
+                       ("TRADE (size x%g%s%s)" % (v["size"], ", AM only" if v["am"] and not v["pm"] else "",
+                                                 ", stocks with their own catalyst only" if v["catalyst_only"] else ""))
+                       if v["trade"] else ("NO TRADING: study only" if v["study"] else "NO TRADING"))
+    out.append(head)
+    for r in v["reasons"]:
+        out.append("  - " + r)
+    for c in v["cautions"]:
+        out.append("  ! " + c)
+    for a, b, why in v["blackouts"]:
+        out.append("  x no new entry %s to %s: %s" % (_at(day, a), _at(day, b), why))
+    if v["events"]:
+        out.append("  Red/Orange today: " + "; ".join(
+            "%s %s (%s)" % (_at(day, e["time"]) if e["time"] else "all day", e["title"], e["impact"])
+            for e in v["events"]))
+    for n in v["notes"]:
+        out.append("  · " + n)
+    return out
+
+
+# ---------------------------------------------------------------- command line
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The guide's news-day rules (Red/Orange US events).")
+    ap.add_argument("cmd", nargs="?", default="today", choices=["today", "day", "week", "refresh"])
+    ap.add_argument("date", nargs="?")
+    ap.add_argument("--config", default=U.CONFIG)
+    ap.add_argument("--no-refresh", action="store_true", help="do not read the live calendar first")
+    a = ap.parse_args(argv)
+    cfg = U.read_json(a.config, {}) or {}
+    now = U.utc_now()
+    if a.cmd == "refresh" or not a.no_refresh:
+        src, errs = refresh(now_utc=now)
+        for e in errs:
+            print("note: " + e)
+        if a.cmd == "refresh":
+            print("Calendar: %s" % (("read from %s into %s" % (src, LOCAL)) if src else
+                                    "not reachable; the shipped CPI/PPI/NFP/FOMC dates are still used"))
+            return 0 if src else 1
+    doc = load()
+    today = U.to_et(now).date()
+    if a.cmd == "day":
+        try:
+            days = [datetime.date.fromisoformat(a.date)]
+        except (TypeError, ValueError):
+            print("give a date: newsday.py day 2026-12-10")
+            return 2
+    elif a.cmd == "week":
+        mon = today - datetime.timedelta(days=today.weekday())
+        days = [mon + datetime.timedelta(days=k) for k in range(5)]
+    else:
+        days = [today]
+    print("Calendar: %s. Times in Cairo with New York in brackets." % (
+        ("%s, read %s" % (doc["source"], doc.get("fetched"))) if doc.get("source") else
+        "the shipped CPI/PPI/NFP/FOMC dates only (no live calendar)"))
+    for d in days:
+        for ln in lines(verdict(d, doc, cfg), d):
+            print(ln)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

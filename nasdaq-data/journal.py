@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""The setup journal, the risk ladder and the per-model edge gate.
+
+    python3 nasdaq-data/journal.py                 # the last 20 setups and each model's record
+    python3 nasdaq-data/journal.py week            # this week's review (ICT Ep18, TJR D42/D46, Werlein's Sunday stats)
+    python3 nasdaq-data/journal.py gate            # each model's paper record and whether it may go real
+    python3 nasdaq-data/journal.py ladder          # today's risk: the drawdown ladder and the day's caps
+    python3 nasdaq-data/journal.py rate 8 --note "followed every rule; skipped two C setups"
+    python3 nasdaq-data/journal.py note --emotion calm --cause "-" --improve "wait for the 5-minute close"
+
+Every setup the models find goes in trader-us/journal-models.json, the ones you were sent as a
+ticket and the ones that failed a rule or came on a study day (TJR D45, Werlein: log the skipped
+setups too). Each one is played out on the day's bars after the close (models.simulate) with the
+measures ICT Ep4 asks for: the minutes from the structure shift to the fill, the fill's clock
+time, how long it ran, the most it went against you before it paid (in R), and whether it
+reached the internal (TP1) and external (target) liquidity.
+
+The risk ladder (the guide's drawdown rules, on your max_loss_per_trade_usd):
+  - after a losing ticket, half risk until half of that loss is won back;
+  - after two losses in a row, a quarter (three straight losses then cost 1.75x, not 3x);
+  - two losing tickets in a day end the day (Werlein, Powell: stop after two losses);
+  - trades_per_day tickets a day (1: TJR D21, D29), and when the AM won, the PM is paper only
+    (Caleb in ICT Ep39: demo the PM if the AM won); 3 minutes between trades (Werlein).
+The edge gate: a model's tickets stay PAPER until its own record has 30 filled trades over 10
+sessions and its average R after costs is positive by more than one standard error.
+Not financial advice.
+"""
+
+import argparse
+import datetime
+import math
+import os
+import statistics
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import us_data as U  # noqa: E402
+
+JOURNAL = os.path.join(U.WORK, "journal-models.json")
+MIN_TRADES = 30
+MIN_DAYS = 10
+FILLED = ("win", "loss", "be", "tp1 + be", "flat", "time")
+
+
+def load(path=JOURNAL):
+    doc = U.read_json(path, {}) or {}
+    doc.setdefault("setups", [])
+    doc.setdefault("ratings", [])
+    doc.setdefault("notes", [])
+    return doc
+
+
+def store(doc, path=JOURNAL):
+    doc["created_by"] = "nasdaq-data journal.py"
+    doc["note"] = ("Every setup the models found, ticketed or not, played out on the day's bars (paper). "
+                   "R is after costs. Not financial advice.")
+    U.write_json(path, doc)
+
+
+def key(s):
+    return "%s|%s|%s|%s" % (s["date"], s["symbol"], s["model"], s.get("confirm_hm"))
+
+
+def add(doc, setups):
+    """Add or update setups (by date, symbol, model and confirm time). -> how many were new."""
+    have = dict((key(s), k) for k, s in enumerate(doc["setups"]))
+    new = 0
+    for s in setups:
+        k = key(s)
+        if k in have:
+            doc["setups"][have[k]].update(s)
+        else:
+            doc["setups"].append(s)
+            have[k] = len(doc["setups"]) - 1
+            new += 1
+    return new
+
+
+def row(s, res=None, ticketed=False, study=False, size=None):
+    """The journal's copy of a setup (models.make) and its played-out result (models.simulate)."""
+    keep = ("date", "symbol", "model", "name", "variant", "confirm_hm", "live_hm", "expire_hm", "entry", "stop", "tp1",
+            "target", "risk", "rr", "rr_tp1", "grade", "confluences", "why_not", "tp1_label", "target_label", "notes")
+    out = dict((k, s.get(k)) for k in keep)
+    out["ticketed"] = bool(ticketed)
+    out["study"] = bool(study)
+    if size is not None:
+        out["size"] = size
+    if res:
+        out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "mae_r", "wait_min", "held_min",
+                                                        "reason", "fill_hm", "exit_hm", "exit"))
+    return out
+
+
+# ---------------------------------------------------------------- the ladder and the day's caps
+
+def tickets(doc, before=None):
+    """Ticketed setups with a played-out result, oldest first (before: only earlier dates)."""
+    out = [s for s in doc["setups"] if s.get("ticketed") and (s.get("result") or {}).get("status")]
+    if before:
+        out = [s for s in out if s["date"] < before]
+    return sorted(out, key=lambda s: (s["date"], s.get("confirm_hm") or ""))
+
+
+def ladder(doc, day=None):
+    """The drawdown ladder from your ticketed trades. -> {"factor", "why", "streak"}"""
+    rs = [s["result"]["R"] for s in tickets(doc) if s["result"]["status"] in FILLED and s["result"].get("R") is not None]
+    streak = 0
+    for r in reversed(rs):
+        if r < 0:
+            streak += 1
+        else:
+            break
+    if streak >= 2:
+        return {"factor": 0.25, "streak": streak,
+                "why": "%d losses in a row: a quarter of your risk until you win again (the drawdown ladder)" % streak}
+    # the last loss and what came after it
+    last = None
+    for k in range(len(rs) - 1, -1, -1):
+        if rs[k] < 0:
+            last = k
+            break
+    if last is None:
+        return {"factor": 1.0, "streak": 0, "why": "no open drawdown: full risk"}
+    back = sum(rs[last + 1:])
+    need = 0.5 * abs(rs[last])
+    if back >= need:
+        return {"factor": 1.0, "streak": streak, "why": "half of the last loss is won back: full risk"}
+    return {"factor": 0.5, "streak": streak,
+            "why": "after a loss of %.2fR: half risk until %.2fR is won back (%.2fR so far)" % (rs[last], need, back)}
+
+
+def day_state(doc, day):
+    """Today's tickets so far: count, losses, and whether the AM won (for the PM rule)."""
+    iso = day.isoformat()
+    t = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == iso]
+    losses = [s for s in t if (s.get("result") or {}).get("status") == "loss"]
+    am_won = any((s.get("result") or {}).get("R", 0) > 0 and (s.get("confirm_hm") or "") < "12:00" for s in t)
+    return {"tickets": len(t), "losses": len(losses), "am_won": am_won}
+
+
+# ---------------------------------------------------------------- the per-model gate
+
+def record(doc, model, include_study=True):
+    """A model's played-out trades (valid setups only, ticketed or not, study days included)."""
+    out = []
+    for s in doc["setups"]:
+        r = s.get("result") or {}
+        if s["model"] != model or s.get("why_not") or r.get("status") not in FILLED or r.get("R") is None:
+            continue
+        if s.get("study") and not include_study:
+            continue
+        out.append(s)
+    return out
+
+
+def gate(doc, model):
+    """Paper until 30 filled trades over 10 sessions with mean R - 1 standard error > 0."""
+    rs = record(doc, model)
+    days = len(set(s["date"] for s in rs))
+    n = len(rs)
+    mean = statistics.mean([s["result"]["R"] for s in rs]) if rs else None
+    se = (statistics.stdev([s["result"]["R"] for s in rs]) / math.sqrt(n)) if n >= 2 else None
+    if n < MIN_TRADES or days < MIN_DAYS:
+        why = "%d filled trades over %d sessions (needs %d over %d)" % (n, days, MIN_TRADES, MIN_DAYS)
+        return {"model": model, "open": False, "n": n, "days": days, "mean": mean, "se": se, "why": why}
+    ok = mean - se > 0
+    why = "average %+.3fR, standard error %.3fR over %d trades: %s" % (
+        mean, se, n, "an edge after costs" if ok else "no edge yet after costs")
+    return {"model": model, "open": ok, "n": n, "days": days, "mean": mean, "se": se, "why": why}
+
+
+def stats(rows):
+    rs = [s["result"]["R"] for s in rows]
+    if not rs:
+        return "no filled trades"
+    wins = [r for r in rs if r > 0]
+    gross_w, gross_l = sum(wins), -sum(r for r in rs if r < 0)
+    return "%d trades, win rate %.0f%%, average %+.2fR, total %+.1fR, profit factor %s" % (
+        len(rs), 100.0 * len(wins) / len(rs), statistics.mean(rs), sum(rs),
+        ("%.2f" % (gross_w / gross_l)) if gross_l else "-")
+
+
+def ict_measures(rows):
+    """ICT Ep4's journal: structure shift to fill, entry clock time, duration, drawdown before the
+    expansion, internal and external liquidity exits."""
+    f = [s for s in rows if (s.get("result") or {}).get("status") in FILLED]
+    if not f:
+        return []
+    w = [s["result"]["wait_min"] for s in f if s["result"].get("wait_min") is not None]
+    h = [s["result"]["held_min"] for s in f if s["result"].get("held_min") is not None]
+    m = [s["result"]["mae_r"] for s in f if s["result"].get("mae_r") is not None]
+    out = []
+    if w:
+        out.append("structure shift to fill: median %d minutes" % statistics.median(w))
+    if h:
+        out.append("entry to exit: median %d minutes" % statistics.median(h))
+    if m:
+        out.append("most it went against you before paying: median %.2fR" % statistics.median(m))
+    out.append("reached TP1 (internal liquidity) %d of %d; the target (external) %d of %d" % (
+        sum(1 for s in f if s["result"].get("tp1_hit")), len(f),
+        sum(1 for s in f if s["result"]["status"] == "win"), len(f)))
+    return out
+
+
+# ---------------------------------------------------------------- printing
+
+def line(s):
+    r = s.get("result") or {}
+    tag = "TICKET" if s.get("ticketed") else ("study" if s.get("study") else ("skip" if s.get("why_not") else "shadow"))
+    return "%s %-6s %-15s %s %-6s entry %s stop %s target %s 1:%.1f %-2s %-7s %s" % (
+        s["date"], s["symbol"], s.get("name") or s["model"], U.et_clock(s.get("confirm_hm") or "09:30",
+                                                                      datetime.date.fromisoformat(s["date"])),
+        tag, U.px(s["entry"]), U.px(s["stop"]), U.px(s["target"]), s.get("rr") or 0, s.get("grade") or "",
+        r.get("status") or "-", ("%+.2fR" % r["R"]) if r.get("R") is not None and r.get("status") in FILLED else
+        (s.get("why_not") or r.get("reason") or "")[:70])
+
+
+def cmd_show(doc, a):
+    rows = sorted(doc["setups"], key=lambda s: (s["date"], s.get("confirm_hm") or ""))[-a.last:]
+    if not rows:
+        print("No setups journaled yet: day.py writes them after the close.")
+    for s in rows:
+        print(line(s))
+    print()
+    import models as M
+    for m in M.MODELS:
+        g = gate(doc, m)
+        print("%-16s %s. %s" % (M.NAMES[m], stats(record(doc, m)), "REAL allowed" if g["open"] else "PAPER: " + g["why"]))
+    return 0
+
+
+def cmd_week(doc, a):
+    import models as M
+    today = U.to_et(U.utc_now()).date() if not a.date else datetime.date.fromisoformat(a.date)
+    mon = today - datetime.timedelta(days=today.weekday())
+    sun = mon + datetime.timedelta(days=6)
+    rows = [s for s in doc["setups"] if mon.isoformat() <= s["date"] <= sun.isoformat()]
+    print("Week of %s (ICT Ep18: review against the daily and weekly charts every weekend; TJR D42: a static "
+          "review of 1-2 setups a day, no bar replay)" % mon.isoformat())
+    print("Setups found: %d (%d ticketed, %d on study days, %d failed a rule: %s)" % (
+        len(rows), sum(1 for s in rows if s.get("ticketed")), sum(1 for s in rows if s.get("study")),
+        sum(1 for s in rows if s.get("why_not")),
+        ", ".join(sorted(set((s.get("why_not") or "")[:30] for s in rows if s.get("why_not"))))[:300] or "-"))
+    for m in M.MODELS:
+        mr = [s for s in rows if s["model"] == m and not s.get("why_not") and
+              (s.get("result") or {}).get("status") in FILLED]
+        print("  %-16s %s" % (M.NAMES[m], stats(mr)))
+        for x in ict_measures(mr):
+            print("                   " + x)
+    t = [s for s in rows if s.get("ticketed")]
+    if t:
+        print("Your tickets: %s" % stats([s for s in t if (s.get("result") or {}).get("status") in FILLED]))
+    rat = [r for r in doc["ratings"] if mon.isoformat() <= r["date"] <= sun.isoformat()]
+    if rat:
+        print("Habit rating: %s" % "; ".join("%s %d/10 %s" % (r["date"], r["rating"], r.get("note", "")) for r in rat))
+    else:
+        print("No habit rating this week: journal.py rate N (1-10, Werlein's Sunday rating)")
+    print("Werlein's milestones: 90%% rule-following in weeks 3-4, 100 journaled trades in months 1-3. Journaled "
+          "so far: %d setups." % len(doc["setups"]))
+    return 0
+
+
+def cmd_gate(doc, a):
+    import models as M
+    for m in M.MODELS:
+        g = gate(doc, m)
+        print("%-16s %s: %s" % (M.NAMES[m], "OPEN (real tickets allowed)" if g["open"] else "SHUT (paper)", g["why"]))
+    return 0
+
+
+def cmd_ladder(doc, a):
+    day = U.to_et(U.utc_now()).date()
+    lad = ladder(doc)
+    st = day_state(doc, day)
+    print("Risk today: x%g of your max loss per trade (%s)." % (lad["factor"], lad["why"]))
+    print("Today: %d ticket(s), %d loss(es)%s." % (st["tickets"], st["losses"],
+                                                  ", the AM won: the PM is paper only" if st["am_won"] else ""))
+    return 0
+
+
+def cmd_rate(doc, a):
+    if not 1 <= a.rating <= 10:
+        print("a rating from 1 to 10")
+        return 2
+    doc["ratings"].append({"date": U.to_et(U.utc_now()).date().isoformat(), "rating": a.rating, "note": a.note or ""})
+    store(doc, a.journal)
+    print("Saved: %d/10." % a.rating)
+    return 0
+
+
+def cmd_note(doc, a):
+    """TJR D46's journal: emotions and their root cause, plan compliance, improvements."""
+    doc["notes"].append({"date": U.to_et(U.utc_now()).date().isoformat(), "emotion": a.emotion or "",
+                         "cause": a.cause or "", "followed_plan": a.followed, "improve": a.improve or "",
+                         "text": a.text or ""})
+    store(doc, a.journal)
+    print("Saved. Positive, first-person notes (ICT Ep16): what you did right, then the one thing to improve.")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The setup journal, the risk ladder and the per-model gate.")
+    ap.add_argument("cmd", nargs="?", default="show", choices=["show", "week", "gate", "ladder", "rate", "note"])
+    ap.add_argument("rating", nargs="?", type=int)
+    ap.add_argument("--journal", default=JOURNAL)
+    ap.add_argument("--last", type=int, default=20)
+    ap.add_argument("--date", help="week: any day of the week to review (YYYY-MM-DD)")
+    ap.add_argument("--note")
+    ap.add_argument("--emotion")
+    ap.add_argument("--cause")
+    ap.add_argument("--improve")
+    ap.add_argument("--text")
+    ap.add_argument("--followed", choices=["yes", "no", "partly"])
+    a = ap.parse_args(argv)
+    doc = load(a.journal)
+    if a.cmd == "rate" and a.rating is None:
+        print("journal.py rate N --note \"...\" (N from 1 to 10)")
+        return 2
+    return {"show": cmd_show, "week": cmd_week, "gate": cmd_gate, "ladder": cmd_ladder, "rate": cmd_rate,
+            "note": cmd_note}[a.cmd](doc, a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
