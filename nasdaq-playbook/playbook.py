@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""The study guide's rules, your checklist and today's rules, in Cairo time.
+
+    python3 nasdaq-playbook/playbook.py today         # today's rules: study day or not, risk, windows, red flags
+    python3 nasdaq-playbook/playbook.py checklist     # ICT's 20 items with what the tool already checked today
+    python3 nasdaq-playbook/playbook.py gate          # Werlein's 4 questions before a trade
+    python3 nasdaq-playbook/playbook.py rules smt     # every rule in the playbook that mentions a word
+    python3 nasdaq-playbook/playbook.py rules         # the whole playbook (PLAYBOOK.md)
+    python3 nasdaq-playbook/playbook.py --date 2026-12-10 today
+
+Nothing here places an order. Not financial advice.
+"""
+
+import argparse
+import datetime
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PACK = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(PACK, "nasdaq-data"))
+import us_data as U  # noqa: E402
+import newsday as N  # noqa: E402
+import journal as JR  # noqa: E402
+import models as M  # noqa: E402
+
+PLAYBOOK = os.path.join(HERE, "PLAYBOOK.md")
+
+GATE = ["Conviction: do you believe this setup, or are you hoping?",
+        "Have you seen it work again and again (in your journal and the backtest)?",
+        "Edge or chasing: is the price still at your level, or are you running after it?",
+        "Building or breaking habits: does this trade follow every rule you set?"]
+
+CHECKLIST = [
+    "New York time zone (the tool prints Cairo first, New York in brackets); [N/A for stocks] Forex.com, JPY, front month.",
+    "Red/Orange news only; Yellow ignored; blank days; NFP week ends Wednesday; Friday AM only before a Monday holiday.",
+    "Weekly expansion bias and seasonals (never predict the close); the dollar index risk-on/off.",
+    "Daily swings, equal highs/lows, unfilled FVGs, breakers; daily order blocks with their 4 levels.",
+    "The week's opening gap kept all week.",
+    "3-day context (Daily Rebalance, Purge and Revert), outside day/consolidation, mid-range chop, the Rattlesnake Rule.",
+    "Overnight exhaustion skips the AM; a run before 07:00 ET means a deeper pullback and 09:30 SMT.",
+    "The opens marked: the pre-market open (the stock's midnight), 08:30 and the bellwether.",
+    "Session pools: pre-market high/low, swings before 09:30, equal highs/lows, Three Drives, 15m parent FVGs.",
+    "SMT: the stock against its index (QQQ or SPY).",
+    "Killzones and news rules; never FOMC/NFP live while learning.",
+    "The two triggers (a liquidity raid, an old FVG) and the PM variants.",
+    "An energetic MSS + FVG + SMT; the stronger asset for longs; the abandon rule (ICT Ep38).",
+    "Cascade 5m to 1m; the Fib on the impulsive leg; longs at or under 50%; the gold standard (FVG + OB + OTE).",
+    "The limit at the FVG edge, OTE or Turtle Soup; Two-FVG; heavy-day continuation or flat.",
+    "Exact size and a hard stop (no mental stops); never from a phone; 0.25-0.5% while learning, 1% max.",
+    "The drawdown ladder; 1-2 trades AM / 1-2 PM; the PM on paper if the AM won; 90 minutes to 2 hours; nothing overnight.",
+    "Partials at internal liquidity; the runner to external liquidity or the projection; pyramids only decreasing.",
+    "Mechanical trailing (50%/75%); ignore floating P&L; out early if the protecting swing breaks.",
+    "Journal: MSS-to-fill time, entry time, duration, max drawdown, IRL/ERL exits; positive notes; weekend review."]
+
+
+def day_of(a):
+    if a.date:
+        return datetime.date.fromisoformat(a.date)
+    return U.to_et(U.utc_now()).date()
+
+
+def cmd_today(a):
+    day = day_of(a)
+    cfg = U.read_config(fallback=True)[0] or {}
+    v = N.verdict(day, N.load(N.LOCAL), cfg)
+    for ln in N.lines(v, day):
+        print(ln)
+    sess = U.session(day)
+    if not sess:
+        return 0
+    st = M.day_settings(M.settings(cfg), day)
+    print("")
+    print("Windows (Cairo, New York in brackets):")
+    for name, w in (("ICT AM, TJR (the first 1.5 hours), Werlein", st["am_window"]),
+                    ("Powell's 10 AM model", st["powell_window"]), ("lunch: no new entries", st["lunch"]),
+                    ("ICT PM", None if st.get("early_close") else st["pm_window"])):
+        if not w:
+            print("  %-42s none today (early close)" % name)
+            continue
+        x, y = (s.strip() for s in w.split("-"))
+        print("  %-42s %s to %s" % (name, U.et_clock(x, day), U.et_clock(y, day)))
+    print("  %-42s %s" % ("no new entries after", U.et_clock(st["no_entries_after"], day)))
+    print("  %-42s %s" % ("flat by", U.et_clock(st["flat_by"], day)))
+    j = JR.load()
+    lad = JR.ladder(j)
+    ml = float(cfg.get("max_loss_per_trade_usd") or 0)
+    print("")
+    if ml:
+        f = lad["factor"] * (v["size"] if v["trade"] else 1.0)
+        print("Risk a trade: %s x%g = %s (%s)." % (U.money(ml), round(f, 3), U.money(ml * f), lad["why"]))
+        bud = float(cfg.get("budget") or 0)
+        if bud:
+            print("Your max loss is %.1f%% of your %s budget (ICT: 1%% max, 0.25-0.5%% while learning; TJR 1-3%%; "
+                  "Werlein 1-2%%)." % (100 * ml / bud, U.money(bud)))
+    print("Caps: %s filled trade(s) a day, %s tickets at most, two losses end the day, 3 minutes between trades, "
+          "the PM on paper when the AM won." % (cfg.get("trades_per_day") or 1, cfg.get("max_trades_per_day") or 3))
+    return 0
+
+
+def cmd_checklist(a):
+    day = day_of(a)
+    cfg = U.read_config(fallback=True)[0] or {}
+    v = N.verdict(day, N.load(N.LOCAL), cfg)
+    auto = {2: ("TRADE day" if v["trade"] else "STUDY day") + ("; " + "; ".join(v["reasons"]) if v["reasons"] else ""),
+            11: "blackouts: " + (", ".join("%s-%s" % (U.cairo_hm(x, day), U.cairo_hm(y, day))
+                                           for x, y, _ in v["blackouts"]) or "none") + " (Cairo)",
+            16: "day.py sizes each ticket to your max loss and attaches the stop",
+            17: "day.py enforces the ladder and the caps",
+            20: "day.py journals every setup after the close (journal.py week)"}
+    print("ICT's 20-item checklist for %s (the tool's answer where it has one):" % day.strftime("%a %Y-%m-%d"))
+    for k, item in enumerate(CHECKLIST, 1):
+        print("%2d. [ ] %s" % (k, item))
+        if k in auto:
+            print("        tool: %s" % auto[k])
+    print("")
+    print("Then Werlein's gate: python3 nasdaq-playbook/playbook.py gate")
+    return 0
+
+
+def cmd_gate(a):
+    print("Werlein's pre-trade gate: four yes answers, or no trade.")
+    for k, q in enumerate(GATE, 1):
+        print("  %d. %s" % (k, q))
+    print("A no is a skipped setup: journal it (journal.py note --text \"...\"). Not financial advice.")
+    return 0
+
+
+def cmd_rules(a):
+    text = U.read_text(PLAYBOOK)
+    if not a.word:
+        print(text)
+        return 0
+    pat = re.compile(re.escape(" ".join(a.word)), re.I)
+    section, hits = None, 0
+    for ln in text.splitlines():
+        if ln.startswith("#"):
+            section = ln.lstrip("# ").strip()
+            continue
+        if pat.search(ln):
+            if section:
+                print("== %s" % section)
+                section = None
+            print(ln)
+            hits += 1
+    if not hits:
+        print("Nothing in the playbook mentions %r." % " ".join(a.word))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The study guide's rules, your checklist and today's rules.")
+    ap.add_argument("cmd", nargs="?", default="today", choices=["today", "checklist", "gate", "rules"])
+    ap.add_argument("word", nargs="*")
+    ap.add_argument("--date", help="a New York date, YYYY-MM-DD (default: today)")
+    a = ap.parse_args(argv)
+    try:
+        return {"today": cmd_today, "checklist": cmd_checklist, "gate": cmd_gate, "rules": cmd_rules}[a.cmd](a)
+    except BrokenPipeError:          # piped into head
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

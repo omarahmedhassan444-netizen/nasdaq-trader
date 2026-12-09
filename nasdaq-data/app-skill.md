@@ -1,22 +1,22 @@
 ---
 name: nasdaq-trader
 description: >-
-  Day trading NASDAQ stocks from Egypt, with every US market time in Cairo
-  time (New York time in brackets). Use for anything about the US stock market
-  or a NASDAQ stock: is the US market open, when does NASDAQ open in Egypt,
-  what is in play today, the pre-market movers, the Stocks in Play picks at
-  16:35 Cairo, an entry, stop and target for a ticker, the odds from history,
-  position size, a risk check, an order ticket to type into a broker by hand,
-  news, SEC filings, insider buying, earnings, the backtest, the paper-trading
-  record and phone alerts. Real-time TradingView data and SEC EDGAR. Paper
-  trading by default; it never places an order, never connects to a broker
-  and never asks for a login.
+  Day trading US stocks (NASDAQ, NYSE, NYSE American, Cboe) from Egypt, with
+  every US market time in Cairo time (New York time in brackets). Use for
+  anything about the US stock market or a US stock: is the market open, can I
+  trade today (news days), what is in play, the study guide's setups (ICT
+  2022, TJR, Werlein, Powell) and its rules, an entry, stop and target for a
+  ticker, the odds from history, position size, a risk check, an order ticket
+  to type into a broker by hand, news, SEC filings, insider buying, earnings,
+  the backtests, the journal and phone alerts. Real-time TradingView data and
+  SEC EDGAR. Paper trading by default; it never places an order, never
+  connects to a broker and never asks for a login.
 license: MIT
 ---
 
 # NASDAQ Trader
 
-Twelve tools in one skill, for day trading NASDAQ stocks from Egypt. Each tool
+Thirteen tools in one skill, for day trading US stocks from Egypt. Each tool
 has its own guide in this folder: read the guide before you run its tool.
 
 ## First, in every conversation
@@ -69,7 +69,8 @@ The guides are in this skill's folder, next to this SKILL.md.
 | news and SEC filings | `nasdaq-news/GUIDE.md` |
 | earnings and fundamentals | `nasdaq-analyst/GUIDE.md` |
 | insider buying and selling | `nasdaq-insiders/GUIDE.md` |
-| start my day, status, charts, quotes, the backtest, the paper record, the gate | `nasdaq-data/GUIDE.md` |
+| start my day, status, charts, quotes, news days, the journal, the backtests, the gates | `nasdaq-data/GUIDE.md` |
+| can I trade today, the guide's rules, the checklist, ICT / TJR / Werlein / Powell | `nasdaq-playbook/GUIDE.md` |
 
 A guide that says `/nasdaq-entry MGNI` means: follow `nasdaq-entry/GUIDE.md`
 for MGNI. One stock from idea to ticket goes entry, exit, timemachine,
@@ -81,8 +82,9 @@ budget, risk, broker, in that order.
 before the open until the close (about seven hours). A conversation in the
 Claude app cannot keep it running: for the full live day the user runs it on
 their own computer (`README.md`, "Install"). Here, run the tools one at a time:
-`status` before the open, `nasdaq-scanner/scan.py sip` at 16:35 Cairo (15:35 in
-the 6-hour weeks), then the steps above for the pick the user chooses. Files
+`nasdaq-playbook/playbook.py today` and `status` before the open,
+`nasdaq-scanner/scan.py sip` at 16:35 Cairo (15:35 in the 6-hour weeks), then
+the steps above for the pick the user chooses. Files
 in a Claude app conversation do not carry over to the next one: the paper
 journal that unlocks real money is the one kept by `day.py` on the computer.
 
@@ -94,10 +96,13 @@ journal that unlocks real money is the one kept by `day.py` on the computer.
   New York time unless it ends in "Cairo": `--now "2026-12-09 16:40 Cairo"`.
 - **State the data delay** the tools report, and tell the user to check the
   live price in their broker app before acting.
-- **Paper by default.** The rule day.py trades lost money after costs in its
-  backtest (about -0.06R a trade), so every ticket is PAPER until the paper
-  journal shows an edge (`paper.py gate`). Going live is the user's own
-  decision, in their own config. Not financial advice.
+- **Paper by default.** The opening-range rule lost money after costs in its
+  backtest (about -0.06R a trade) and the guide's four models have too few
+  trades to show an edge, so every ticket is PAPER until its own journal
+  shows one (`journal.py gate`, `paper.py gate`). Going live is the user's
+  own decision, in their own config. Not financial advice.
+- **Study days.** FOMC, CPI, PPI and NFP days are study days: setups, no
+  tickets (`nasdaq-data/newsday.py`).
 - **Nothing here places an order.** Never connect to a broker, never ask for
   logins, passwords, PINs, card or account details. Every order is a ticket
   the user types in by hand, only after `nasdaq-risk` passed that exact order

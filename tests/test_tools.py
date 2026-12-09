@@ -7,7 +7,7 @@ import os
 import unittest
 import zipfile
 
-from _load import DAY, FIX, load, run, workdir
+from _load import DAY, FIX, ROOT, load, run, workdir
 
 NOW = "2026-12-07 09:36"
 
@@ -272,6 +272,11 @@ class Day(unittest.TestCase):
         """The guide's models on the same day: one limit ticket, its events, the caps, the journal."""
         w = workdir()
         journal = os.path.join(w, "journal-models.json")
+        cfg = {k: v for k, v in read_json(os.path.join(ROOT, "nasdaq-budget", "config.example.json")).items()
+               if not k.startswith("_")}
+        cfg["models_settings"] = {"max_cost_r": 0.5}       # the fixture day's setups have tight stops
+        with open(os.path.join(w, "config.json"), "w") as fh:
+            json.dump(cfg, fh)
         code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--models-journal",
                                                journal, "--journal", os.path.join(w, "paper.json")], w)
         self.assertEqual(code, 0, out)
@@ -299,7 +304,8 @@ class Day(unittest.TestCase):
                                                "--journal", os.path.join(w, "paper.json")], w)
         self.assertEqual(code, 0, out)
         self.assertIn("STUDY DAY: no tickets", out.splitlines()[0])
-        self.assertIn("STUDY  JD TJR model 3 (sweep + BOS + FVG)", out)
+        self.assertIn("STUDY  MGNI ICT 2022 liquidity raid: entry $29.85", out)
+        self.assertIn("JD     TJR             model 3 (sweep + BOS + FVG): a stop too tight for a stock's costs", out)
         self.assertNotIn("TICKET", out)
         self.assertTrue(read_json(os.path.join(w, "j.json"))["setups"][0]["study"])
 

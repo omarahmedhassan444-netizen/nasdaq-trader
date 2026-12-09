@@ -4,7 +4,7 @@
     python3 nasdaq-data/make_skill.py                 # writes nasdaq-trader.skill here
     python3 nasdaq-data/make_skill.py --out DIR       # or into DIR
 
-The Claude app takes one SKILL.md per skill, so the twelve tools go in as one
+The Claude app takes one SKILL.md per skill, so the thirteen tools go in as one
 skill named nasdaq-trader: nasdaq-data/app-skill.md becomes its SKILL.md, and
 each tool's SKILL.md becomes that folder's GUIDE.md, with its commands written
 relative to the nasdaq-trader folder. Upload the file in the Claude app under

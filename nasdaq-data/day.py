@@ -530,25 +530,6 @@ def orb_day(a, cfg, clock, live, now_text, notify, td):
 
 # ---------------------------------------------------------------- the guide's models (engine "models")
 
-def minus_hm(hhmm, minutes):
-    t = datetime.datetime.strptime(hhmm, "%H:%M") - datetime.timedelta(minutes=minutes)
-    return t.strftime("%H:%M")
-
-
-def day_settings(st, day):
-    """The models' settings for one day: on an early-close day (13:00) no_entries_after and flat_by move up
-    with the close and there is no PM session."""
-    sess = E.session(day)
-    if not sess or sess[1] >= E.REG_CLOSE:
-        return st
-    shift = (E.REG_CLOSE.hour * 60 + E.REG_CLOSE.minute) - (sess[1].hour * 60 + sess[1].minute)
-    st = dict(st)
-    for k in ("no_entries_after", "flat_by"):
-        st[k] = minus_hm(st[k], shift)
-    st["pm_window"] = "00:00-00:00"
-    return st
-
-
 def market_context(day, cfg, live):
     """SPY/QQQ/DIA/IWM daily bias, the dollar index and NQ/ES overnight (bias.market). -> (context, notes)"""
     notes = []
@@ -694,7 +675,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 day.strftime("%a %Y-%m-%d"), E.trading_day(day)[1], E.et_clock(E.next_open(day), date=True)))
             return 0
         st_r = R.settings(cfg)
-        st = day_settings(M.settings(cfg), day)
+        st = M.day_settings(M.settings(cfg), day)
         models = [m.strip() for m in (a.models or cfg.get("models") or ",".join(M.MODELS)).split(",") if m.strip()]
         bad = [m for m in models if m not in M.MODELS]
         if bad:
@@ -714,6 +695,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         cal_doc = N.load(N.LOCAL)
         v = N.verdict(day, cal_doc, cfg)
         study = not v["trade"] or a.study
+        vm = dict(v, am=True, pm=True) if study else v      # a study day: the models see a normal day
         J = JR.load(a.models_journal)
         lad = JR.ladder(J)
         gates = dict((m, JR.gate(J, m)) for m in models)
@@ -884,7 +866,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 if len(bars) < 3:
                     continue
                 inf = info[sym]
-                c = M.context(sym, day, bars, inf["daily"], step, index=index, index_sym=inf["index_sym"], news=v,
+                c = M.context(sym, day, bars, inf["daily"], step, index=index, index_sym=inf["index_sym"], news=vm,
                               mkt=mkt, catalyst=inf["catalyst"], bias_=inf["bias"], day_map=inf["map"])
                 if bound <= cutoff_et:
                     for s in M.scan(c, st, models):
@@ -968,7 +950,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                         if name in t.rung:
                             continue
                         t.rung.add(name)
-                        title, body, urgent = M.event_text(t.s, e, t.qty, day)
+                        title, body, urgent = M.event_text(t.s, e, t.qty, day, st)
                         say("%s  ALERT  %s" % (stamp(now), body))
                         notify("NASDAQ %s" % title, body + ("" if t.real else " (paper)"), urgent)
                         if name in ("stop", "be", "target", "time", "flat"):
@@ -997,7 +979,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 if len(bars) < 3:
                     continue
                 inf = info[sym]
-                c = M.context(sym, day, bars, inf["daily"], step, index=index, index_sym=inf["index_sym"], news=v,
+                c = M.context(sym, day, bars, inf["daily"], step, index=index, index_sym=inf["index_sym"], news=vm,
                               mkt=mkt, catalyst=inf["catalyst"], bias_=inf["bias"], day_map=inf["map"])
                 found = dict((skey(s), s) for s in M.scan(c, st, models))
                 for kk, s in seen.items():

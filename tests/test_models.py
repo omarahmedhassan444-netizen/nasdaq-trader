@@ -1,0 +1,360 @@
+"""The guide's models around the scan: the trade walk, early closes, the alert texts, the journal's ladder
+and gate, the limit plan's alerts, the halts feed, the watchlist, the backtester and the playbook."""
+
+import datetime
+import json
+import os
+import unittest
+
+from _load import DAY, load, run, workdir
+
+E = load("nasdaq-data", "us_data")
+M = load("nasdaq-data", "models")
+JR = load("nasdaq-data", "journal")
+P = load("nasdaq-data", "pool")
+A = load("nasdaq-alerts", "alerts")
+
+D = datetime.date(2026, 12, 11)            # a Friday, a full session
+EARLY = datetime.date(2026, 12, 24)        # the 13:00 early close
+FLAT = (10.05, 10.06, 10.04, 10.05)
+
+
+def bars_from(rows, start="09:30", step=1, day=D):
+    """[(o, h, l, c)] -> bars from `start` New York time, `step` minutes apart."""
+    h, m = (int(x) for x in start.split(":"))
+    t0 = datetime.datetime.combine(day, datetime.time(h, m))
+    return [{"t": E.ts_of(E.et_to_utc(t0 + datetime.timedelta(minutes=step * k))), "o": o, "h": hi, "l": lo, "c": c,
+             "v": 1000} for k, (o, hi, lo, c) in enumerate(rows)]
+
+
+def setup(**kw):
+    """A long limit at 10.00, stop 9.90 (1R = 0.10), TP1 10.10, target 10.30, confirmed at bar 0,
+    live from bar 5 (the 5-minute heads-up on 1-minute bars), good until bar 30."""
+    s = {"symbol": "TEST", "date": D.isoformat(), "model": "tjr", "name": "TJR", "variant": "model 3",
+         "entry": 10.0, "stop": 9.9, "tp1": 10.1, "target": 10.3, "confirm_i": 0, "live_i": 5, "expire_i": 30,
+         "step": 1, "live_hm": "09:35", "expire_hm": "10:00", "confirm_hm": "09:30", "rr": 3.0, "risk": 0.1}
+    s.update(kw)
+    return s
+
+
+def kinds(ev):
+    return [e["kind"] for e in ev]
+
+
+COST_R = 10.0 * (0.05 + 0.003) / 100 * 2 / 0.1        # slippage and fees both ways, in R
+FLAT_I = 379                                           # the 1-minute bar that closes at 15:50
+
+
+class Walk(unittest.TestCase):
+    st = M.settings()
+
+    def test_a_touch_during_the_heads_up_is_late(self):
+        bars = bars_from([FLAT] * 2 + [(10.05, 10.05, 9.99, 10.02)] + [FLAT] * 10)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "late")
+        self.assertEqual(kinds(ev), ["late"])
+
+    def test_a_run_to_the_target_before_the_fill_is_missed(self):
+        bars = bars_from([FLAT] * 5 + [(10.05, 10.12, 10.04, 10.11)] + [FLAT] * 5)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "missed")
+        self.assertEqual(kinds(ev), ["place", "missed"])
+
+    def test_tp1_then_breakeven(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), FLAT, (10.05, 10.12, 10.04, 10.1),
+                                       (10.05, 10.06, 9.98, 10.0)] + [FLAT] * 3)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "tp1 + be")
+        self.assertEqual(kinds(ev), ["place", "fill", "tp1", "be"])
+        self.assertAlmostEqual(res["R"], 0.5 - COST_R, places=3)       # half off at +1R, the rest at breakeven
+        self.assertEqual((res["fill_hm"], res["wait_min"]), ("09:36", 6))
+        self.assertEqual([e["at"] for e in ev], [5, 7, 9, 10])         # each known when its bar has closed
+
+    def test_the_ladder_moves_the_stop_at_50_and_75_percent(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2),
+                                       (10.2, 10.31, 10.15, 10.3), (10.1, 10.12, 9.99, 10.0)] + [FLAT] * 3)
+        res, ev = M.walk(setup(tp1=None, target=10.4), bars, self.st, FLAT_I)
+        self.assertEqual(kinds(ev), ["place", "fill", "lad50", "lad75", "be"])
+        self.assertAlmostEqual(ev[2]["stop"], 9.925)                   # 25% closer
+        self.assertEqual(ev[3]["stop"], 10.0)                          # breakeven
+        self.assertEqual(res["status"], "be")
+
+    def test_the_two_hour_hold_limit(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01)] + [FLAT] * 140)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "time")
+        self.assertEqual(kinds(ev), ["place", "fill", "hold-warn", "time"])
+        self.assertEqual(res["held_min"], 120)
+        self.assertEqual(ev[2]["at"] + 5, ev[3]["at"])                 # the warning 5 minutes before
+
+    def test_a_stop_hit(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.0, 10.01, 9.85, 9.9)] + [FLAT] * 3)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "loss")
+        self.assertAlmostEqual(res["R"], -1 - COST_R, places=3)
+        self.assertEqual(kinds(ev)[-1], "stop")
+
+    def test_no_fill_by_the_cancel_time(self):
+        bars = bars_from([FLAT] * 40)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "no fill")
+        self.assertEqual(kinds(ev), ["place", "cancel-warn", "no fill"])
+
+    def test_a_live_day_only_gets_the_events_it_can_know(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01)])
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual(res["status"], "open")
+        self.assertEqual(kinds(ev), ["place", "fill"])
+
+
+class EarlyClose(unittest.TestCase):
+    def test_flat_by_moves_up_once(self):
+        st = M.settings()
+        c = {"day": EARLY, "bars": bars_from([FLAT] * 210, day=EARLY), "step": 1}
+        self.assertEqual(M.flat_index(c, st), 199)                    # the bar that closes at 12:50
+        day_st = M.day_settings(st, EARLY)
+        self.assertEqual((day_st["flat_by"], day_st["no_entries_after"]), ("12:50", "12:30"))
+        self.assertEqual(M.flat_index(c, day_st), 199)                # day.py passes the day's settings: no double move
+        self.assertEqual(M.day_settings(day_st, EARLY), day_st)
+        full = {"day": D, "bars": bars_from([FLAT] * 390), "step": 1}
+        self.assertEqual(M.flat_index(full, st), 379)                 # 15:50 on a full day
+        self.assertEqual(M.day_settings(st, D)["flat_by"], "15:50")
+
+    def test_the_alerts_say_the_days_flat_by(self):
+        st = M.day_settings(M.settings(), EARLY)
+        s = setup(date=EARLY.isoformat())
+        _, msg, urgent = M.event_text(s, {"kind": "flat-warn", "at": 0, "i": 0, "price": None, "stop": None}, 100,
+                                      EARLY, st)
+        self.assertIn("19:50 Cairo (12:50 ET)", msg)
+        _, msg, urgent = M.event_text(s, {"kind": "flat", "at": 0, "i": 0, "price": 10.2, "stop": None}, 100,
+                                      EARLY, st)
+        self.assertIn("flat by 19:50 Cairo (12:50 ET)", msg)
+        self.assertTrue(urgent)
+
+    def test_the_place_alert(self):
+        title, msg, urgent = M.event_text(setup(), {"kind": "place", "at": 5, "i": 5, "price": 10.0, "stop": 9.9},
+                                          464, D, M.settings())
+        self.assertEqual(title, "PLACE NOW TEST")
+        self.assertIn("BUY LIMIT 464 TEST at $10.00", msg)
+
+
+def ticket(day, r, status=None, hm="10:00", model="tjr", sym="T"):
+    return {"date": day, "symbol": sym, "model": model, "confirm_hm": hm, "ticketed": True,
+            "result": {"status": status or ("win" if r > 0 else "loss"), "R": r}}
+
+
+class Journal(unittest.TestCase):
+    def test_the_drawdown_ladder(self):
+        doc = {"setups": []}
+        self.assertEqual(JR.ladder(doc)["factor"], 1.0)
+        doc["setups"].append(ticket("2026-12-01", -1.0))
+        self.assertEqual(JR.ladder(doc)["factor"], 0.5)                # half after a loss
+        doc["setups"].append(ticket("2026-12-02", 0.3))
+        self.assertEqual(JR.ladder(doc)["factor"], 0.5)                # until half of it is won back
+        doc["setups"].append(ticket("2026-12-03", 0.3))
+        self.assertEqual(JR.ladder(doc)["factor"], 1.0)
+        doc["setups"] += [ticket("2026-12-04", -1.0), ticket("2026-12-07", -0.5)]
+        lad = JR.ladder(doc)
+        self.assertEqual((lad["factor"], lad["streak"]), (0.25, 2))     # a quarter after two in a row
+        doc["setups"].append(ticket("2026-12-08", 0.0, status="be"))
+        self.assertEqual(JR.ladder(doc)["factor"], 0.5)                # a scratch ends the streak
+
+    def test_unticketed_setups_do_not_move_the_ladder(self):
+        doc = {"setups": [dict(ticket("2026-12-01", -1.0), ticketed=False)]}
+        self.assertEqual(JR.ladder(doc)["factor"], 1.0)
+
+    def test_the_days_caps(self):
+        doc = {"setups": [ticket("2026-12-11", 1.2, hm="09:50", sym="A"), ticket("2026-12-11", -1.0, hm="13:40",
+                                                                                 sym="B")]}
+        st = JR.day_state(doc, D)
+        self.assertEqual((st["tickets"], st["losses"], st["am_won"]), (2, 1, True))
+
+    def test_the_edge_gate(self):
+        def rows(days):
+            return [{"date": "2026-11-%02d" % (1 + k % days), "symbol": "S%d" % k, "model": "tjr",
+                     "confirm_hm": "10:%02d" % k, "result": {"status": "win" if k % 3 else "loss",
+                                                             "R": 1.5 if k % 3 else -1.0}} for k in range(30)]
+        g = JR.gate({"setups": rows(10)}, "tjr")
+        self.assertTrue(g["open"], g["why"])
+        self.assertEqual((g["n"], g["days"]), (30, 10))
+        g = JR.gate({"setups": rows(9)}, "tjr")
+        self.assertFalse(g["open"])
+        self.assertIn("needs 30 over 10", g["why"])
+        g = JR.gate({"setups": rows(10)[:29]}, "tjr")
+        self.assertFalse(g["open"])
+        losing = rows(10)
+        for r in losing:
+            r["result"]["R"] = -0.2 if r["result"]["status"] == "loss" else 0.05
+        self.assertFalse(JR.gate({"setups": losing}, "tjr")["open"])
+        self.assertEqual(JR.gate({"setups": rows(10)}, "ict2022")["n"], 0)
+
+    def test_add_updates_by_key(self):
+        doc = {"setups": []}
+        s = {"date": "2026-12-11", "symbol": "JD", "model": "tjr", "confirm_hm": "10:40", "entry": 26.14}
+        self.assertEqual(JR.add(doc, [s]), 1)
+        self.assertEqual(JR.add(doc, [dict(s, entry=26.15)]), 0)
+        self.assertEqual(doc["setups"][0]["entry"], 26.15)
+
+
+class LimitAlerts(unittest.TestCase):
+    """A limit plan's rules: place after the heads-up, the fill, the cancel, the hold limit, flat by."""
+
+    def plan(self):
+        s = setup(symbol="JD", entry=26.14, stop=26.06, tp1=26.22, target=26.32, live_hm="10:45",
+                  expire_hm="11:00", rr=2.25, risk=0.08)
+        return M.plan_of(s, M.settings())
+
+    def rules(self):
+        return A.rules_from_plan(self.plan())
+
+    def test_the_rules(self):
+        r = dict((x["id"], x) for x in self.rules())
+        self.assertEqual(r["jd-place"]["at"], "10:45")
+        self.assertEqual((r["jd-plan-fill"]["type"], r["jd-plan-fill"]["price"], r["jd-plan-fill"]["after"]),
+                         ("fill_below", 26.14, "jd-place"))
+        self.assertEqual((r["jd-cancel-warning"]["at"], r["jd-cancel-warning"]["unless"]), ("10:55", "jd-plan-fill"))
+        self.assertEqual((r["jd-cancel"]["at"], r["jd-cancel"]["order"]), ("11:00", "buy limit"))
+        self.assertEqual(r["jd-hold-warning"]["after_min"], 115)
+        self.assertEqual(r["jd-hold"]["after_min"], 120)
+        self.assertEqual(r["jd-flat-by-warning"]["at"], "15:45")
+        self.assertEqual(r["jd-plan-ladder-50"]["price"], 26.23)
+        for x in r.values():
+            self.assertEqual(x["date"], D.isoformat())
+
+    def test_they_ring_in_order(self):
+        rules = self.rules()
+        state = {}
+
+        def at(hhmm, price):
+            nonlocal state
+            now = E.et_to_utc(datetime.datetime.combine(D, datetime.datetime.strptime(hhmm, "%H:%M").time()))
+            rings, state = A.evaluate(rules, {"JD": {"price": price}}, A.market_status(now), state, now)
+            return [x["id"] for x in rings]
+
+        self.assertEqual(at("10:44", 26.10), [])                       # under the limit, but not placed yet
+        self.assertEqual(at("10:45", 26.20), ["jd-place"])
+        self.assertEqual(at("10:47", 26.13), ["jd-plan-fill"])
+        self.assertEqual(at("10:55", 26.18), [])                       # filled: no cancel warning
+        self.assertEqual(at("11:00", 26.18), [])
+        self.assertEqual(at("12:41", 26.20), [])
+        self.assertEqual(at("12:42", 26.20), ["jd-hold-warning"])      # 115 minutes after the fill
+        self.assertEqual(at("12:47", 26.20), ["jd-hold"])
+
+    def test_an_unfilled_limit_is_cancelled(self):
+        rules = self.rules()
+        state = {}
+        out = []
+        for hhmm in ("10:45", "10:55", "11:00"):
+            now = E.et_to_utc(datetime.datetime.combine(D, datetime.datetime.strptime(hhmm, "%H:%M").time()))
+            rings, state = A.evaluate(rules, {"JD": {"price": 26.25}}, A.market_status(now), state, now)
+            out += [(x["id"], x["message"]) for x in rings]
+        self.assertEqual([x[0] for x in out], ["jd-place", "jd-cancel-warning", "jd-cancel"])
+        self.assertIn("CANCEL it now", out[2][1])
+        self.assertIn("buy limit", out[2][1])
+
+
+HALTS = """<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:ndaq="http://www.nasdaqtrader.com/" version="2.0"><channel><title>NASDAQTrader.com</title>
+<item><title>ABCD</title><ndaq:HaltDate>12/11/2026</ndaq:HaltDate><ndaq:HaltTime>10:02:11.512</ndaq:HaltTime>
+<ndaq:IssueSymbol>ABCD</ndaq:IssueSymbol><ndaq:ReasonCode>LUDP</ndaq:ReasonCode>
+<ndaq:ResumptionTradeTime>10:07:11</ndaq:ResumptionTradeTime></item>
+<item><title>WXYZ</title><ndaq:HaltDate>12/11/2026</ndaq:HaltDate><ndaq:HaltTime>11:30:00</ndaq:HaltTime>
+<ndaq:IssueSymbol>WXYZ</ndaq:IssueSymbol><ndaq:ReasonCode>T1</ndaq:ReasonCode>
+<ndaq:ResumptionTradeTime></ndaq:ResumptionTradeTime></item>
+<item><title>BRK/B</title><ndaq:HaltDate>12/10/2026</ndaq:HaltDate><ndaq:HaltTime>09:45:00</ndaq:HaltTime>
+<ndaq:IssueSymbol>BRK/B</ndaq:IssueSymbol><ndaq:ReasonCode>M1</ndaq:ReasonCode>
+<ndaq:ResumptionTradeTime>09:50:00</ndaq:ResumptionTradeTime></item>
+</channel></rss>"""
+
+
+class Universe(unittest.TestCase):
+    def test_halts(self):
+        rows = E.parse_halts(HALTS)
+        self.assertEqual([r["symbol"] for r in rows], ["ABCD", "WXYZ", "BRK.B"])
+        self.assertEqual((rows[0]["time"], rows[0]["why"]), ("10:02:11", "a volatility pause (limit up-limit down)"))
+        self.assertEqual(rows[2]["why"], "reason code M1")
+        now = E.et_to_utc(datetime.datetime(2026, 12, 11, 12, 0))
+        today = E.halts_today(now, HALTS)
+        self.assertEqual(sorted(today), ["ABCD", "WXYZ"])
+        self.assertFalse(E.halted_now(today["ABCD"]))
+        self.assertTrue(E.halted_now(today["WXYZ"]))
+
+    def test_day_tradable(self):
+        def row(**kw):
+            r = {"type": "stock", "typespecs": ["common"], "close": 20.0, "average_volume_10d_calc": 2e6}
+            r.update(kw)
+            return P.day_tradable(r, 5.0, 20e6)
+        self.assertIsNone(row())
+        self.assertIsNone(row(type="dr"))
+        self.assertEqual(row(typespecs=["preferred"]), "a preferred, not a common stock")
+        self.assertEqual(row(type="fund"), "not a stock (fund)")
+        self.assertEqual(row(close=4.0), "under $5")
+        self.assertIn("under $20 million", row(average_volume_10d_calc=5e5))
+
+    def test_the_watchlist_takes_red_ranges_too(self):
+        cands = [{"symbol": "A", "rvol": 3.0, "why_not": "the opening range is red (long only)"},
+                 {"symbol": "B", "rvol": 5.0, "why_not": None},
+                 {"symbol": "C", "rvol": 9.0, "why_not": "thin (under $20M a day)"},
+                 {"symbol": "D", "rvol": 1.2, "why_not": None},
+                 {"symbol": "E", "rvol": 4.0, "why_not": None},
+                 {"symbol": "F", "rvol": 2.5, "why_not": None},
+                 {"symbol": "G", "rvol": None, "why_not": "not enough history for its relative volume"},
+                 {"symbol": "H", "rvol": 1.6, "why_not": "relative volume 1.60x under 2.00x"}]
+        wl = P.watchlist(cands, 10, 1.5, halted={"F"}, earnings={"E": "today"})
+        self.assertEqual([c["symbol"] for c in wl], ["B", "A", "H"])
+        self.assertEqual([c["symbol"] for c in P.watchlist(cands, 1, 1.5)], ["B"])
+
+
+class Backtester(unittest.TestCase):
+    def test_the_models_on_the_saved_day(self):
+        w = workdir()
+        out_json = os.path.join(w, "mt.json")
+        code, out = run("nasdaq-data", "modeltest", ["--offline", DAY, "--interval", "5m", "--write", out_json,
+                                                     "--config", os.path.join(w, "none.json")], w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("5 stocks, 24 sessions of 5m bars (2026-11-03 to 2026-12-07)", out)
+        self.assertIn("Setups found:", out)
+        self.assertIn("day.py's tickets", out)
+        with open(out_json) as fh:
+            doc = json.load(fh)
+        self.assertEqual((doc["created_by"], doc["interval"], doc["stocks"]), ("nasdaq-data modeltest.py", "5m", 5))
+        self.assertEqual(sorted(doc["models"]), sorted(M.MODELS))
+        self.assertTrue(doc["rows"])
+
+
+class Playbook(unittest.TestCase):
+    def pb(self, *args):
+        code, out = run("nasdaq-playbook", "playbook", list(args), workdir())
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_an_fomc_day_is_for_study(self):
+        out = self.pb("today", "--date", "2026-12-09")
+        self.assertIn("Wed 2026-12-09: NO TRADING: study only", out)
+        self.assertIn("21:00 Cairo (14:00 ET)", out)
+        self.assertRegex(out, r"ICT PM +20:30 Cairo \(13:30 ET\) to 22:30 Cairo \(15:30 ET\)")
+
+    def test_an_early_close(self):
+        out = self.pb("today", "--date", "2026-12-24")
+        self.assertIn("none today (early close)", out)
+        self.assertRegex(out, r"flat by +19:50 Cairo \(12:50 ET\)")
+
+    def test_a_weekend(self):
+        self.assertIn("the US market is closed", self.pb("today", "--date", "2026-12-12"))
+
+    def test_the_checklist_and_the_gate(self):
+        out = self.pb("checklist", "--date", "2026-12-09")
+        self.assertEqual(sum(1 for ln in out.splitlines() if "[ ]" in ln), 20)
+        self.assertIn("tool: STUDY day", out)
+        out = self.pb("gate")
+        self.assertEqual(sum(1 for ln in out.splitlines() if ln.strip()[:2] in ("1.", "2.", "3.", "4.")), 4)
+
+    def test_rules_by_word(self):
+        out = self.pb("rules", "rattlesnake")
+        self.assertIn("== ", out)
+        self.assertIn("Rattlesnake", out)
+        self.assertIn("Nothing in the playbook mentions", self.pb("rules", "zzzqqq"))
+
+
+if __name__ == "__main__":
+    unittest.main()

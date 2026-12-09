@@ -1,4 +1,4 @@
-"""The NASDAQ pack's shape and its safety rules: twelve skills, the plugin, no order code, Python 3.8."""
+"""The NASDAQ pack's shape and its safety rules: thirteen skills, the plugin, no order code, Python 3.8."""
 
 import ast
 import importlib.util
@@ -41,7 +41,7 @@ def tools():
 
 
 class Pack(unittest.TestCase):
-    def test_twelve_skill_folders(self):
+    def test_thirteen_skill_folders(self):
         found = sorted(d for d in os.listdir(PACK) if os.path.isfile(os.path.join(PACK, d, "SKILL.md")))
         self.assertEqual(found, sorted(SKILLS))
 
@@ -221,7 +221,7 @@ class AppSkill(unittest.TestCase):
         with zipfile.ZipFile(path) as z:
             cls.files = {n: z.read(n).decode("utf-8", "replace") for n in z.namelist()}
 
-    def test_one_skill_md_at_the_top_and_twelve_guides(self):
+    def test_one_skill_md_at_the_top_and_thirteen_guides(self):
         skill_mds = [n for n in self.files if n.endswith("SKILL.md")]
         self.assertEqual(skill_mds, ["nasdaq-trader/SKILL.md"])
         guides = sorted(n.split("/")[1] for n in self.files if n.endswith("/GUIDE.md"))

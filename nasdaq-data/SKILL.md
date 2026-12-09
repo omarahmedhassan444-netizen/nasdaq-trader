@@ -6,14 +6,15 @@ description: >-
   weekly bars), quotes and fundamentals, the US session calendar printed in
   Cairo time (New York in brackets, both daylight-saving rules built in, NYSE
   holidays, early closes), the screener and SEC EDGAR. Also runs the whole day
-  in one command (day.py: pre-market pool, GET READY at 16:30 Cairo, the Stocks
-  in Play picks at 16:35 Cairo, buy-stop tickets, alerts, the paper journal),
-  the backtest and the paper edge gate. Use when the user asks "is the market
-  open", "what time does NASDAQ open in Egypt", "start my trading day", "run
-  day.py", "does the rule work", "backtest it", "how is paper doing", "is
-  real money unlocked", "get me AAPL's price", or when another nasdaq skill
-  needs data and something looks wrong.
-argument-hint: "[setup | status | chart TICKER | quote TICKER | universe | calendar] or day.py / backtest.py / paper.py"
+  in one command (day.py: every day-tradable US stock, the news-day rules,
+  GET READY at 16:30 Cairo, the stocks in play at 16:35 Cairo, the study
+  guide's four models watched every minute, limit tickets, alerts, the
+  journal), the backtests, the journal and the edge gates. Use when the user
+  asks "is the market open", "start my trading day", "run day.py", "is today
+  a news day", "do the models work", "backtest it", "how is paper doing",
+  "is real money unlocked", "get me AAPL's price", or when another nasdaq
+  skill needs data and something looks wrong.
+argument-hint: "[setup | status | chart TICKER | quote TICKER | universe | calendar] or day.py / newsday.py / journal.py / modeltest.py / backtest.py / paper.py"
 ---
 
 # nasdaq-data
@@ -42,7 +43,7 @@ python3 "${CLAUDE_SKILL_DIR}/us_data.py" status                    # open or clo
 python3 "${CLAUDE_SKILL_DIR}/us_data.py" chart MGNI --interval 5m --bars 60
 python3 "${CLAUDE_SKILL_DIR}/us_data.py" chart AAPL NYSE:IBM --interval 1d --bars 30
 python3 "${CLAUDE_SKILL_DIR}/us_data.py" quote MGNI                # last price, pre-market, next earnings date
-python3 "${CLAUDE_SKILL_DIR}/us_data.py" universe --top 40         # NASDAQ stocks, most traded (in dollars) first
+python3 "${CLAUDE_SKILL_DIR}/us_data.py" universe --top 40         # US stocks (NASDAQ, NYSE, NYSE American, Cboe), most traded first
 python3 "${CLAUDE_SKILL_DIR}/us_data.py" calendar                  # holidays, early closes, the 6-hour weeks (open 15:30 Cairo)
 ```
 
@@ -52,56 +53,96 @@ standard library. Python 3.8 or newer.
 ## The whole day in one command (day.py)
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/day.py"               # start before 16:30 Cairo (15:30 in the 6-hour weeks), leave it open
-python3 "${CLAUDE_SKILL_DIR}/day.py" --trades 2    # up to 2 tickets (budget split in two)
+python3 "${CLAUDE_SKILL_DIR}/day.py"                  # start before 16:30 Cairo (15:30 in the 6-hour weeks), leave it open
+python3 "${CLAUDE_SKILL_DIR}/day.py" --study          # a study day on purpose: setups journaled, no tickets
+python3 "${CLAUDE_SKILL_DIR}/day.py" --models tjr,ict2022   # only some of the four models
+python3 "${CLAUDE_SKILL_DIR}/day.py" --engine orb     # the older opening-range breakout day instead
 ```
 
-1. Before the open: the pool (the 300 most traded NASDAQ stocks over $5),
-   the pre-market movers, every next earnings date (`trader-us/earnings.json`)
-   and 16 sessions of 5-minute bars, so nothing is slow at 16:35 Cairo.
-2. 16:30 Cairo (09:30 ET): GET READY, 5 minutes before the picks. A late start
-   moves the tickets later; the warning is never shortened.
-3. 16:35 Cairo (09:35 ET): the rule (`rule.py`, the same code as the backtest) ranks the pool:
-   the first 5-minute bar's volume against the stock's own 14-session
-   average (RVOL), a green bar, $20M+ a day traded, ATR over $0.50, no
-   earnings today. The top 20 are in play.
-4. In RVOL order: a stock already through its buy stop, or within 0.3% of
-   it, is skipped (no chasing). The next one gets nasdaq-exit,
-   nasdaq-timemachine, nasdaq-budget, nasdaq-risk and the nasdaq-broker ticket:
-   a BUY STOP bracket, good until 22:30 Cairo (15:30 ET), flat by 22:50 Cairo
-   (15:50 ET); 19:50 Cairo on an early-close day.
-5. The alerts every minute until flat-by; after the close the paper journal
-   and the day's summary on the phone.
+The default engine, `models`, runs the study guide's four setups (ICT 2022,
+TJR, Werlein, Powell's 10 AM model; `nasdaq-playbook/PLAYBOOK.md` has every
+rule):
+
+1. The day's rules (`newsday.py`): FOMC, CPI, PPI and NFP days are STUDY days
+   (setups found and journaled, no ticket); other Red/Orange releases block
+   new entries from 5 minutes before to 30 after, at half size; holidays,
+   early closes and blank days as the guide says. Then the risk for one trade
+   (`max_loss_per_trade_usd` x the drawdown ladder x the news size) and each
+   model's edge gate.
+2. The universe (`pool.py`): every common stock on NASDAQ, NYSE, NYSE
+   American and Cboe at $5+ with $20M+ traded a day (about 1,750), today's
+   halts and earnings dates. The market context: SPY, QQQ, DIA, IWM daily
+   bias, the dollar index, NQ and ES overnight (`bias.py`).
+3. 16:30 Cairo (09:30 ET): GET READY. 16:35 Cairo (09:35 ET): the watchlist,
+   the 20 stocks with the highest opening-range RVOL (1.5x or more, no
+   earnings, not halted), each with its daily bias, map and catalyst.
+4. Every minute until 22:30 Cairo (15:30 ET): their 1-minute bars (and QQQ or
+   SPY for SMT) through the four models (`models.py`, `ict.py`). A setup that
+   passes every rule becomes a BUY LIMIT bracket ticket through nasdaq-budget,
+   nasdaq-risk and nasdaq-broker, to place 5 minutes later (the heads-up).
+   Caps: trades_per_day filled trades (1 by default), max_trades_per_day
+   tickets, one live ticket at a time, two losses end the day, 3 minutes
+   between trades, the PM on paper when the AM won.
+5. Each ticket is managed with alerts (Mac and phone): place, cancel if
+   unfilled, filled, half off at TP1 with the stop to breakeven, the stop up
+   at 50% and 75% of the way, the 2-hour hold limit, flat by 22:50 Cairo
+   (15:50 ET; 19:50 Cairo on an early-close day), each with its 5-minute
+   warning.
+6. After the close: every setup played out on the day's bars and journaled
+   (`journal.py`), the opening-range rule's paper shadow, and the summary on
+   the phone.
 
 It never places an order. Every line is in Cairo time with New York in
 brackets:
 
 ```
 NASDAQ day.py  Mon 2026-12-07  16:20 Cairo (09:20 ET)  PAPER
-Session 16:30 Cairo (09:30 ET) to 23:00 Cairo (16:00 ET) (Cairo is 7 hours ahead of New York today); picks at
-16:35 Cairo (09:35 ET), no new entries after 22:30 Cairo (15:30 ET), flat by 22:50 Cairo (15:50 ET).
-16:30 Cairo  GET READY  At 16:35 Cairo (09:35 ET) the stocks in play are picked and your ticket follows.
-TICKET  BUY STOP 92 MGNI at 30.66, stop 29.61, target 33.81, good until 22:30 Cairo (15:30 ET), flat by 22:50 Cairo (15:50 ET).
+Risk a trade today: $100.00 x0.5 = $50.00 (no open drawdown: full risk; news size x0.5).
+17:40 Cairo  SETUP  JD TJR model 3 (sweep + BOS + FVG): entry $26.14, stop $26.06, target $26.32 (1:2.2), grade A.
+TICKET  TJR model 3 (sweep + BOS + FVG): BUY LIMIT 464 JD at $26.14, bracket stop $26.06, take-profit $26.32
+(the 16:55 Cairo (09:55 ET) swing high), 1:2.2. Place it at 17:45 Cairo (10:45 ET), not before (the 5-minute
+heads-up), unless JD has come back to $26.14 by then: then skip it, never chase.
+17:45 Cairo  ALERT  Place the BUY LIMIT 464 JD at $26.14 now: bracket stop $26.06, take-profit $26.32.
 ```
 
-## The backtest and the edge gate
+## News days, the journal and the gates
 
 ```bash
-python3 "${CLAUDE_SKILL_DIR}/backtest.py"           # day.py's exact rule on ~64 past sessions, 300 stocks
-python3 "${CLAUDE_SKILL_DIR}/paper.py" score        # the live paper record against the backtest
-python3 "${CLAUDE_SKILL_DIR}/paper.py" gate         # LOCKED or EDGE SHOWN (exit 0 = real money allowed)
-python3 "${CLAUDE_SKILL_DIR}/paper.py" record --date 2026-12-07   # journal a day by hand
+python3 "${CLAUDE_SKILL_DIR}/newsday.py"              # today: trade or study, blackouts, size
+python3 "${CLAUDE_SKILL_DIR}/newsday.py" week         # this week, day by day
+python3 "${CLAUDE_SKILL_DIR}/newsday.py" refresh      # read the live calendar into trader-us/econ.json
+python3 "${CLAUDE_SKILL_DIR}/journal.py"              # the last 20 setups and each model's record
+python3 "${CLAUDE_SKILL_DIR}/journal.py" ladder       # today's risk: full, half or a quarter
+python3 "${CLAUDE_SKILL_DIR}/journal.py" gate         # each model: PAPER until 30 fills over 10 sessions show an edge
+python3 "${CLAUDE_SKILL_DIR}/journal.py" week         # the weekend review
+python3 "${CLAUDE_SKILL_DIR}/journal.py" note --emotion calm --cause "-" --improve "wait for the close"
 ```
 
-day.py journals the stocks it picked at 16:35 Cairo, at the levels it gave.
-`paper.py record` (a day day.py did not run) ranks the day's final bars
-instead: the first bar's volume is sometimes revised later, so its list can
-differ a little.
+The calendar is Red and Orange US events only, live from Forex Factory or
+TradingView when they can be reached, with the CPI, PPI, NFP and FOMC dates
+shipped in `econ.json` so a day is never judged without them. A day the live
+calendar does not cover trades at half size.
 
-The backtest (64 sessions, 2026-09-08 to 2026-12-07, 887 filled trades) LOST
-money after costs: -0.063R a trade with the worst-case fill, -0.054R on bar
-closes. Say so plainly. With `require_paper_edge` on (the default) every
-ticket stays PAPER until the paper journal has 30+ filled trades over 10+
+## The backtests
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/modeltest.py" --top 300 --interval 1m   # the four models, as day.py runs them
+python3 "${CLAUDE_SKILL_DIR}/backtest.py"           # the opening-range rule on ~64 past sessions, 300 stocks
+python3 "${CLAUDE_SKILL_DIR}/paper.py" score        # the opening-range paper record against its backtest
+python3 "${CLAUDE_SKILL_DIR}/paper.py" gate         # LOCKED or EDGE SHOWN (exit 0 = real money allowed)
+```
+
+The four models on 13 sessions (2026-11-19 to 2026-12-08, the 300 most
+traded stocks, 1-minute bars, costs in): 73 setups passed every rule, and
+day.py's tickets filled 3 times, 1 win, +0.17R a trade (standard error
+1.36), +0.51R in all. Three trades show nothing yet: 31 setups came back to
+the entry during the 5-minute heads-up (LATE) and 29 ran to the target
+before the limit filled. Say so plainly.
+
+The opening-range rule (64 sessions, 2026-09-08 to 2026-12-07, 887 filled
+trades) LOST money after costs: -0.063R a trade with the worst-case fill,
+-0.054R on bar closes. With `require_paper_edge` on (the default) every
+ticket stays PAPER until its own record has 30+ filled trades over 10+
 sessions with an average still positive after one standard error off it.
 
 ## Where the data comes from
@@ -137,14 +178,19 @@ if it ever reports one, every tool says "N min late".
 2. "Start my day": tell the user to run `day.py` in their own terminal before
    the open (16:30 Cairo, or 15:30 in the 6-hour weeks: `status` says which)
    and leave it open; explain that tickets are PAPER until the gate opens.
-3. "Does it work": run `backtest.py` (or read `trader-us/backtest.json`) and
-   `paper.py score`; report the totals plainly, including the losses.
+3. "Can I trade today": run `newsday.py` (or `nasdaq-playbook/playbook.py
+   today`) and say trade or study day and why, in Cairo time.
+4. "Do the models work": read `trader-us/modeltest.json` (or run
+   `modeltest.py`) and `journal.py gate`; for the opening-range rule,
+   `backtest.py` and `paper.py score`. Report the totals plainly, including
+   the losses and how few trades there are.
 
 ## Safety
 
 - Not financial advice. This is software that reads public data and does arithmetic. A PASS is a
-  rules check, not a recommendation. Most people who day trade lose money, and the rule day.py
-  trades lost money after costs in its backtest (-0.06R a trade).
+  rules check, not a recommendation. Most people who day trade lose money; the opening-range rule
+  lost money after costs in its backtest (-0.06R a trade), and the guide's four models have too few
+  trades to show an edge.
 - Paper trading by default (`"paper": true`), and the edge gate (`"require_paper_edge": true`) keeps
   every ticket paper until the paper journal shows an edge. Going live is the user's own decision,
   in their own config.
@@ -153,8 +199,9 @@ if it ever reports one, every tool says "N min late".
   explicit yes to that one ticket in the chat. Never ask for logins, passwords, PINs, card or
   account details.
 - Prices are TradingView's real-time US feed (Cboe One); if TradingView reports a delay, the tools
-  say "N min late". Tell the user to check the live quote in their broker app before acting: a buy
-  stop becomes a market order and can fill above its price in a fast move.
+  say "N min late". Tell the user to check the live quote in their broker app before acting: a
+  limit fills at its price or better or not at all; a buy stop becomes a market order and can fill
+  above its price in a fast move.
 - The 5-minute rule: every action gets a warning at least 5 minutes before the user has to act. A
   trigger that came without one is LATE: skip it. Never shorten the warning.
 - No options, margin borrowing, short selling or leverage. US rules the risk check keeps: T+1

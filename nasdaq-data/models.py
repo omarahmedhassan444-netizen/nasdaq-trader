@@ -19,7 +19,8 @@
               the no-wick rule: a fall straight from 10:00 with no upper wick returns to the
               untouched open. 10:00-11:00.
 
-Every setup needs at least 3 confluences (Powell), the model's minimum reward-to-risk, the daily
+Every setup needs at least 3 confluences (Powell), the model's minimum reward-to-risk, a stop wide
+enough that the spread, slippage and fees cost at most max_cost_r (0.25R: ICT Ep24), the daily
 bias not against it (TJR D34, D44; ICT Ep7 allows half size), a clean chart (ICT Ep19: the
 Rattlesnake Rule) and the time windows. The heads-up rule: a limit is only counted as filled
 lead_min (5) minutes after the setup is confirmed; a touch sooner is LATE (skipped, never
@@ -41,7 +42,7 @@ DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12
             "lead_min": 5, "expire_min": 30, "max_hold_min": 120, "partial_pct": 50,
             "min_confluences": 3, "buffer_ticks": 2, "displacement_k": 1.5, "counter_trend": "skip",
             "chop_check": True, "max_poke_atr": 0.1, "mss_within_min": 45, "fee_pct": 0.003,
-            "slippage_pct": 0.05,
+            "slippage_pct": 0.05, "max_cost_r": 0.25,
             "min_rr": {"ict2022": 2.0, "tjr": 1.5, "werlein": 2.0, "powell10": 3.0},
             "tp1_min_r": {"ict2022": 0.8, "tjr": 1.0, "werlein": 0.8, "powell10": 1.0}}
 
@@ -57,6 +58,26 @@ def settings(cfg=None):
         elif k in DEFAULTS and v not in (None, ""):
             s[k] = v
     return s
+
+
+def minus_hm(hhmm, minutes):
+    t = datetime.datetime.strptime(hhmm, "%H:%M") - datetime.timedelta(minutes=minutes)
+    return t.strftime("%H:%M")
+
+
+def day_settings(st, day):
+    """The settings for one day: on an early-close day (13:00) no_entries_after and flat_by move up with the
+    close (15:50 -> 12:50) and there is no PM session. Calling it twice changes nothing."""
+    sess = U.session(day)
+    if not sess or sess[1] >= U.REG_CLOSE or st.get("early_close") == str(day):
+        return st
+    shift = (U.REG_CLOSE.hour * 60 + U.REG_CLOSE.minute) - (sess[1].hour * 60 + sess[1].minute)
+    st = dict(st)
+    for k in ("no_entries_after", "flat_by"):
+        st[k] = minus_hm(st[k], shift)
+    st["pm_window"] = "00:00-00:00"
+    st["early_close"] = str(day)
+    return st
 
 
 # ---------------------------------------------------------------- time helpers
@@ -303,10 +324,15 @@ def make(c, model, variant, ci, entry, stop, tps, conf, st, extra=None):
     n = len(conf)
     s["grade"] = "A+" if n >= 6 else "A" if n >= 5 else "B" if n >= 4 else "C" if n >= 3 else "-"
     why = None
+    cost_r = entry * (float(st["slippage_pct"]) + float(st["fee_pct"])) / 100.0 * 2 / risk
+    s["cost_r"] = round(cost_r, 3)
     if n < int(st["min_confluences"]):
         why = "%d confluences, under %d (Powell)" % (n, int(st["min_confluences"]))
     elif s["rr"] < float(st["min_rr"].get(model, 2)):
         why = "reward-to-risk 1:%.1f under 1:%g" % (s["rr"], float(st["min_rr"].get(model, 2)))
+    elif st.get("max_cost_r") and cost_r > float(st["max_cost_r"]):
+        why = ("a stop too tight for a stock's costs: the spread, slippage and fees would cost %.2fR, over %gR "
+               "(ICT Ep24: every trade starts underwater)" % (cost_r, float(st["max_cost_r"])))
     if why is None:
         why = confirm_ok(c, model, ci, st)
     if why is None and s["expire_i"] < s["live_i"]:
@@ -699,14 +725,7 @@ def session_bars(bars, day, step, cal=None):
 
 def flat_index(c, st):
     """The bar that closes at flat_by (15:50; 12:50 on a 13:00 early close)."""
-    sess = U.session(c["day"])
-    t = st["flat_by"]
-    if sess and sess[1] < U.REG_CLOSE:
-        h, m = (int(x) for x in t.split(":"))
-        shift = (U.REG_CLOSE.hour * 60) - (sess[1].hour * 60 + sess[1].minute)
-        mm = h * 60 + m - shift
-        t = "%02d:%02d" % (mm // 60, mm % 60)
-    return index_at(c, t) - 1
+    return index_at(c, day_settings(st, c["day"])["flat_by"]) - 1
 
 
 # ---------------------------------------------------------------- the scan
@@ -853,7 +872,7 @@ def walk(s, bars, st, flat_i=None):
             stop_cur = max(stop_cur, entry)                    # breakeven at 75%
         if res["tp1_hit"]:
             stop_cur = max(stop_cur, entry)                    # breakeven after the first target
-        if k - fill + 1 == max_hold - lead + 1 and k < flat_i - lead:
+        if k - fill + 1 == max_hold - lead and k < flat_i - lead:   # rings 5 minutes before the exit
             add("hold-warn", k + 1, k)
         if k == flat_i - lead:
             add("flat-warn", k + 1, k)
@@ -906,9 +925,10 @@ def plan_of(s, st):
                     "never before; if the price came back to the entry before then, skip it. Not financial advice."}
 
 
-def event_text(s, e, qty=None, day=None):
-    """One event of walk() -> (title, message, urgent) for the screen and the phone."""
+def event_text(s, e, qty=None, day=None, st=None):
+    """One event of walk() -> (title, message, urgent) for the screen and the phone (st: the day's settings)."""
     sym = s["symbol"]
+    st = st or DEFAULTS
     day = day or datetime.date.fromisoformat(s["date"])
     px = U.px
 
@@ -966,14 +986,14 @@ def event_text(s, e, qty=None, day=None):
     if k == "hold-warn":
         return ("%s 2-hour limit in 5 minutes" % sym, "5-minute warning: %s has been held almost %d minutes; at the "
                                                       "limit you sell the rest (ICT Ep21: 90 minutes to 2 hours max)."
-                % (sym, int(float(DEFAULTS["max_hold_min"]))), False)
+                % (sym, int(float(st["max_hold_min"]))), False)
     if k == "time":
         return ("SELL %s: time" % sym, "Sell the rest of %s now at about %s: the 2-hour hold limit (ICT Ep21)." % (
             sym, px(e["price"])), True)
     if k == "flat-warn":
         return ("%s flat in 5 minutes" % sym, "5-minute warning: sell %s by %s, nothing overnight." % (
-            sym, clock(DEFAULTS["flat_by"])), False)
+            sym, clock(st["flat_by"])), False)
     if k == "flat":
         return ("FLAT %s" % sym, "Sell the rest of %s now at about %s: flat by %s, nothing overnight (ICT Ep21)." % (
-            sym, px(e["price"]), clock(DEFAULTS["flat_by"])), True)
+            sym, px(e["price"]), clock(st["flat_by"])), True)
     return (sym, k, False)

@@ -222,12 +222,18 @@ def rank(intraday, daily, day, st, earnings=None, now_utc=None):
     return cands, [c for c in top if c.get("levels")], skipped
 
 
+# reasons of the opening-range rule that do not keep a stock off the models' watchlist: its RVOL floor
+# is the watchlist's own min_rvol, and a red opening range is often the raid the models buy (ICT's Judas swing)
+SOFT_WHY = ("the opening range is red", "relative volume ")
+
+
 def watchlist(cands, n, min_rvol, halted=None, earnings=None):
     """The stocks in play for the models: the highest opening-range RVOL first, green or red, without a
     data problem, earnings today or a halt."""
     out = []
     for c in sorted(cands, key=lambda c: (-(c.get("rvol") or 0), c["symbol"])):
-        if c.get("why_not") or (c.get("rvol") or 0) < min_rvol:
+        why = c.get("why_not") or ""
+        if (why and not why.startswith(SOFT_WHY)) or c.get("rvol") is None or c["rvol"] < min_rvol:
             continue
         if halted and c["symbol"] in halted:
             continue

@@ -26,8 +26,11 @@
   "earnings_blackout": true,
   "min_price": 5,
   "min_dollar_volume": 20000000,
-  "exchanges": ["NASDAQ"],
+  "exchanges": ["NASDAQ", "NYSE", "AMEX", "CBOE"],
   "watch_max": 5,
+  "engine": "models",
+  "watch_n": 20,
+  "watch_min_rvol": 1.5,
   "require_paper_edge": true,
   "paper_edge_min_trades": 30,
   "blocked": [],
@@ -47,6 +50,9 @@
     "require_paper_edge": "true: day.py prints REAL MONEY tickets only after the rule has at least paper_edge_min_trades paper trades with a positive average after costs. Until then it stays paper, whatever paper says.",
     "paper": "true: tickets say do NOT enter them. Set false only when you choose to trade real money.",
     "sec_user_agent": "The SEC asks every program that reads EDGAR to name a contact, like \"Your Name you@example.com\". Empty: a generic name is used.",
-    "notify_ntfy_topic": "Run python3 nasdaq-alerts/alerts.py notify-setup to make one, then install the free ntfy app and subscribe to it."
+    "notify_ntfy_topic": "Run python3 nasdaq-alerts/alerts.py notify-setup to make one, then install the free ntfy app and subscribe to it.",
+    "engine": "models: day.py runs the study guide's four setups (ICT 2022, TJR, Werlein, Powell) on the stocks in play; orb: the opening-range breakout with a buy stop.",
+    "exchanges": "The universe: every common stock on these exchanges (AMEX is NYSE American) at min_price or more that trades min_dollar_volume a day.",
+    "watch_n": "How many stocks in play the models watch each day: the highest opening-range relative volume first, at least watch_min_rvol times their own average."
   }
 }
