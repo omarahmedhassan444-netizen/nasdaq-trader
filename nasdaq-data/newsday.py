@@ -59,17 +59,25 @@ class NewsError(Exception):
 
 # ---------------------------------------------------------------- reading calendars
 
+# a Fed official speaking or testifying is a Red/Orange release like any other (a blackout, half size), never the
+# FOMC rate decision: "FOMC Member Waller Speaks" on a Friday is not an FOMC day
+SPEECH = (" speaks", " speech", " testif", " member ", " remarks", " hearing")
+
+
 def classify(title):
-    """An event title -> CPI | PPI | NFP | FOMC | FOMC-minutes | holiday | other."""
+    """An event title -> CPI | PPI | NFP | FOMC | FOMC-minutes | holiday | other. A speech or testimony is
+    "other", and so are ADP's report and nonfarm productivity and labor costs (not the jobs report)."""
     t = " " + str(title or "").lower() + " "
     if "bank holiday" in t or t.strip() == "holiday":
         return "holiday"
     if ("minutes" in t) and ("fomc" in t or "fed" in t):
         return "FOMC-minutes"
+    if any(w in t for w in SPEECH):
+        return "other"
     if ("fomc" in t or "federal funds rate" in t or "fed interest rate decision" in t or
             "fed press conference" in t):
         return "FOMC"
-    if "adp" in t:
+    if "adp" in t or "productivity" in t or "labor cost" in t:
         return "other"
     if " cpi" in t or "consumer price index" in t or (" inflation rate" in t and "pce" not in t):
         return "CPI"
@@ -204,7 +212,8 @@ def load(path=LOCAL, static=STATIC):
     loc = U.read_json(path, {}) or {}
     covered = [tuple(c) for c in loc.get("covered") or []]
     events = [dict(e, impact="high", source="shipped") for e in st.get("events") or []]
-    live = loc.get("events") or []
+    # classified again from the title, so a file written by an older classifier cannot carry a wrong kind
+    live = [dict(e, kind=classify(e.get("title"))) for e in loc.get("events") or []]
     # a live week replaces the shipped events of that week (the live file has the moved dates)
     events = [e for e in events if not any(a <= e["date"] <= b for a, b in covered)] + live
     return {"events": events, "covered": covered, "source": loc.get("source"), "fetched": loc.get("fetched")}
@@ -238,6 +247,11 @@ def _next_weekday(d):
 
 # ---------------------------------------------------------------- the verdict
 
+def _red_orange(e):
+    """A Red or Orange event (the shipped dates count as Red); a Yellow one never moves a day's rules."""
+    return e.get("impact", "high") in ("high", "medium")
+
+
 def red_orange(events, day):
     """The day's Red and Orange US events, by time."""
     iso = day.isoformat()
@@ -250,12 +264,13 @@ def nfp_date(events, day):
     the first Friday of the month when that Friday is in this week. -> (date, known) or (None, False)."""
     mon = day - datetime.timedelta(days=day.weekday())
     fri = mon + datetime.timedelta(days=4)
-    known = sorted({e["date"] for e in events if e["kind"] == "NFP" and mon.isoformat() <= e["date"] <= fri.isoformat()})
+    known = sorted({e["date"] for e in events if e["kind"] == "NFP" and _red_orange(e) and
+                    mon.isoformat() <= e["date"] <= fri.isoformat()})
     if known:
         return datetime.date.fromisoformat(known[0]), True
     # any known NFP in the same month means the first-Friday guess is wrong
     month = "%04d-%02d" % (day.year, day.month)
-    if any(e["kind"] == "NFP" and e["date"].startswith(month) for e in events):
+    if any(e["kind"] == "NFP" and _red_orange(e) and e["date"].startswith(month) for e in events):
         return None, False
     if fri.day <= 7:
         return fri, False
@@ -328,7 +343,7 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
         no("the jobs report day (assumed: the first Friday; TJR D19, ICT Ep37)")
     nxt_day = U.add_trading_days(day, 1, cal)
     for k in ("CPI", "PPI"):
-        e = [x for x in events if x["kind"] == k and x["date"] == nxt_day.isoformat()]
+        e = [x for x in events if x["kind"] == k and _red_orange(x) and x["date"] == nxt_day.isoformat()]
         if e and k not in kinds:
             no("the day before %s (%s %s): Powell's red flag (pre-CPI/PPI/NFP), no trading" % (
                 WORDS[k], nxt_day.strftime("%a %Y-%m-%d"), _at(nxt_day, e[0]["time"] or "08:30")))
@@ -350,7 +365,7 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
         half("early close at %s: AM only, half size (TJR D38, D39)" % _at(day, sess[1].strftime("%H:%M")))
 
     # FOMC context
-    fomc_days = sorted({e["date"] for e in events if e["kind"] == "FOMC"})
+    fomc_days = sorted({e["date"] for e in events if e["kind"] == "FOMC" and _red_orange(e)})
     nd = U.add_trading_days(day, 1, cal).isoformat()
     if nd in fomc_days:
         v["cautions"].append("the day before an FOMC decision: often a narrow range (ICT Ep29)")

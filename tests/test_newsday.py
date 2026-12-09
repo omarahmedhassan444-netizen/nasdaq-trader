@@ -43,7 +43,13 @@ class Parse(unittest.TestCase):
                  "Non-Farm Employment Change": "NFP", "Unemployment Rate": "NFP", "FOMC Statement": "FOMC",
                  "Federal Funds Rate": "FOMC", "FOMC Meeting Minutes": "FOMC-minutes",
                  "ADP Non-Farm Employment Change": "other", "Unemployment Claims": "other",
-                 "Core PCE Price Index m/m": "other", "Bank Holiday": "holiday"}
+                 "Core PCE Price Index m/m": "other", "Bank Holiday": "holiday",
+                 "FOMC Press Conference": "FOMC", "FOMC Economic Projections": "FOMC",
+                 "Fed Interest Rate Decision": "FOMC",
+                 # a speech is not the decision, and productivity is not the jobs report
+                 "FOMC Member Waller Speaks": "other", "Fed Chair Powell Speaks": "other",
+                 "Fed Chair Powell Testifies": "other", "Revised Nonfarm Productivity q/q": "other",
+                 "Revised Unit Labor Costs q/q": "other"}
         for t, k in cases.items():
             self.assertEqual(N.classify(t), k, t)
 
@@ -145,6 +151,41 @@ class Verdict(unittest.TestCase):
         self.assertTrue(any("the day before PPI" in r for r in mon["reasons"]))
         wed = self.v("2026-12-09", doc)                                      # FOMC, and CPI on Thursday
         self.assertTrue(any("the day before CPI" in r for r in wed["reasons"]))
+
+    def test_the_real_week_of_2026_12_07(self):
+        # Forex Factory's week as the Mac read it on 2026-12-09, saved with the kinds an older classifier gave
+        # (a Fed speech as "FOMC", nonfarm productivity as "NFP"): loading classifies them again from the title
+        rows = [("2026-12-07", "15:00", "low", "Consumer Credit m/m", "other"),
+                ("2026-12-08", "08:30", "low", "Revised Nonfarm Productivity q/q", "NFP"),
+                ("2026-12-08", "08:30", "low", "Trade Balance", "other"),
+                ("2026-12-08", "09:30", "medium", "Treasury Sec Bessent Speaks", "other"),
+                ("2026-12-09", "14:00", "high", "Federal Funds Rate", "FOMC"),
+                ("2026-12-09", "14:00", "high", "FOMC Statement", "FOMC"),
+                ("2026-12-09", "14:30", "high", "FOMC Press Conference", "FOMC"),
+                ("2026-12-10", "08:30", "high", "CPI m/m", "CPI"),
+                ("2026-12-10", "08:30", "high", "Core CPI m/m", "CPI"),
+                ("2026-12-11", "09:40", "low", "FOMC Member Barkin Speaks", "FOMC"),
+                ("2026-12-11", "14:00", "medium", "FOMC Member Waller Speaks", "FOMC")]
+        path = os.path.join(workdir(), "econ.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"events": [{"date": d, "time": tm, "impact": imp, "title": ti, "kind": k,
+                                   "source": "forexfactory"} for d, tm, imp, ti, k in rows],
+                       "covered": [["2026-12-07", "2026-12-13"]], "source": "Forex Factory"}, fh)
+        doc = N.load(path)
+        mon, tue, wed, thu, fri = (self.v(iso, doc) for iso in
+                                   ("2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"))
+        everything = " ".join(" ".join(v["reasons"] + v["cautions"]) for v in (mon, tue, wed, thu, fri))
+        self.assertNotIn("jobs report", everything)               # the jobs report was Friday the 4th
+        self.assertTrue(mon["study"])                             # No-News Monday
+        self.assertEqual((tue["trade"], tue["size"]), (True, 0.5))  # Bessent at 09:30: a blackout, half size
+        self.assertEqual(tue["blackouts"][0][:2], ("09:25", "10:00"))
+        self.assertIn("the day before an FOMC decision: often a narrow range (ICT Ep29)", tue["cautions"])
+        self.assertTrue(wed["study"])                             # FOMC, and CPI tomorrow
+        self.assertTrue(thu["study"])                             # CPI
+        self.assertNotIn("the day before an FOMC decision: often a narrow range (ICT Ep29)", thu["cautions"])
+        self.assertEqual((fri["trade"], fri["study"], fri["size"]), (True, False, 0.5))   # Waller speaks: not FOMC
+        self.assertEqual(fri["blackouts"][0][:2], ("13:55", "14:30"))
+        self.assertFalse(any("FOMC" in r for r in fri["reasons"]))
 
     def test_lines_read_in_cairo(self):
         out = "\n".join(N.lines(self.v("2026-12-09")))
