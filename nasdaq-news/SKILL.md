@@ -1,17 +1,20 @@
 ---
 name: nasdaq-news
 description: >-
-  News Monitor for US stocks. Watches headlines and SEC filings for the stocks
-  you watch or hold and prints only what is new since the last check, newest
-  first: TradingView's headlines (Reuters, Dow Jones, Seeking Alpha, MT
-  Newswires, press releases) and the company's own SEC EDGAR filings (8-K
+  News Monitor for US stocks. First the day's backdrop: trade or study day
+  and the blackouts (Forex Factory, the Fed's, BEA's and Census Bureau's
+  calendars), today's numbers against their forecasts (TJR's fraction rule)
+  and the Fed's new statements and speeches. Then the headlines and SEC
+  filings of the stocks you watch or hold, only what is new since the last
+  check, newest first: TradingView's headlines (Reuters, Dow Jones, Seeking
+  Alpha, press releases) and the company's own SEC EDGAR filings (8-K
   results, deals, CEO changes, delisting notices, offerings that add shares,
-  10-Q, 13D activist stakes). Shows each stock's move against yesterday's
-  close, the pre-market price and the next earnings date, and flags with "!"
-  what can move a stock today. Use when the user says "any news on MGNI",
-  "why is it moving", "check the news", "anything new on my stocks", "did
-  they file anything", or before acting on a scan hit.
-argument-hint: "[--tickers A B] [--hours N] [--all] [--no-sec]"
+  13D activist stakes). Shows each stock's move against yesterday's close,
+  the pre-market price and the next earnings date, and flags with "!" what
+  can move a stock today. Use when the user says "any news on MGNI", "why is
+  it moving", "check the news", "anything new on my stocks", "did they file
+  anything", "what did the Fed say", or before acting on a scan hit.
+argument-hint: "[--tickers A B] [--hours N] [--all] [--no-sec] [--no-macro]"
 ---
 
 # nasdaq-news
@@ -30,9 +33,28 @@ python3 "${CLAUDE_SKILL_DIR}/news.py" --all-forms                   # Form 4 and
 ```
 
 Other flags: `--move-pct X` (flag a move this big, 3), `--no-moves`,
-`--json`, `--dry-run` (do not mark items seen), `--offline DIR`,
-`--now "2026-12-08 09:00"` (New York) or `--now "2026-12-08 16:00 Cairo"`.
-Times print in Cairo time with New York in brackets.
+`--no-macro` (leave out the day's backdrop), `--json`, `--dry-run` (do not
+mark items seen), `--offline DIR`, `--now "2026-12-08 09:00"` (New York) or
+`--now "2026-12-08 16:00 Cairo"`. Times print in Cairo time with New York in
+brackets.
+
+## The day's backdrop (printed first)
+
+- **The news rules** (`nasdaq-data/newsday.py`): a trade day or a study day
+  (CPI, PPI, NFP and FOMC days and the days the guide bans around them), each
+  blackout (5 minutes before a Red or Orange release to 30 after), the size,
+  and the guide's notes for the day (ICT Ep23 on FOMC, Ep34's opening gap).
+- **The numbers** (`nasdaq-data/official.py actuals`): after a Red or Orange
+  release, its number against the forecast and what TJR's fraction rule
+  (D19) makes of it: worse than forecast is bad for the dollar, so stocks
+  up (a confluence for a long); better is good for the dollar, so stocks
+  down (against a long; a block with `"news_fraction": "strict"`). Price
+  action still overrides the headline: the tool waits 30 minutes after it.
+- **The Fed** (federalreserve.gov RSS): its new policy statements, speeches
+  and testimony of the last `--hours`.
+- **On the chart**: on a day with releases, the line to paste into
+  `nasdaq-playbook/guide.pine`'s News times box (e.g. `14:00/30,14:30/30` on
+  an FOMC day), so the blackouts are shaded on the TradingView candles.
 
 ## What it reads
 
@@ -57,8 +79,10 @@ restatement, and the 8-K items that move stocks (1.03, 1.05, 2.01, 2.02,
 
 ## Steps
 
-1. Run it for the user's tickers (or the ones named). Give the moves first,
-   then the "!" items, each with its time as printed (Cairo first) and its link.
+1. Run it for the user's tickers (or the ones named). Give the day's verdict
+   first (trade or study, the blackouts, any number released and what the
+   fraction rule says), then the moves, then the "!" items, each with its
+   time as printed (Cairo first) and its link.
 2. Say what the item is, not what the stock will do. A headline is a lead.
 3. Earnings today or before tomorrow's open: say so; nasdaq-risk blocks a day
    trade in that stock while `earnings_blackout` is on.
@@ -66,6 +90,12 @@ restatement, and the 8-K items that move stocks (1.03, 1.05, 2.01, 2.02,
 ## Example: 2026-12-08 15:50 Cairo (replayed)
 
 ```
+The day (news rules): Tue 2026-12-08: TRADE (size x0.5)
+  ! the day before an FOMC decision: often a narrow range (ICT Ep29)
+  ! the live calendar does not cover this day: only the shipped CPI/PPI/NFP/FOMC dates were checked. Look at Forex Factory (Red and Orange, USD) before you trade.
+  ! unchecked calendar: half size
+  · FOMC week: keep this week's opening gap on the chart all week; true gaps are magnets (ICT Ep34)
+
 CDNA   $85.56 +2.79% vs yesterday's close $83.24 at 02:58 Cairo next day (19:58 ET); pre-market $86.00 +0.51% at 14:22 Cairo (07:22 ET); next earnings 2027-03-03
 MGNI   $30.25 +4.82% vs yesterday's close $28.86 at 02:57 Cairo next day (19:57 ET); next earnings 2027-02-24  MOVING
 

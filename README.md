@@ -111,8 +111,9 @@ risk then caps each ticket below yours where the guide asks for less (see
 Python 3.8 or newer. The network must reach `data.tradingview.com`,
 `scanner.tradingview.com`, `news-headlines.tradingview.com`, `www.sec.gov`
 and `data.sec.gov`; the news calendar `nfs.faireconomy.media` (or
-`economic-calendar.tradingview.com`), the halts `www.nasdaqtrader.com`, and
-`ntfy.sh` for phone alerts.
+`economic-calendar.tradingview.com`), the official calendars
+`www.federalreserve.gov`, `www.bea.gov` and `www.census.gov`, the halts
+`www.nasdaqtrader.com`, and `ntfy.sh` for phone alerts.
 
 ## The whole day in one command
 
@@ -130,7 +131,16 @@ does, in order:
    Friday before a Monday holiday and days with no Red or Orange news are
    STUDY days (the setups are found and journaled, no ticket). Other releases
    block entries from 5 minutes before to 30 after, at half size, and a
-   resting limit is cancelled before the blackout starts.
+   resting limit is cancelled before the blackout starts. Besides Forex
+   Factory it reads the official calendars themselves: the Federal Reserve
+   (FOMC meetings, minutes, the Chair's speeches and testimony, its bank
+   holidays), the BEA (GDP, PCE) and the Census Bureau (retail sales,
+   durable goods, housing), so a date Forex Factory does not cover yet is
+   still checked. As each number comes out it is read against its forecast
+   (TJR D19's fraction rule: worse than forecast is bad for the dollar and
+   good for stocks): bad for the dollar is a confluence for a long, good for
+   it is noted against the long (`"news_fraction": "strict"` makes it a
+   block).
 2. **The risk.** Each model's risk a ticket, the guide's way (below), the
    drawdown ladder, the day's cap, and each model's edge gate.
 3. **The universe.** Every common stock on NASDAQ, NYSE, NYSE American and
@@ -171,8 +181,10 @@ Today x0.5: no open drawdown: full risk; news size x0.5.
   GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
 Focus: NET: the only stock that can get a ticket today (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, no tickets.
+  chart NET    https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1
+  (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, opens, levels and gaps are drawn on them. Its News times box for today: leave it empty, no Red or Orange release today)
 16:53 Cairo  SETUP  NET ICT 2022: liquidity raid: entry $373.36, stop $369.99, target $385.85 (1:3.7), grade A. Building the ticket...
-TICKET  ICT 2022: liquidity raid: BUY LIMIT 13 NET at $373.36, bracket stop $369.99, take-profit $385.85 (yesterday's high), 1:3.7. TP1 $377.57 (the 16:41 Cairo (09:41 ET) swing high): sell 6 and move the stop to breakeven $373.36. ... Place it at 16:58 Cairo (09:58 ET), not before (the 5-minute heads-up), unless NET has come back to $373.36 by then: then skip it, never chase. Cancel it at 17:28 Cairo (10:28 ET) if it has not filled. At the stop you lose about $46.50; risk $50.00 = $100.00 (yours; the guide allows $250.00) x0.5 (the news size x0.5). ...
+TICKET  ICT 2022: liquidity raid: BUY LIMIT 13 NET at $373.36, bracket stop $369.99, take-profit $385.85 (yesterday's high), 1:3.7. TP1 $377.57 (the 16:41 Cairo (09:41 ET) swing high): sell 6 and move the stop to breakeven $373.36. ... Place it at 16:58 Cairo (09:58 ET), not before (the 5-minute heads-up), unless NET has come back to $373.36 by then: then skip it, never chase. Cancel it at 17:28 Cairo (10:28 ET) if it has not filled. At the stop you lose about $46.50; risk $50.00 = $100.00 (yours; the guide allows $250.00) x0.5 (the news size x0.5). ... Chart: https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1 (guide.pine Ticket box: 373.36/369.99/385.85/377.57)
 16:57 Cairo  ALERT  NET came back to $373.36 during the 5-minute heads-up, before you could place the limit. Skip it: never chase.
 17:03 Cairo  SETUP  NET Powell 10 AM: 10 AM open: entry $374.03, stop $372.36, target $385.85 (1:7.1), grade C. Building the ticket...
 17:04 Cairo  ALERT  NET ran to $375.93 before the limit was filled: the move is gone. Skip it (or cancel the unfilled limit): never chase.
@@ -247,6 +259,46 @@ Werlein $40, TJR $50, $60 a day. Every tool says where its number came from
 goes back to your own max loss for every ticket; nothing ever edits your
 config for you.
 
+## The rules on the candles (TradingView)
+
+`nasdaq-playbook/guide.pine` is a TradingView indicator that draws the
+guide's rules on the candles, with the tools' own settings, so you can see
+on the chart why a ticket came (or why none did):
+
+- **the windows**: the AM kill zone, Powell's 10 AM hour, Werlein's 09:45-09:50
+  macro, lunch (no new entries), the ICT PM window, no new entries from 22:30
+  Cairo, flat by 22:50 Cairo;
+- **the news**: each release of the day with its blackout (5 minutes before
+  to 30 after) shaded;
+- **the opens**: the 04:00 pre-market open (a stock's midnight open), 08:30,
+  09:30 and 10:00, each marked with what price has done there: gone under it
+  (the buying condition), no wick under it yet (Powell's no-wick rule: no long
+  above it), or untouched above (a magnet, a target);
+- **the levels**: yesterday's high, low and close, the 3-day and last week's
+  high and low, the pre-market high and low, the lunch low from 13:00 ET, the
+  day's 50% (premium above, discount below);
+- **the gaps**: fair value gaps with their 50% until a candle closes through
+  them (then iFVG), today's opening gap and this week's;
+- **the stops**: today's relative equal highs and lows, and every sweep of a
+  key low or high;
+- **your ticket**: the entry, stop, TP1, TP2 and target;
+- **a table**: the time in Cairo (New York), the window, the news, the opens,
+  Seek & Destroy, the dollar index, and a warning if the candles are not
+  standard (Heikin Ashi and Renko move the opens) or the chart is set up wrong.
+
+Add it once: on tradingview.com open any chart, open the Pine Editor at the
+bottom, paste the whole file, Save, then "Add to chart". Use 1-minute candles
+with extended hours on (Chart settings, Symbol). Two boxes in its settings
+take what the tools print for you to paste: **News times** (`day.py` and
+`/nasdaq-news` print the line, e.g. `14:00/30,14:30/30` on an FOMC day) and
+**Ticket** (every ticket ends with its line, e.g.
+`373.36/369.99/385.85/377.57`).
+
+Every ticket, plan and alert carries the stock's chart link
+(`https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1`, on the
+stock's own exchange); on your phone a tap on the alert opens it. The tool
+still decides: the indicator shows the rules, it does not trade.
+
 ## Do the models work? The backtest
 
 ```bash
@@ -312,7 +364,12 @@ why the journal counts only your own forward record.
 - "Any news on my stocks?": `/nasdaq-news`. "Are insiders buying?":
   `/nasdaq-insiders`. "How were the earnings?": `/nasdaq-analyst`.
 - Phone alerts: `python3 nasdaq-alerts/alerts.py notify-setup`, then
-  subscribe to the topic in the free ntfy app.
+  subscribe to the topic in the free ntfy app. A tap on an alert opens the
+  stock's TradingView chart.
+- The rules on your chart: add `nasdaq-playbook/guide.pine` to TradingView
+  once (see [The rules on the candles](#the-rules-on-the-candles-tradingview)).
+- "When is the next FOMC?": `python3 nasdaq-data/official.py fomc`. "What
+  did CPI come in at?": `python3 nasdaq-data/official.py actuals`.
 
 ## Keeping it up to date
 
@@ -336,8 +393,11 @@ Offline, on real files from 2026-12-07 and 2026-12-08: the 1-minute,
 5-minute, daily, extended-hours and QQQ bars of NET, MOD, TSLA and GDDY
 (NET's ICT 2022 setup that morning is the example above), five more stocks'
 5-minute bars, MGNI's SEC filings and Form 4/144 documents, headlines and
-CareDx's fundamentals. The Cairo and New York clock rules are checked against
-the time zone database for every half hour from 2015 to 2030.
+CareDx's fundamentals; excerpts of the Federal Reserve's, the BEA's and the
+Census Bureau's calendars and of TradingView's released numbers from
+2026-12-09. The Cairo and New York clock rules are checked against the time
+zone database for every half hour from 2015 to 2030, and `guide.pine`'s
+windows, waits and thresholds against the models' own settings.
 
 ## Fine print
 
@@ -371,11 +431,13 @@ nasdaq-trader/
   .claude-plugin/              plugin.json and marketplace.json: the nasdaq-trader plugin
   nasdaq-data/                 us_data.py, pool.py, day.py, update.py, make_skill.py (the Claude app skill),
                                ict.py (price action), bias.py (the daily bias), models.py (the four models),
-                               stock.py (one stock's day), newsday.py (news days), journal.py (the setup
-                               journal, the ladder, the gates), modeltest.py (the backtest), rule.py (the
-                               stocks in play), calendar.json, econ.json
+                               stock.py (one stock's day), newsday.py (news days), official.py (the Fed's,
+                               the BEA's and the Census Bureau's calendars, the released numbers), journal.py
+                               (the setup journal, the ladder, the gates), modeltest.py (the backtest),
+                               rule.py (the stocks in play), calendar.json, econ.json
   nasdaq-journal/              tradelog.py: your closed trades in trader-us/journal.csv
-  nasdaq-playbook/             PLAYBOOK.md (every rule of the study guide) and playbook.py
+  nasdaq-playbook/             PLAYBOOK.md (every rule of the study guide), playbook.py and guide.pine (the
+                               rules on TradingView candles)
   nasdaq-*/                    one folder per skill: SKILL.md and its tool
   tests/                       unittest suite + offline fixtures
   trader-us/                   your config, plans, orders, journals, state (git-ignored)

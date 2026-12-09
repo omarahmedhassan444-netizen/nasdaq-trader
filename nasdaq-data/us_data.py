@@ -49,6 +49,7 @@ import string
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -547,6 +548,26 @@ def tv_name(sym):
     TradingView (SAIL alone is India's NSE:SAIL), so a ticker is always asked for on a US exchange:
     the one given or found earlier this run, else NASDAQ."""
     return "%s:%s" % (LISTING.get(sym, HOME_LISTING), sym)
+
+
+TV_CHART = "https://www.tradingview.com/chart/?symbol=%s&interval=%s"
+
+
+def chart_url(sym, interval="1"):
+    """The stock's TradingView chart, 1-minute candles by default (the guide's execution time frame:
+    1m/2m/3m). Add nasdaq-playbook/guide.pine to it once (Pine Editor, Add to chart) and the guide's rules
+    are drawn on the candles: the kill zones, the opens, yesterday's levels, the fair value gaps and the
+    news blackouts. "NYSE:IBM" keeps its exchange; a bare ticker uses the one learned this run."""
+    s = str(sym).strip().upper()
+    name = s if ":" in s else tv_name(s)
+    return TV_CHART % (urllib.parse.quote(name, safe=""), urllib.parse.quote(str(interval), safe=""))
+
+
+def pine_ticket(entry, stop, target, tp1=None, tp2=None):
+    """A ticket as nasdaq-playbook/guide.pine's Ticket box takes it: "entry/stop/target[/tp1[/tp2]]",
+    e.g. "123.45/122.10/126.00/124.20/125.10"."""
+    xs = [entry, stop, target] + ([tp1] if tp1 else []) + ([tp2] if tp1 and tp2 else [])
+    return "/".join(px(float(x))[1:] for x in xs)
 
 
 def is_us(info):
@@ -1363,9 +1384,10 @@ def _applescript_text(s):
     return '"%s"' % str(s).replace("\\", "\\\\").replace('"', '\\"')
 
 
-def notify(title, body, cfg=None, urgent=False, _run=None, _open=None):
+def notify(title, body, cfg=None, urgent=False, _run=None, _open=None, click=None):
     """Ring an alert: a macOS notification with a sound, and a push to your phone through ntfy
     (https://ntfy.sh/<your topic>) when "notify_ntfy_topic" is set. One attempt each, never raises.
+    click: a web link the phone opens when you tap the alert (the stock's TradingView chart, chart_url).
     -> (sent: list of channel names, errors: list of strings)"""
     st = notify_settings(cfg)
     sent, errors = [], []
@@ -1384,10 +1406,13 @@ def notify(title, body, cfg=None, urgent=False, _run=None, _open=None):
         if not re.match(r"^[A-Za-z0-9_-]{8,64}$", st["topic"]):
             errors.append("notify_ntfy_topic must be 8 to 64 letters, digits, - or _")
         else:
+            headers = {"Title": title.encode("ascii", "replace").decode("ascii")[:80],
+                       "Priority": "urgent" if urgent else "high",
+                       "Tags": "rotating_light" if urgent else "bell"}
+            if click and re.match(r"^https://[\x21-\x7e]+$", str(click)):
+                headers["Click"] = str(click)          # tap the alert: the chart opens
             req = urllib.request.Request("https://%s/%s" % (NTFY_HOST, st["topic"]), data=body.encode("utf-8"),
-                                         headers={"Title": title.encode("ascii", "replace").decode("ascii")[:80],
-                                                  "Priority": "urgent" if urgent else "high",
-                                                  "Tags": "rotating_light" if urgent else "bell"})
+                                         headers=headers)
             try:
                 with (_open or urllib.request.urlopen)(req, timeout=10) as r:
                     r.read()

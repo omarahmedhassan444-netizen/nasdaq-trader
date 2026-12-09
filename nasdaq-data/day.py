@@ -89,6 +89,7 @@ import rule as R  # noqa: E402
 import pool as P  # noqa: E402
 import models as M  # noqa: E402
 import newsday as N  # noqa: E402
+import official as O  # noqa: E402
 import journal as JR  # noqa: E402
 import stock as S  # noqa: E402
 
@@ -369,7 +370,9 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         # the news verdict (Forex Factory's Red/Orange US events; CPI/PPI/FOMC/NFP days are study days)
         if live:
             src, errs = N.refresh(N.LOCAL, now)
-            for e in errs[:2]:
+            errs += O.ensure(now)                   # the Fed's, the BEA's and the Census Bureau's own calendars
+            err = O.refresh_actuals(day, now)[1]    # the numbers already out (TJR D19's fraction rule)
+            for e in (errs + ([err] if err else []))[:3]:
                 say("note: %s" % e)
         cal_doc = N.load(N.LOCAL)
         v = N.verdict(day, cal_doc, cfg)
@@ -523,6 +526,14 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 "no tickets." % ((", ".join(fl) + (": the only stock that can get a ticket today" if len(fl) == 1 else
                                                    ": the only stocks that can get a ticket today")) if fl else
                                  "none: no stock in play has a bullish daily bias, so no tickets today"))
+        chart_syms = (focus_list if focus_n else watch)[:3]
+        for sym in chart_syms:
+            say("  chart %-6s %s" % (sym, E.chart_url(sym)))
+        if chart_syms:
+            news_t = N.pine_times(v)
+            say("  (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, "
+                "opens, levels and gaps are drawn on them. Its News times box for today: %s)" % (
+                    news_t or "leave it empty, no Red or Orange release today"))
 
         # 5. every bar until flat_by: the models, the tickets, their events
         step = 1 if (live or os.path.isdir(os.path.join(a.offline, "1m"))) else 5
@@ -544,6 +555,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         stopped_day = None
         said = set()
         down_since = None
+        act_done, act_at = set(), None          # the release minutes whose numbers are in (or no longer awaited)
+        heard = set((r["time"], r["title"]) for r in v["readings"] if r.get("actual") is not None)
         say("%s  watching %d stocks %s until %s; tickets until %s." % (
             stamp(clock.now()), len(watch), "every minute" if step == 1 else "every 5 minutes (a replay of 5-minute bars)",
             at(E.et_to_utc(flat_et)), at(E.et_to_utc(cutoff_et))))
@@ -594,6 +607,32 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                            % (late_by // 60))
                     say("%s  DATA LATE: %s" % (stamp(now), msg))
                     notify("NASDAQ DATA %d MIN LATE" % (late_by // 60), msg, True)
+            if live:
+                now_hm = E.to_et(now).strftime("%H:%M")
+                due = O.due(N.release_times(v), now_hm, act_done)
+                if due and (act_at is None or (now - act_at).total_seconds() >= 55):
+                    act_at = now
+                    rs, err = O.refresh_actuals(day, now)
+                    if err and "actuals" not in said:
+                        said.add("actuals")
+                        say("%s  note: %s" % (stamp(now), err))
+                    N.with_readings(v, rs)
+                    if vm is not v:
+                        N.with_readings(vm, rs)
+                    new = [r for r in v["readings"] if r.get("actual") is not None and (r["time"], r["title"])
+                           not in heard]
+                    for r in new:
+                        heard.add((r["time"], r["title"]))
+                        say("%s  released: %s (TJR D19's fraction rule)" % (stamp(now), O.reading_text(r)))
+                    ln = O.fraction_line(v["fraction"])
+                    if new and ln:
+                        say("%s  the news: %s." % (stamp(now), ln))
+                    for t in due:
+                        late = (datetime.datetime.combine(day, datetime.datetime.strptime(now_hm, "%H:%M").time()) -
+                                datetime.datetime.combine(day, datetime.datetime.strptime(t, "%H:%M").time()))
+                        if any(r["time"] == t and r.get("actual") is not None for r in rs) or \
+                                late.total_seconds() >= O.WAIT_ACTUAL_MIN * 60:
+                            act_done.add(t)
             src = bars1 if step == 1 else intraday
             index = {}
             for s_ in ("QQQ", "SPY"):
@@ -727,10 +766,13 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 log["tickets"].append("%s %s" % (sym, s["name"]))
                 msg = ticket_text(s, o, st, day, how, JR.stats(JR.record(J, m)),
                                   (len(tickets), cap, week_n + 1, week_cap))
-                say("TICKET  " + msg + ("" if real else " PAPER: do not place it."))
+                chart = E.chart_url(sym)
+                say("TICKET  " + msg + ("" if real else " PAPER: do not place it.") +
+                    " Chart: %s (guide.pine Ticket box: %s)" % (chart, E.pine_ticket(
+                        s["entry"], s["stop"], s["target"], s.get("tp1"), s.get("tp2"))))
                 notify("NASDAQ TICKET %s" % sym, msg + (" Your call: place it in your broker app or skip it. "
                                                         "Not financial advice." if real else
-                                                        " PAPER: do not place it."), True)
+                                                        " PAPER: do not place it."), True, click=chart)
             for t in tickets:
                 cb = ctx.get(t.s["symbol"])
                 if not cb:
@@ -746,7 +788,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     t.rung.add(key)
                     title, body, urgent = M.event_text(t.s, e, t.qty, day, st)
                     say("%s  ALERT  %s" % (stamp(now), body))
-                    notify("NASDAQ %s" % title, body + ("" if t.real else " (paper)"), urgent)
+                    notify("NASDAQ %s" % title, body + ("" if t.real else " (paper)"), urgent,
+                           click=E.chart_url(t.s["symbol"]))
                     if name in ("stop", "be", "target", "time", "flat", "invalid"):
                         cool_until = now + datetime.timedelta(minutes=3)
                 if t.status() == "loss" and sum(1 for x in tickets if x.status() == "loss") >= 2:
@@ -895,10 +938,10 @@ def main(argv=None):
     live = not a.offline
     now_text = (lambda: E.to_et(clock.now()).strftime("%Y-%m-%d %H:%M")) if a.now else (lambda: None)
 
-    def notify(title, body, urgent=False):
+    def notify(title, body, urgent=False, click=None):
         if a.offline and not a.notify:
             return
-        _, errs = E.notify(title, body, cfg, urgent=urgent)
+        _, errs = E.notify(title, body, cfg, urgent=urgent, click=click)
         for e in errs:
             say("note: " + e)
 

@@ -228,6 +228,7 @@ def pick(r):
 
 def entry_doc(s, now, d):
     keep = dict((k, v) for k, v in s.items() if k not in ("res", "events"))
+    keep["chart"] = keep.get("chart") or E.chart_url(s["symbol"])   # its exchange is known here (the loader)
     return {"created_by": "nasdaq-entry entry.py", "symbol": s["symbol"], "date": s["date"],
             "checked_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "status": s.get("status"), "result": s.get("res"), "setup": keep, "source": d["source"],
@@ -298,7 +299,7 @@ def cmd_watch(a):
                 print("%s  %s" % (E.cairo_et(now), ln.strip()))
             if not a.no_notify and s["status"] != "study":
                 E.notify("NASDAQ SETUP %s" % s["symbol"], " ".join(x.strip() for x in setup_lines(s, day)),
-                         cfg, urgent=False)
+                         cfg, urgent=False, click=E.chart_url(s["symbol"]))
         c = r["ctx"]["c"]
         if c is not None:
             flat_i, n = M.flat_index(c, st), len(r["ctx"]["bars"])
@@ -312,7 +313,7 @@ def cmd_watch(a):
                     title, body, urgent = M.event_text(s, e, None, day, st)
                     print("%s  ALERT  %s" % (E.cairo_et(now), body))
                     if not a.no_notify and not r["ctx"]["study"]:
-                        E.notify("NASDAQ %s" % title, body, cfg, urgent=urgent)
+                        E.notify("NASDAQ %s" % title, body, cfg, urgent=urgent, click=E.chart_url(s["symbol"]))
                     if e["kind"] == "fill":
                         filled = True
         step = 60 * d["step"]

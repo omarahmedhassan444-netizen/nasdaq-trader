@@ -22,6 +22,7 @@ PACK = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PACK, "nasdaq-data"))
 import us_data as U  # noqa: E402
 import newsday as N  # noqa: E402
+import official as O  # noqa: E402
 import journal as JR  # noqa: E402
 import models as M  # noqa: E402
 
@@ -34,7 +35,7 @@ GATE = ["Conviction: do you believe this setup, or are you hoping?",
 
 CHECKLIST = [
     "New York time zone (the tool prints Cairo first, New York in brackets); [N/A for stocks] Forex.com, JPY, front month.",
-    "Red/Orange news only; Yellow ignored; blank days; NFP week ends Wednesday; Friday AM only before a Monday holiday.",
+    "Red/Orange news only (Gray shown); Yellow ignored; blank days; NFP week ends Wednesday; Friday AM only before a Monday holiday; the fraction rule (actual against forecast: good for USD = stocks down).",
     "Weekly expansion bias and seasonals (never predict the close); the dollar index risk-on/off.",
     "Daily swings, equal highs/lows, unfilled FVGs, breakers; daily order blocks with their 4 levels.",
     "The week's opening gap kept all week.",
@@ -110,7 +111,10 @@ def cmd_checklist(a):
     cfg = U.read_config(fallback=True)[0] or {}
     v = N.verdict(day, N.load(N.LOCAL), cfg)
     st = M.settings(cfg)
-    auto = {2: ("TRADE day" if v["trade"] else "STUDY day") + ("; " + "; ".join(v["reasons"]) if v["reasons"] else ""),
+    fr = O.fraction_line(v.get("fraction"))
+    auto = {2: ("TRADE day" if v["trade"] else "STUDY day") + ("; " + "; ".join(v["reasons"]) if v["reasons"] else "") +
+            "; the Red/Orange calendar is Forex Factory's, with the Fed's, the BEA's and the Census Bureau's own dates "
+            "(official.py)" + ("; the numbers so far: " + fr if fr else ""),
             3: "the dollar gate (dxy_filter %s): no long while the dollar index rises%s" % (
                 st.get("dxy_filter"), "; a flat dollar needs the indexes risk-on" if st.get("dxy_filter") == "strict"
                 else ""),

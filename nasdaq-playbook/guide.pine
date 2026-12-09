@@ -1,0 +1,715 @@
+//@version=6
+// nasdaq-trader guide: the study guide's rules on TradingView candles (nasdaq-playbook/guide.pine).
+//
+// The tool (day.py) finds the setups, sizes them and sends the tickets. This indicator draws the same rules on
+// the candles so you can see why, with the tool's own definitions (nasdaq-data/models.py, ict.py, bias.py):
+//   windows  the AM kill zone 09:30-11:00 (ICT, TJR, Werlein), Powell's 10 AM hour, Werlein's 09:45-09:50
+//            macro, lunch 12:00-13:00 (no new entries, ICT Ep16), the PM kill zone 13:30-15:30 (ICT: the
+//            lunch low raid from 13:00), no new entries from 15:30, flat by 15:50
+//   news     today's Red and Orange releases (day.py prints the line): no entries from 5 minutes before a release
+//            in the session to the end of the wait (TJR D19; FOMC 30 minutes)
+//   opens    the 04:00 pre-market open (a stock's midnight open), 08:30, 09:30 and 10:00: has price gone under
+//            them (the buying condition), Powell's no-wick rule, the untouched ones above (magnets)
+//   levels   yesterday's high, low and close, the 3-day high and low, last week's high and low, the pre-market
+//            high and low, the lunch low (from 13:00), the day's 50% (premium above, discount below)
+//   gaps     fair value gaps with their 50% (CE) until a candle closes through (then iFVG, TJR D33); today's
+//            opening gap and this week's (ICT Ep34)
+//   stops    today's relative equal highs and lows, and the sweeps of the key lows and highs
+//   ticket   today's entry, stop, TP1, TP2 and target (day.py prints the line)
+//   table    the time in Cairo (New York), the window, the news, the PO3 opens, the pre-market range (Seek &
+//            Destroy), the dollar index, the ticket, and whether the chart is set up right
+// Every time shows Cairo first and New York in brackets, as the tool prints it.
+//
+// Add it once: on tradingview.com open a chart, Pine Editor (bottom of the screen), paste this whole file,
+// Save as "nasdaq-trader guide", then "Add to chart"; later it is under Indicators > My scripts. Use it on
+// 1-minute candles (the guide's execution time frame; 5 minutes for TJR's structure) with extended hours on
+// (the 04:00 open and the pre-market range are part of the rules). Paste the lines day.py prints into the News
+// times and Ticket boxes (the indicator's gear icon > Inputs). Paper trading tool. Not financial advice.
+indicator("nasdaq-trader guide", shorttitle = "guide", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 300)
+
+// ---------------------------------------------------------------- inputs
+
+G_WIN = "Windows (New York time, as the tool's models_settings)"
+amWin = input.session("0930-1100", "AM kill zone: ICT, TJR, Werlein", group = G_WIN)
+powWin = input.session("1000-1100", "Powell's 10 AM hour", group = G_WIN)
+macWin = input.session("0945-0950", "Werlein's first macro", group = G_WIN)
+lunWin = input.session("1200-1300", "Lunch: no new entries (ICT Ep16)", group = G_WIN)
+pmWin = input.session("1330-1530", "PM kill zone: ICT", group = G_WIN)
+lateWin = input.session("1530-1550", "No new entries", group = G_WIN)
+flatWin = input.session("1550-1600", "Flat: sell what is left", group = G_WIN)
+showWin = input.bool(true, "Shade the windows", group = G_WIN)
+
+G_NEWS = "Today's news (day.py and news.py print the line)"
+newsIn = input.string("", "News times", group = G_NEWS, tooltip = "Today's Red and Orange US releases in New York time, comma separated, e.g. 08:30,10:00/30,14:00/30. /30 = the minutes the tool waits after a release inside the session (news_wait_min; FOMC 30). No new entries from 5 minutes before such a release to the end of the wait (TJR D19). A release before 09:30 is only marked (ICT Ep10: the 8:30 smokescreen).")
+newsWait = input.int(30, "Wait when a time has no /minutes", minval = 0, maxval = 120, group = G_NEWS)
+
+G_LVL = "Levels"
+showOpens = input.bool(true, "The 04:00, 08:30, 09:30 and 10:00 opens", group = G_LVL)
+showPrev = input.bool(true, "Yesterday's high, low and close; the 3-day high and low", group = G_LVL)
+showWeek = input.bool(true, "Last week's high and low", group = G_LVL)
+showPre = input.bool(true, "The pre-market high and low", group = G_LVL)
+showLunch = input.bool(true, "The lunch low (from 13:00)", group = G_LVL)
+showMid = input.bool(true, "The day's 50% (premium above, discount below)", group = G_LVL)
+showOg = input.bool(true, "Today's and this week's opening gaps", group = G_LVL)
+
+G_PD = "Gaps and stops"
+showFvg = input.bool(true, "Fair value gaps of this time frame (the session)", group = G_PD)
+fvgKeep = input.int(12, "Open gaps drawn at once", minval = 1, maxval = 50, group = G_PD)
+fvgTicks = input.int(1, "Smallest gap in ticks (the tool counts any gap)", minval = 1, maxval = 100, group = G_PD)
+showRel = input.bool(true, "Today's relative equal highs and lows", group = G_PD)
+showSwp = input.bool(true, "Sweeps of the key lows and highs", group = G_PD)
+
+G_TKT = "Ticket (day.py prints the line)"
+ticketIn = input.string("", "Ticket", group = G_TKT, tooltip = "entry/stop/target/tp1/tp2 of today's ticket, e.g. 123.45/122.10/126.00/124.20/125.10 (TP1 and TP2 when the ticket has them). Drawn on the chart's last day.")
+
+showTbl = input.bool(true, "Show the status table", group = "Table")
+
+// ---------------------------------------------------------------- time and prices
+
+NY = "America/New_York"
+CAIRO = "Africa/Cairo"
+
+// "17:00 Cairo (10:00 NY)": the tool's way of printing a time.
+cairoNy(int t) =>
+    str.format_time(t, "HH:mm", CAIRO) + " Cairo (" + str.format_time(t, "HH:mm", NY) + " NY)"
+
+// The time of New York minute m (minutes after midnight) on the current bar's New York date.
+nyTime(int m) =>
+    timestamp(NY, year(time, NY), month(time, NY), dayofmonth(time, NY), math.floor(m / 60), m % 60, 0)
+
+// A session input's start and end in New York minutes: "0930-1100" -> 570 and 660.
+winStart(string w) =>
+    int(str.tonumber(str.substring(w, 0, 2))) * 60 + int(str.tonumber(str.substring(w, 2, 4)))
+winEnd(string w) =>
+    int(str.tonumber(str.substring(w, 5, 7))) * 60 + int(str.tonumber(str.substring(w, 7, 9)))
+
+// The tool's tick: a cent, or a hundredth of a cent under $1.
+tickOf(float p) =>
+    p < 1 ? 0.0001 : 0.01
+
+// The smallest wick that counts (Powell: 2 points on NQ is no manipulation): 3 ticks or 0.1% of the price.
+minWick(float p) =>
+    math.max(3 * tickOf(p), p * 0.001)
+
+px(float p) =>
+    p < 1 ? str.tostring(p, "0.0000") : str.tostring(p, "0.00")
+
+// ---------------------------------------------------------------- the day
+
+intra = timeframe.isintraday
+fine = intra and timeframe.in_seconds() <= 900
+eth = syminfo.session == session.extended
+isReg = session.ismarket
+isPre = session.ispremarket
+nyMin = hour(time, NY) * 60 + minute(time, NY)
+barMin = math.max(1, math.round(timeframe.in_seconds() / 60))
+dKey = year(time, NY) * 10000 + month(time, NY) * 100 + dayofmonth(time, NY)
+newDay = na(dKey[1]) or dKey != dKey[1]
+lastKey = year(last_bar_time, NY) * 10000 + month(last_bar_time, NY) * 100 + dayofmonth(last_bar_time, NY)
+isLastDay = dKey == lastKey
+
+inAm = not na(time(timeframe.period, amWin, NY))
+inPow = not na(time(timeframe.period, powWin, NY))
+inMac = not na(time(timeframe.period, macWin, NY))
+inLun = not na(time(timeframe.period, lunWin, NY))
+inPm = not na(time(timeframe.period, pmWin, NY))
+inLate = not na(time(timeframe.period, lateWin, NY))
+inFlat = not na(time(timeframe.period, flatWin, NY))
+
+// ---------------------------------------------------------------- drawings
+
+type Lvl
+    line ln
+    label lb
+
+type PxOpen
+    string name
+    float p = na
+    int t = na
+    float ownHigh = na
+    float lowSince = na
+    float highAfter = na
+    line ln
+    label lb
+
+type Gap
+    box bx
+    line ce
+    bool bull = false
+    float top = na
+    float bottom = na
+
+// A horizontal level from t0 to the current bar with its label at the right end; moved when the price moves.
+lvl(Lvl L, float p, int t0, color c, string st, string txt) =>
+    if not na(p) and not na(t0)
+        if na(L.ln)
+            L.ln := line.new(t0, p, time, p, xloc = xloc.bar_time, color = c, style = st, width = 1)
+            L.lb := label.new(time, p, txt, xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = c, size = size.small)
+        line.set_xy1(L.ln, t0, p)
+        line.set_xy2(L.ln, time, p)
+        label.set_xy(L.lb, time, p)
+        label.set_text(L.lb, txt)
+
+// A new day: yesterday's lines stay where they ended and new ones start.
+lvlReset(Lvl L) =>
+    L.ln := na
+    L.lb := na
+
+openSet(PxOpen o) =>
+    o.p := open
+    o.t := time
+    o.ownHigh := high
+    o.lowSince := low
+    o.highAfter := na
+    o.ln := na
+    o.lb := na
+
+openReset(PxOpen o) =>
+    o.p := na
+    o.t := na
+    o.ownHigh := na
+    o.lowSince := na
+    o.highAfter := na
+    o.ln := na
+    o.lb := na
+
+// The lowest low from the open's candle on, the highest high after it.
+openTrack(PxOpen o) =>
+    if not na(o.p) and time > o.t
+        o.lowSince := math.min(o.lowSince, low)
+        o.highAfter := na(o.highAfter) ? high : math.max(o.highAfter, high)
+
+// An open over the price that nothing has traded back up to (its own candle left no wick over it either) is a
+// magnet, a target (Powell; models.open_untouched).
+openMagnet(PxOpen o) =>
+    not na(o.p) and close < o.p and o.ownHigh - o.p < minWick(o.p) and (na(o.highAfter) or o.highAfter < o.p)
+
+// What price has done at an open, by the tool's rules. anchor: a PO3 open a long's raid must come under (the
+// buying condition, models.manipulation); noWick: Powell's no-wick rule applies (a wick of at least minWick under
+// it, or no long above it; models.no_wick).
+openText(PxOpen o, bool anchor, bool noWick) =>
+    string s = ""
+    if not na(o.p)
+        m = minWick(o.p)
+        if o.lowSince <= o.p - m
+            s := anchor or noWick ? "price went under it: manipulation done" : ""
+        else if o.lowSince < o.p
+            s := noWick ? "under it by less than the smallest wick: still no long above it" : anchor ? "price went under it: manipulation done" : ""
+        else
+            s := noWick ? "no wick under it yet: no long above it (Powell's no-wick rule)" : anchor ? "not under it yet: a long needs a dip under it" : ""
+        if openMagnet(o)
+            s := (s == "" ? "" : s + "; ") + "untouched above: a magnet"
+    s
+
+openColor(PxOpen o, bool anchor, bool noWick) =>
+    color c = color.new(color.blue, 0)
+    if not na(o.p)
+        m = minWick(o.p)
+        under = noWick ? o.lowSince <= o.p - m : o.lowSince < o.p
+        c := openMagnet(o) ? color.new(color.purple, 0) : under and (anchor or noWick) ? color.new(color.green, 0) : noWick ? color.new(color.red, 0) : color.new(color.blue, 0)
+    c
+
+openDraw(PxOpen o, bool anchor, bool noWick) =>
+    if not na(o.p)
+        s = openText(o, anchor, noWick)
+        c = openColor(o, anchor, noWick)
+        txt = o.name + " " + px(o.p) + ", " + cairoNy(o.t) + (s == "" ? "" : ": " + s)
+        if na(o.ln)
+            o.ln := line.new(o.t, o.p, time, o.p, xloc = xloc.bar_time, color = c, width = 2)
+            o.lb := label.new(time, o.p, txt, xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = c, size = size.small)
+        line.set_x2(o.ln, time)
+        line.set_color(o.ln, c)
+        label.set_xy(o.lb, time, o.p)
+        label.set_textcolor(o.lb, c)
+        label.set_text(o.lb, txt)
+
+gapNew(bool bull, float top, float bottom, int t0) =>
+    tone = bull ? color.green : color.red
+    b = box.new(t0, top, time, bottom, xloc = xloc.bar_time, border_color = color.new(tone, 50), bgcolor = color.new(tone, 85), text = bull ? "FVG" : "bearish FVG", text_size = size.tiny, text_color = color.new(tone, 20), text_halign = text.align_right)
+    ce = line.new(t0, (top + bottom) / 2, time, (top + bottom) / 2, xloc = xloc.bar_time, color = color.new(tone, 30), style = line.style_dotted, width = 1)
+    Gap.new(b, ce, bull, top, bottom)
+
+// The first candle under a low that closes back above it, or the next candle (a run does not count, ICT Ep23).
+sweptLow(float L, float l0, float l1, float l2, float c0, float c1) =>
+    not na(L) and ((l0 < L and l1 >= L and c0 > L) or (l1 < L and l2 >= L and c1 <= L and c0 > L))
+sweptHigh(float L, float h0, float h1, float h2, float c0, float c1) =>
+    not na(L) and ((h0 > L and h1 <= L and c0 < L) or (h1 > L and h2 <= L and c1 >= L and c0 < L))
+
+// ---------------------------------------------------------------- state
+
+var int dayT0 = na
+var bool dayFull = false            // this day's whole regular session is on the chart
+var int wkPrev = na
+var bool weekFirst = false          // the first trading day of a week (the week before on the chart)
+var float dHi = na                  // today's regular session so far
+var float dLo = na
+var float dCl = na
+var float pdh = na                  // yesterday's regular session
+var float pdl = na
+var float pdc = na
+var array<float> hi3 = array.new<float>()
+var array<float> lo3 = array.new<float>()
+var float pmHi = na                 // the pre-market range (04:00-09:30)
+var float pmLo = na
+var float lunLo = na                // the lunch low (12:00-13:00), a pool from 13:00
+var int lunT0 = na
+
+var PxOpen oPM = PxOpen.new("pre-market open (a stock's midnight open)")
+var PxOpen o830 = PxOpen.new("08:30 open")
+var PxOpen o930 = PxOpen.new("09:30 open")
+var PxOpen o10 = PxOpen.new("10:00 open")
+
+var Lvl lvPDH = Lvl.new()
+var Lvl lvPDL = Lvl.new()
+var Lvl lvPDC = Lvl.new()
+var Lvl lv3H = Lvl.new()
+var Lvl lv3L = Lvl.new()
+var Lvl lvPWH = Lvl.new()
+var Lvl lvPWL = Lvl.new()
+var Lvl lvPMH = Lvl.new()
+var Lvl lvPML = Lvl.new()
+var Lvl lvLun = Lvl.new()
+var Lvl lvMid = Lvl.new()
+var Lvl tkE = Lvl.new()
+var Lvl tkS = Lvl.new()
+var Lvl tkT = Lvl.new()
+var Lvl tk1 = Lvl.new()
+var Lvl tk2 = Lvl.new()
+
+var array<Gap> gaps = array.new<Gap>()
+var box ndog = na
+var line ndogCe = na
+var box nwog = na
+var line nwogCe = na
+
+var array<float> shP = array.new<float>()   // today's 3-candle swing highs (ICT Ep3) and the highest high since each
+var array<int> shT = array.new<int>()
+var array<float> shM = array.new<float>()
+var array<float> slP = array.new<float>()   // the swing lows and the lowest low since each
+var array<int> slT = array.new<int>()
+var array<float> slM = array.new<float>()
+var array<bool> swept = array.new<bool>(9, false)
+
+// today's news: release minute * 1000 + the minutes to wait after it, sorted
+var array<int> nX = array.new<int>()
+// today's ticket: entry, stop, target, tp1, tp2
+var array<float> tk = array.new<float>()
+if barstate.isfirst
+    parts = str.split(str.replace_all(newsIn, " ", ""), ",")
+    for part in parts
+        bits = str.split(part, "/")
+        hm = str.split(array.get(bits, 0), ":")
+        if array.size(hm) == 2
+            h = str.tonumber(array.get(hm, 0))
+            m = str.tonumber(array.get(hm, 1))
+            w = array.size(bits) > 1 ? str.tonumber(array.get(bits, 1)) : newsWait
+            if not na(h) and not na(m) and h >= 0 and h < 24 and m >= 0 and m < 60
+                array.push(nX, int(h * 60 + m) * 1000 + (na(w) ? newsWait : int(math.max(0, math.min(w, 600)))))
+    array.sort(nX, order.ascending)
+    tparts = str.split(str.replace_all(ticketIn, " ", ""), "/")
+    for tp in tparts
+        v = str.tonumber(tp)
+        if not na(v)
+            array.push(tk, v)
+
+// ---------------------------------------------------------------- a new day
+
+if newDay
+    if dayFull and not na(dHi)
+        pdh := dHi
+        pdl := dLo
+        pdc := dCl
+        array.push(hi3, dHi)
+        array.push(lo3, dLo)
+        if array.size(hi3) > 3
+            array.shift(hi3)
+            array.shift(lo3)
+    else
+        pdh := na
+        pdl := na
+        pdc := na
+    dayFull := not barstate.isfirst or nyMin <= 570
+    wk = weekofyear(time, NY)
+    weekFirst := not na(wkPrev) and wk != wkPrev
+    wkPrev := wk
+    dayT0 := time
+    dHi := na
+    dLo := na
+    dCl := na
+    pmHi := na
+    pmLo := na
+    lunLo := na
+    lunT0 := na
+    openReset(oPM)
+    openReset(o830)
+    openReset(o930)
+    openReset(o10)
+    lvlReset(lvPDH)
+    lvlReset(lvPDL)
+    lvlReset(lvPDC)
+    lvlReset(lv3H)
+    lvlReset(lv3L)
+    lvlReset(lvPWH)
+    lvlReset(lvPWL)
+    lvlReset(lvPMH)
+    lvlReset(lvPML)
+    lvlReset(lvLun)
+    lvlReset(lvMid)
+    lvlReset(tkE)
+    lvlReset(tkS)
+    lvlReset(tkT)
+    lvlReset(tk1)
+    lvlReset(tk2)
+    array.clear(gaps)
+    ndog := na
+    ndogCe := na
+    if weekFirst
+        nwog := na
+        nwogCe := na
+    array.clear(shP)
+    array.clear(shT)
+    array.clear(shM)
+    array.clear(slP)
+    array.clear(slT)
+    array.clear(slM)
+    array.fill(swept, false)
+
+// ---------------------------------------------------------------- ranges and opens
+
+if isPre
+    pmHi := na(pmHi) ? high : math.max(pmHi, high)
+    pmLo := na(pmLo) ? low : math.min(pmLo, low)
+if isReg
+    dHi := na(dHi) ? high : math.max(dHi, high)
+    dLo := na(dLo) ? low : math.min(dLo, low)
+    dCl := close
+if isReg and inLun
+    lunLo := na(lunLo) ? low : math.min(lunLo, low)
+if isReg and nyMin >= winEnd(lunWin) and na(lunT0) and not na(lunLo)
+    lunT0 := time
+
+// the opens (bias.premarket, models.open_10): the first pre-market candle (04:00 on an active stock), the first
+// candle at or after 08:30 before the open, the first session candle, the candle that starts at 10:00
+if fine and isPre and na(oPM.p)
+    openSet(oPM)
+if fine and isPre and nyMin >= 510 and na(o830.p)
+    openSet(o830)
+if fine and isReg and na(o930.p)
+    openSet(o930)
+if fine and isReg and nyMin == 600 and na(o10.p)
+    openSet(o10)
+openTrack(oPM)
+openTrack(o830)
+openTrack(o930)
+openTrack(o10)
+
+h3 = array.size(hi3) == 3 ? array.max(hi3) : na
+l3 = array.size(lo3) == 3 ? array.min(lo3) : na
+regTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[pwh0, pwl0] = request.security(regTicker, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+// a new week's weekly bar starts at its first 09:30: before that the request can still hold the week before last
+pwHide = weekFirst and not isReg and nyMin < 570
+pwh = pwHide ? na : pwh0
+pwl = pwHide ? na : pwl0
+dxy5 = request.security("TVC:DXY", "D", (close[1] / close[6] - 1) * 100, lookahead = barmerge.lookahead_on)
+
+// ---------------------------------------------------------------- fair value gaps (ict.fvgs, ict.fvg_life)
+
+if array.size(gaps) > 0
+    keep = array.new<Gap>()
+    for g in gaps
+        if isReg
+            box.set_right(g.bx, time)
+            line.set_x2(g.ce, time)
+            through = g.bull ? close < g.bottom : close > g.top
+            if through and barstate.isconfirmed
+                box.set_border_style(g.bx, line.style_dashed)
+                box.set_bgcolor(g.bx, color.new(color.gray, 88))
+                box.set_text(g.bx, g.bull ? "iFVG: closed through, support became resistance" : "iFVG: closed through, resistance became support")
+            else
+                array.push(keep, g)
+    while array.size(keep) > fvgKeep
+        array.shift(keep)
+    gaps := keep
+
+if showFvg and intra and barstate.isconfirmed and isReg and isReg[2] and dKey[2] == dKey
+    minGap = fvgTicks * syminfo.mintick
+    if low - high[2] >= minGap
+        array.push(gaps, gapNew(true, low, high[2], time[2]))
+    else if low[2] - high >= minGap
+        array.push(gaps, gapNew(false, low[2], high, time[2]))
+
+// ---------------------------------------------------------------- relative equal highs and lows (ict.equal_levels)
+
+if showRel and intra and barstate.isconfirmed and isReg
+    tol = math.max(2 * tickOf(close), 0.0005 * close)
+    nP = array.new<float>()
+    nT = array.new<int>()
+    nM = array.new<float>()
+    if array.size(shP) > 0
+        for k = 0 to array.size(shP) - 1
+            mx = math.max(array.get(shM, k), high)
+            if mx <= array.get(shP, k) + tol
+                array.push(nP, array.get(shP, k))
+                array.push(nT, array.get(shT, k))
+                array.push(nM, mx)
+    shP := nP
+    shT := nT
+    shM := nM
+    qP = array.new<float>()
+    qT = array.new<int>()
+    qM = array.new<float>()
+    if array.size(slP) > 0
+        for k = 0 to array.size(slP) - 1
+            mn = math.min(array.get(slM, k), low)
+            if mn >= array.get(slP, k) - tol
+                array.push(qP, array.get(slP, k))
+                array.push(qT, array.get(slT, k))
+                array.push(qM, mn)
+    slP := qP
+    slT := qT
+    slM := qM
+    if isReg[1] and isReg[2] and dKey[2] == dKey and high[1] > high[2] and high[1] > high
+        if array.size(shP) > 0
+            for k = 0 to array.size(shP) - 1
+                p = array.get(shP, k)
+                lvTop = math.max(p, high[1])
+                if math.abs(p - high[1]) <= tol and array.get(shM, k) <= lvTop
+                    line.new(array.get(shT, k), lvTop, time[1], lvTop, xloc = xloc.bar_time, color = color.new(color.orange, 0), style = line.style_dotted, width = 2)
+                    label.new(time[1], lvTop, "equal highs: buy stops", xloc = xloc.bar_time, style = label.style_label_down, color = color.new(color.orange, 30), textcolor = color.white, size = size.tiny)
+                    break
+        array.push(shP, high[1])
+        array.push(shT, time[1])
+        array.push(shM, high)
+    if isReg[1] and isReg[2] and dKey[2] == dKey and low[1] < low[2] and low[1] < low
+        if array.size(slP) > 0
+            for k = 0 to array.size(slP) - 1
+                p = array.get(slP, k)
+                lvBot = math.min(p, low[1])
+                if math.abs(p - low[1]) <= tol and array.get(slM, k) >= lvBot
+                    line.new(array.get(slT, k), lvBot, time[1], lvBot, xloc = xloc.bar_time, color = color.new(color.teal, 0), style = line.style_dotted, width = 2)
+                    label.new(time[1], lvBot, "equal lows: sell stops", xloc = xloc.bar_time, style = label.style_label_up, color = color.new(color.teal, 30), textcolor = color.white, size = size.tiny)
+                    break
+        array.push(slP, low[1])
+        array.push(slT, time[1])
+        array.push(slM, low)
+
+// ---------------------------------------------------------------- sweeps of the key levels (models.raids)
+
+l0 = low
+l1 = low[1]
+l2 = low[2]
+h0 = high
+h1 = high[1]
+h2 = high[2]
+c0 = close
+c1 = close[1]
+lunPool = not na(lunT0) ? lunLo : na
+pmlPool = isReg ? pmLo : na
+pmhPool = isReg ? pmHi : na
+if showSwp and intra and barstate.isconfirmed and isReg and dKey[2] == dKey
+    lowsP = array.from(pdl, pmlPool, l3, pwl, lunPool)
+    lowsN = array.from("yesterday's low", "the pre-market low", "the 3-day low", "last week's low", "the lunch low")
+    for k = 0 to 4
+        if not array.get(swept, k) and sweptLow(array.get(lowsP, k), l0, l1, l2, c0, c1)
+            array.set(swept, k, true)
+            label.new(time, low, "sweep of " + array.get(lowsN, k) + ": sell stops taken", xloc = xloc.bar_time, yloc = yloc.belowbar, style = label.style_label_up, color = color.new(color.green, 20), textcolor = color.white, size = size.tiny)
+    highsP = array.from(pdh, pmhPool, h3, pwh)
+    highsN = array.from("yesterday's high", "the pre-market high", "the 3-day high", "last week's high")
+    for k = 0 to 3
+        if not array.get(swept, k + 5) and sweptHigh(array.get(highsP, k), h0, h1, h2, c0, c1)
+            array.set(swept, k + 5, true)
+            label.new(time, high, "sweep of " + array.get(highsN, k) + ": buy stops taken", xloc = xloc.bar_time, yloc = yloc.abovebar, style = label.style_label_down, color = color.new(color.red, 20), textcolor = color.white, size = size.tiny)
+
+// ---------------------------------------------------------------- the levels
+
+if intra
+    if showPrev
+        lvl(lvPDH, pdh, dayT0, color.new(color.orange, 0), line.style_solid, "yesterday's high " + px(pdh) + " (buy stops)")
+        lvl(lvPDL, pdl, dayT0, color.new(color.teal, 0), line.style_solid, "yesterday's low " + px(pdl) + " (sell stops)")
+        lvl(lvPDC, pdc, dayT0, color.new(color.gray, 0), line.style_dashed, "yesterday's close " + px(pdc))
+        lvl(lv3H, h3, dayT0, color.new(color.orange, 40), line.style_dotted, "3-day high " + px(h3))
+        lvl(lv3L, l3, dayT0, color.new(color.teal, 40), line.style_dotted, "3-day low " + px(l3))
+    if showWeek
+        lvl(lvPWH, pwh, dayT0, color.new(color.orange, 20), line.style_dashed, "last week's high " + px(pwh))
+        lvl(lvPWL, pwl, dayT0, color.new(color.teal, 20), line.style_dashed, "last week's low " + px(pwl))
+    if showPre and fine
+        lvl(lvPMH, pmHi, oPM.t, color.new(color.fuchsia, 20), line.style_solid, "pre-market high " + px(pmHi))
+        lvl(lvPML, pmLo, oPM.t, color.new(color.fuchsia, 20), line.style_solid, "pre-market low " + px(pmLo))
+    if showLunch
+        lvl(lvLun, lunPool, lunT0, color.new(color.gray, 0), line.style_dashed, "lunch low " + px(lunLo) + ": the PM raid from 13:00 (ICT Ep30, Ep41)")
+    if showMid and not na(dHi)
+        mid = (dHi + dLo) / 2
+        lvl(lvMid, mid, o930.t, color.new(color.silver, 0), line.style_dotted, "the day's 50% " + px(mid) + ": premium above, discount below")
+    if showOpens and fine
+        openDraw(oPM, true, true)
+        openDraw(o830, true, false)
+        openDraw(o930, na(oPM.p) and na(o830.p), false)
+        openDraw(o10, true, nyMin <= 840)
+
+// the opening gaps (ict.opening_gaps): yesterday's close to today's 09:30 open, and this week's (ICT Ep34: keep
+// it on the chart all week)
+if showOg and fine and isReg and time == o930.t and not na(pdc) and pdc != o930.p
+    gTop = math.max(pdc, o930.p)
+    gBot = math.min(pdc, o930.p)
+    ndog := box.new(time, gTop, time, gBot, xloc = xloc.bar_time, border_color = color.new(color.purple, 60), bgcolor = color.new(color.purple, 90), text = "today's opening gap", text_size = size.tiny, text_color = color.new(color.purple, 20), text_halign = text.align_left, text_valign = text.align_top)
+    ndogCe := line.new(time, (gTop + gBot) / 2, time, (gTop + gBot) / 2, xloc = xloc.bar_time, color = color.new(color.purple, 30), style = line.style_dotted)
+    if weekFirst
+        nwog := box.new(time, gTop, time, gBot, xloc = xloc.bar_time, border_color = color.new(color.navy, 40), bgcolor = color.new(color.navy, 92), text = "this week's opening gap", text_size = size.tiny, text_color = color.new(color.navy, 0), text_halign = text.align_left, text_valign = text.align_bottom)
+        nwogCe := line.new(time, (gTop + gBot) / 2, time, (gTop + gBot) / 2, xloc = xloc.bar_time, color = color.new(color.navy, 20), style = line.style_dashed)
+if not na(ndog) and isReg
+    box.set_right(ndog, time)
+    line.set_x2(ndogCe, time)
+if not na(nwog) and isReg
+    box.set_right(nwog, time)
+    line.set_x2(nwogCe, time)
+
+// ---------------------------------------------------------------- the ticket
+
+tkOk = array.size(tk) >= 3
+tkEntry = tkOk ? array.get(tk, 0) : na
+tkStop = tkOk ? array.get(tk, 1) : na
+tkTarget = tkOk ? array.get(tk, 2) : na
+tkTp1 = array.size(tk) >= 4 ? array.get(tk, 3) : na
+tkTp2 = array.size(tk) >= 5 ? array.get(tk, 4) : na
+tkRr = tkOk and tkEntry > tkStop ? (tkTarget - tkEntry) / (tkEntry - tkStop) : na
+if intra and isLastDay and tkOk
+    tkFrom = na(o930.t) ? dayT0 : o930.t
+    lvl(tkE, tkEntry, tkFrom, color.new(color.blue, 0), line.style_solid, "BUY LIMIT " + px(tkEntry) + " (1:" + str.tostring(tkRr, "0.0") + "): place it 5 minutes after the setup, never chase")
+    lvl(tkS, tkStop, tkFrom, color.new(color.red, 0), line.style_solid, "STOP " + px(tkStop) + ": a hard stop in the bracket")
+    lvl(tkT, tkTarget, tkFrom, color.new(color.green, 0), line.style_solid, "TARGET " + px(tkTarget))
+    lvl(tk1, tkTp1, tkFrom, color.new(color.green, 40), line.style_dashed, "TP1 " + px(tkTp1) + ": the first partial, the stop to breakeven")
+    lvl(tk2, tkTp2, tkFrom, color.new(color.green, 40), line.style_dashed, "TP2 " + px(tkTp2) + ": the second partial")
+
+// ---------------------------------------------------------------- the news (TJR D19)
+
+bool newsNow = false
+if intra and isLastDay and array.size(nX) > 0
+    for k = 0 to array.size(nX) - 1
+        x = array.get(nX, k)
+        t = math.floor(x / 1000)
+        w = x % 1000
+        if t >= 570 and t < 960 and nyMin >= t - 5 and nyMin < t + w
+            newsNow := true
+        if nyMin <= t and t < nyMin + barMin
+            line.new(time, high, time, low, xloc = xloc.bar_time, extend = extend.both, color = color.new(color.orange, 20), style = line.style_dashed, width = 1)
+            label.new(time, high, "release " + cairoNy(nyTime(t)), xloc = xloc.bar_time, yloc = yloc.abovebar, style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.tiny)
+
+bgcolor(intra and showWin and inAm ? color.new(color.green, 93) : na, title = "AM kill zone")
+bgcolor(intra and showWin and inPow ? color.new(color.teal, 92) : na, title = "Powell's 10 AM hour")
+bgcolor(intra and showWin and inMac ? color.new(color.yellow, 82) : na, title = "Werlein's macro")
+bgcolor(intra and showWin and inLun ? color.new(color.gray, 85) : na, title = "Lunch: no new entries")
+bgcolor(intra and showWin and inPm ? color.new(color.green, 95) : na, title = "PM kill zone")
+bgcolor(intra and showWin and inLate ? color.new(color.orange, 88) : na, title = "No new entries")
+bgcolor(intra and showWin and inFlat ? color.new(color.red, 85) : na, title = "Flat by")
+bgcolor(intra and newsNow ? color.new(color.red, 72) : na, title = "News blackout")
+
+// ---------------------------------------------------------------- the status table
+
+windowText() =>
+    string s = "outside the windows: no new entries"
+    if not intra
+        s := "use 1-minute candles"
+    else if nyMin < winStart(amWin)
+        s := "before the open: the AM kill zone starts " + cairoNy(nyTime(winStart(amWin)))
+    else if inAm
+        s := "AM kill zone (ICT, TJR, Werlein)" + (inPow ? " + Powell's 10 AM hour" : "") + (inMac ? " + Werlein's macro" : "")
+    else if inLun
+        s := "lunch: no new entries (ICT Ep16)"
+    else if inPm
+        s := "PM kill zone (ICT)"
+    else if inLate
+        s := "no new entries now; flat by " + cairoNy(nyTime(winStart(flatWin)))
+    else if inFlat
+        s := "flat: sell what is left"
+    else if nyMin >= winEnd(flatWin)
+        s := "the session is over: journal the day"
+    else if nyMin >= winEnd(amWin) and nyMin < winStart(lunWin)
+        s := "between the windows: no new entries (ICT trades on to 13:30 only in a fast market)"
+    else if nyMin >= winEnd(lunWin) and nyMin < winStart(pmWin)
+        s := "the lunch low can be raided from 13:00; the PM kill zone starts " + cairoNy(nyTime(winStart(pmWin)))
+    s
+
+newsText() =>
+    string s = "none typed: paste the News times line day.py prints"
+    if array.size(nX) > 0
+        s := "no release left today"
+        for k = 0 to array.size(nX) - 1
+            x = array.get(nX, k)
+            t = math.floor(x / 1000)
+            w = x % 1000
+            inSess = t >= 570 and t < 960
+            if inSess and nyMin >= t - 5 and nyMin < t + w
+                s := "BLACKOUT: no new entries until " + cairoNy(nyTime(t + w)) + " (the release at " + cairoNy(nyTime(t)) + ")"
+                break
+            if t > nyMin
+                s := "next release " + cairoNy(nyTime(t)) + (inSess ? ": no new entries from " + cairoNy(nyTime(t - 5)) + " to " + cairoNy(nyTime(t + w)) : ", before the open (the 8:30 smokescreen, ICT Ep10)")
+                break
+    s
+
+po3Text() =>
+    string s = "no open yet today"
+    n = 0
+    u = 0
+    if not na(oPM.p)
+        n += 1
+        u += close < oPM.p ? 1 : 0
+    if not na(o830.p)
+        n += 1
+        u += close < o830.p ? 1 : 0
+    if n > 0
+        s := u == n ? "under the 04:00 and 08:30 opens: discount, where longs are bought (ICT Ep19)" : u == 0 ? "above the 04:00 and 08:30 opens: premium; a long needs a dip under them first" : "between the 04:00 and 08:30 opens"
+        if not na(dLo) and not na(oPM.p) and not na(o830.p) and dLo > math.max(oPM.p, o830.p)
+            s := s + "; not under either since 09:30: an ultra-heavy bullish trend day (ICT Ep21)"
+    else if not na(o930.p)
+        s := close < o930.p ? "under the 09:30 open: discount (no pre-market on this chart)" : "above the 09:30 open: premium (no pre-market on this chart)"
+    s
+
+rangeText() =>
+    string s = "no pre-market range on this chart (extended hours off)"
+    if not na(pmHi) and not na(pmLo)
+        hiRun = not na(dHi) and dHi > pmHi
+        loRun = not na(dLo) and dLo < pmLo
+        s := hiRun and loRun ? "both sides of the pre-market range ran: Seek & Destroy, stand aside" : loRun ? "the pre-market low " + px(pmLo) + " was run (sell stops taken)" : hiRun ? "the pre-market high " + px(pmHi) + " was run (buy stops taken)" : "inside the pre-market range " + px(pmLo) + " to " + px(pmHi)
+    s
+
+dxyText() =>
+    string s = "not read"
+    if not na(dxy5)
+        ch = (dxy5 >= 0 ? "+" : "") + str.tostring(dxy5, "0.00") + "% in 5 days"
+        s := dxy5 > 0.5 ? "rising " + ch + ": risk-off, no long" : dxy5 < -0.5 ? "falling " + ch + ": risk-on, longs allowed" : "flat " + ch + ": a long needs the indexes risk-on (strict)"
+    s
+
+ticketText() =>
+    tkOk ? "BUY LIMIT " + px(tkEntry) + ", stop " + px(tkStop) + ", target " + px(tkTarget) + (na(tkRr) ? "" : ", 1:" + str.tostring(tkRr, "0.0")) : "none typed: paste the Ticket line day.py prints"
+
+chartText() =>
+    string s = "all set"
+    if not chart.is_standard
+        s := "these are not standard candles (Heikin Ashi, Renko...): switch to Candles, the opens and gaps are wrong on them"
+    else if not intra
+        s := "use 1-minute candles (the execution time frame)"
+    else if not fine
+        s := "over 15 minutes: the opens are not drawn; use 1 to 5 minutes"
+    else if not eth
+        s := "extended hours are off: no 04:00 open or pre-market range (chart settings > Symbol > Extended trading hours)"
+    else
+        s := timeframe.period + "-minute candles with extended hours: all set"
+    s
+
+var table tb = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1, border_color = color.new(color.gray, 70))
+cell(int r, string k, string v, color c) =>
+    table.cell(tb, 0, r, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, r, v, text_color = c, text_size = size.small, text_halign = text.align_left)
+
+if showTbl and barstate.islast
+    cell(0, "nasdaq-trader guide", "the study guide's rules on the candles (paper; not financial advice)", color.gray)
+    cell(1, "now", cairoNy(timenow), color.white)
+    cell(2, "window", windowText(), inAm or inPm ? color.lime : color.orange)
+    cell(3, "news", newsText(), newsNow ? color.red : color.white)
+    cell(4, "PO3 opens", po3Text(), color.white)
+    cell(5, "pre-market range", rangeText(), color.white)
+    cell(6, "dollar index", dxyText(), na(dxy5) ? color.gray : dxy5 > 0.5 ? color.red : dxy5 < -0.5 ? color.lime : color.orange)
+    cell(7, "ticket", ticketText(), tkOk ? color.white : color.gray)
+    chartNote = chartText()
+    cell(8, "chart", chartNote, str.contains(chartNote, "all set") ? color.lime : color.orange)

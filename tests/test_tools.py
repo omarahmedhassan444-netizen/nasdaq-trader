@@ -97,6 +97,16 @@ class OneTrade(unittest.TestCase):
         self.assertIn("Premise broken: a close under an intermediate low", self.exit)
         self.assertIn("sell the rest after 120 minutes in the trade (ICT Ep21) and by 22:50 Cairo (15:50 ET)", self.exit)
 
+    def test_every_step_links_the_stocks_chart(self):
+        url = "https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1"     # NET is listed on the NYSE
+        self.assertEqual(read_json(os.path.join(self.w, "entry.json"))["setup"]["chart"], url)
+        self.assertEqual(read_json(os.path.join(self.w, "plan.json"))["chart"], url)
+        self.assertEqual(read_json(os.path.join(self.w, "orders.json"))["orders"][0]["plan"]["chart"], url)
+        self.assertIn("Chart: %s (1-minute candles; with nasdaq-playbook/guide.pine on it" % url, self.exit)
+        self.assertIn("its Ticket box: 373.36/369.99/385.85/377.57).", self.exit)
+        self.assertIn("  chart: %s (1-minute candles" % url, self.ticket)
+        self.assertIn("its Ticket box: 373.36/369.99/385.85/377.57)\n  To enter it yourself:", self.ticket)
+
     def test_size_is_the_guides_risk(self):
         self.assertEqual(self.size_code, 0, self.size)
         # your $100 under the guide's 1% for ICT, halved for an unchecked news calendar

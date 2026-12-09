@@ -1,0 +1,287 @@
+{
+"status": "ok",
+"result": [
+{
+"title": "Average Hourly Earnings MoM",
+"country": "US",
+"indicator": "Average Earnings MM",
+"actual": 0.2,
+"previous": 0.4,
+"forecast": 0.3,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-04T13:30:00.000Z"
+},
+{
+"title": "Average Hourly Earnings YoY",
+"country": "US",
+"indicator": "Average Earnings YY",
+"actual": 3,
+"previous": 3.2,
+"forecast": 3,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-04T13:30:00.000Z"
+},
+{
+"title": "Participation Rate",
+"country": "US",
+"indicator": "Labor Force Partic",
+"actual": 61.8,
+"previous": 61.9,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-04T13:30:00.000Z"
+},
+{
+"title": "Non Farm Payrolls",
+"country": "US",
+"indicator": "Non-Farm Payrolls",
+"actual": -6,
+"previous": 144,
+"forecast": 90,
+"scale": "K",
+"importance": 1,
+"date": "2026-12-04T13:30:00.000Z"
+},
+{
+"title": "Unemployment Rate",
+"country": "US",
+"indicator": "Unemployment Rate",
+"actual": 4,
+"previous": 4.1,
+"forecast": 4.1,
+"unit": "%",
+"importance": 1,
+"date": "2026-12-04T13:30:00.000Z"
+},
+{
+"title": "Michigan Consumer Sentiment Prel",
+"country": "US",
+"indicator": "U Mich Sentiment Prelim",
+"actual": 55.7,
+"previous": 51,
+"forecast": 53,
+"importance": 1,
+"date": "2026-12-04T15:00:00.000Z"
+},
+{
+"title": "Existing Home Sales",
+"country": "US",
+"indicator": "Existing Home Sales",
+"actual": 3.49,
+"previous": 3.72,
+"forecast": 3.65,
+"scale": "M",
+"importance": 1,
+"date": "2026-12-09T15:00:00.000Z"
+},
+{
+"title": "Existing Home Sales MoM",
+"country": "US",
+"indicator": "Exist. Home Sales % Chg",
+"actual": -6.2,
+"previous": -6.3,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-09T15:00:00.000Z"
+},
+{
+"title": "Interest Rate",
+"country": "US",
+"indicator": "FOMC Decision Fed Funds Tgt Rate",
+"actual": null,
+"previous": null,
+"forecast": 4.25,
+"unit": "%",
+"importance": 1,
+"date": "2026-12-09T19:00:00.000Z"
+},
+{
+"title": "Interest Rate on Reserve Balances",
+"country": "US",
+"indicator": "Fed Int On Excess Reserves",
+"actual": null,
+"previous": null,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-09T19:00:00.000Z"
+},
+{
+"title": "Interest Rate Projection - 3rd Yr",
+"country": "US",
+"indicator": "FFR Projection-3rd Yr",
+"actual": null,
+"previous": 3.6,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-09T19:00:00.000Z"
+},
+{
+"title": "Core Inflation Rate MoM",
+"country": "US",
+"indicator": "Core CPI MM, SA",
+"actual": null,
+"previous": 0.3,
+"forecast": 0.2,
+"unit": "%",
+"importance": 1,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Core Inflation Rate YoY",
+"country": "US",
+"indicator": "Core CPI YY, NSA",
+"actual": null,
+"previous": 2.6,
+"forecast": 2.9,
+"unit": "%",
+"importance": 1,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Inflation Rate MoM",
+"country": "US",
+"indicator": "CPI MM, SA",
+"actual": null,
+"previous": 0.4,
+"forecast": -0.1,
+"unit": "%",
+"importance": 1,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Inflation Rate MoM NSA",
+"country": "US",
+"indicator": "CPI MM NSA*",
+"actual": null,
+"previous": 0.17,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "CPI-W",
+"country": "US",
+"indicator": "CPI Wage Earner *",
+"actual": null,
+"previous": 331.147,
+"forecast": null,
+"importance": 0,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "CPI",
+"country": "US",
+"indicator": "CPI Index, NSA",
+"actual": null,
+"previous": 337.511,
+"forecast": 335.947,
+"importance": 0,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Inflation Rate YoY",
+"country": "US",
+"indicator": "CPI YY, NSA",
+"actual": null,
+"previous": 3.7,
+"forecast": 3.7,
+"unit": "%",
+"importance": 1,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "CPI seasonally adjusted",
+"country": "US",
+"indicator": "CPI Index  SA*",
+"actual": null,
+"previous": 337.48,
+"forecast": null,
+"importance": 0,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Real Average Weekly Earnings MoM",
+"country": "US",
+"indicator": "Real Weekly Earnings MM",
+"actual": null,
+"previous": 0,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Initial Jobless Claims",
+"country": "US",
+"indicator": "Initial Jobless Clm *",
+"actual": null,
+"previous": 181,
+"forecast": 191,
+"scale": "K",
+"importance": 0,
+"date": "2026-12-10T13:30:00.000Z"
+},
+{
+"title": "Monthly Budget Statement",
+"country": "US",
+"indicator": "Federal Budget,$",
+"actual": null,
+"previous": -404,
+"forecast": -250,
+"unit": "$",
+"scale": "B",
+"importance": 0,
+"date": "2026-12-10T19:00:00.000Z"
+},
+{
+"title": "4-Week Bill Auction Allotted at High",
+"country": "US",
+"indicator": "4W Bill Auc - HAP*",
+"actual": null,
+"previous": null,
+"forecast": null,
+"unit": "%",
+"importance": 0,
+"date": "2026-12-10T16:30:00.000Z"
+},
+{
+"title": "4-Week Bill Auction Bid-to-Cover",
+"country": "US",
+"indicator": "4W Bill Auc - BTC*",
+"actual": null,
+"previous": null,
+"forecast": null,
+"importance": 0,
+"date": "2026-12-10T16:30:00.000Z"
+},
+{
+"title": "Government Payrolls",
+"country": "US",
+"indicator": "Government Payrolls",
+"actual": -12,
+"previous": 3,
+"forecast": null,
+"scale": "K",
+"importance": -1,
+"date": "2026-12-04T13:30:00.000Z"
+},
+{
+"title": "Manufacturing Payrolls",
+"country": "US",
+"indicator": "Manufacturing Payrolls",
+"actual": 13,
+"previous": 20,
+"forecast": 15,
+"scale": "K",
+"importance": -1,
+"date": "2026-12-04T13:30:00.000Z"
+}
+]
+}

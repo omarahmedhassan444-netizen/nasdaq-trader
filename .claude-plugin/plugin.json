@@ -1,7 +1,7 @@
 {
   "name": "nasdaq-trader",
-  "description": "14 Claude skills for day trading US stocks from Egypt, the study guide's way only: every day-tradable stock on NASDAQ, NYSE, NYSE American and Cboe watched live for the guide's four setups (ICT 2022, TJR, Werlein, Powell's 10 AM model), BUY LIMIT tickets with a 5-minute heads-up and never a chase, the guide's news days, risk, drawdown ladder, exits and journal, every market time in Cairo time (New York in brackets), SEC filings and insider trades, a time machine that replays the models, a risk check with T+1 and PDT rules, a trade log, and tickets you enter by hand (paper by default, never without your yes).",
-  "version": "2.0.0",
+  "description": "14 Claude skills for day trading US stocks from Egypt, the study guide's way only: every day-tradable stock on NASDAQ, NYSE, NYSE American and Cboe watched live for the guide's four setups (ICT 2022, TJR, Werlein, Powell's 10 AM model), BUY LIMIT tickets with a 5-minute heads-up and never a chase, the guide's news days (Forex Factory and the Fed's, BEA's and Census Bureau's own calendars, TJR's fraction rule on each release), risk, drawdown ladder, exits and journal, a TradingView indicator that draws the rules on the candles and a chart link on every ticket, every market time in Cairo time (New York in brackets), SEC filings and insider trades, a time machine that replays the models, a risk check with T+1 and PDT rules, a trade log, and tickets you enter by hand (paper by default, never without your yes).",
+  "version": "2.1.0",
   "author": {
     "name": "omarahmedhassan444-netizen",
     "url": "https://github.com/omarahmedhassan444-netizen"

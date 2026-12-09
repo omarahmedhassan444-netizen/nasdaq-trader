@@ -27,6 +27,7 @@ import ict as I  # noqa: E402
 import bias as B  # noqa: E402
 import models as M  # noqa: E402
 import newsday as N  # noqa: E402
+import official as O  # noqa: E402
 
 INDEXES = ("QQQ", "SPY")
 
@@ -189,6 +190,10 @@ def load(sym, now_utc, offline=None, interval="1m", market=True, cfg=None):
         mkt, mnotes = market_context(day, cfg, True) if market else ({}, [])
         notes += mnotes
         notes += N.ensure(day, now_utc)[:1]      # the news rules read today's Red/Orange events
+        if day == E.to_et(now_utc).date():       # and the numbers already out (TJR D19's fraction rule)
+            err = O.refresh_actuals(day, now_utc)[1]
+            if err:
+                notes.append(err)
         src = "TradingView, real-time for US stocks"
     return {"symbol": sym, "day": day, "now": now_utc, "step": step, "bars": bars, "daily": daily, "ext": ext,
             "index": index, "market": mkt, "notes": notes, "source": src, "delay": delay}

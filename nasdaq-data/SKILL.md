@@ -1,20 +1,22 @@
 ---
 name: nasdaq-data
 description: >-
-  NASDAQ Data and the whole US trading day. The one place every nasdaq tool
-  gets its US market data from: TradingView real-time prices (1-minute to
-  weekly bars), quotes and fundamentals, the US session calendar printed in
-  Cairo time (New York in brackets, both daylight-saving rules built in, NYSE
-  holidays, early closes), the screener and SEC EDGAR. Also runs the whole day
-  in one command (day.py: every day-tradable US stock, the news-day rules, the
-  guide's risk, the stocks in play and the 1-2 FOCUS stocks at 16:35 Cairo,
-  the guide's four models watched every minute, BUY LIMIT tickets with the
-  5-minute heads-up, alerts, the journal), the models' backtest, the setup
-  journal, the drawdown ladder and each model's edge gate. Use when the user asks "is the market open", "start my trading
-  day", "run day.py", "is today a news day", "do the models work", "backtest
-  the models", "how is paper doing", "is real money unlocked", "get me AAPL's
-  price", or when another nasdaq skill needs data and something looks wrong.
-argument-hint: "[setup | status | chart TICKER | quote TICKER | universe | calendar] or day.py / newsday.py / journal.py / modeltest.py"
+  NASDAQ Data and the whole US trading day. Every nasdaq tool's US market
+  data: TradingView prices (1-minute to weekly bars), quotes and
+  fundamentals, the US session calendar in Cairo time (New York in
+  brackets, NYSE holidays, early closes), the screener, SEC EDGAR and the
+  Fed's, BEA's and Census Bureau's release calendars. Runs the whole day in
+  one command (day.py: every day-tradable US stock, the news-day rules,
+  the guide's risk, the 1-2 FOCUS stocks at 16:35 Cairo, the four models
+  every minute, BUY LIMIT tickets with the 5-minute heads-up and a
+  TradingView chart link, alerts, the journal), the models' backtest, the
+  setup journal, the drawdown ladder and each model's edge gate. Use when
+  the user asks "is the market open", "start my trading day", "run
+  day.py", "is today a news day", "when is the next FOMC", "what did CPI
+  come in at", "do the models work", "how is paper doing", "is real money
+  unlocked", "get me AAPL's price", or when another nasdaq skill needs
+  data and something looks wrong.
+argument-hint: "[setup | status | chart TICKER | quote TICKER | universe | calendar] or day.py / newsday.py / official.py / journal.py / modeltest.py"
 ---
 
 # nasdaq-data
@@ -72,7 +74,12 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    before a Monday holiday and days without Red/Orange news are STUDY days
    (setups found and journaled, no ticket). Other Red/Orange releases block
    new entries from 5 minutes before to 30 after, at half size; a resting
-   limit is cancelled before the blackout starts.
+   limit is cancelled before the blackout starts. The official calendars
+   (`official.py`: the Fed's FOMC page and calendar, the BEA, the Census
+   Bureau) fill every day past the live calendar's two weeks. After each
+   release day.py reads the number against its forecast (TJR D19's fraction
+   rule): bad for USD = stocks up, a confluence for a long; good for USD =
+   stocks down, shown against it.
 2. The risk (`journal.py`): a ticket risks `max_loss_per_trade_usd` but never
    more than the guide allows for its model (ICT 1% of the budget, TJR 3%,
    Werlein 2%, Powell 1%; on real money a model's first 30 trades less), a day
@@ -123,8 +130,10 @@ Today x0.5: no open drawdown: full risk; news size x0.5.
   GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
 Focus: NET: the only stock that can get a ticket today (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, no tickets.
+  chart NET    https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1
+  (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, opens, levels and gaps are drawn on them. Its News times box for today: leave it empty, no Red or Orange release today)
 16:53 Cairo  SETUP  NET ICT 2022: liquidity raid: entry $373.36, stop $369.99, target $385.85 (1:3.7), grade A. Building the ticket...
-TICKET  ICT 2022: liquidity raid: BUY LIMIT 13 NET at $373.36, bracket stop $369.99, take-profit $385.85 (yesterday's high), 1:3.7. TP1 $377.57 ... Place it at 16:58 Cairo (09:58 ET), not before (the 5-minute heads-up), unless NET has come back to $373.36 by then: then skip it, never chase. Cancel it at 17:28 Cairo (10:28 ET) if it has not filled. At the stop you lose about $46.50; risk $50.00 = $100.00 (yours; the guide allows $250.00) x0.5 (the news size x0.5). ...
+TICKET  ICT 2022: liquidity raid: BUY LIMIT 13 NET at $373.36, bracket stop $369.99, take-profit $385.85 (yesterday's high), 1:3.7. TP1 $377.57 ... Place it at 16:58 Cairo (09:58 ET), not before (the 5-minute heads-up), unless NET has come back to $373.36 by then: then skip it, never chase. Cancel it at 17:28 Cairo (10:28 ET) if it has not filled. At the stop you lose about $46.50; risk $50.00 = $100.00 (yours; the guide allows $250.00) x0.5 (the news size x0.5). ... Chart: https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1 (guide.pine Ticket box: 373.36/369.99/385.85/377.57)
 16:57 Cairo  ALERT  NET came back to $373.36 during the 5-minute heads-up, before you could place the limit. Skip it: never chase.
 17:03 Cairo  SETUP  NET Powell 10 AM: 10 AM open: entry $374.03, stop $372.36, target $385.85 (1:7.1), grade C. Building the ticket...
 17:04 Cairo  ALERT  NET ran to $375.93 before the limit was filled: the move is gone. Skip it (or cancel the unfilled limit): never chase.
@@ -137,6 +146,10 @@ SUMMARY  Tickets: 2 (NET ICT 2022, NET Powell 10 AM). ... Your tickets: NET ICT 
 python3 "${CLAUDE_SKILL_DIR}/newsday.py"              # today: trade or study, blackouts, size
 python3 "${CLAUDE_SKILL_DIR}/newsday.py" week         # this week, day by day
 python3 "${CLAUDE_SKILL_DIR}/newsday.py" refresh      # read the live calendar into trader-us/econ.json
+python3 "${CLAUDE_SKILL_DIR}/official.py"             # the next official releases (the Fed, the BEA, the Census Bureau)
+python3 "${CLAUDE_SKILL_DIR}/official.py" fomc        # the FOMC decision days, this year and next
+python3 "${CLAUDE_SKILL_DIR}/official.py" actuals     # today's numbers against their forecasts, the fraction rule
+python3 "${CLAUDE_SKILL_DIR}/official.py" fed         # the Fed's latest policy releases, speeches and testimony
 python3 "${CLAUDE_SKILL_DIR}/journal.py"              # the last 20 setups and each model's record
 python3 "${CLAUDE_SKILL_DIR}/journal.py" ladder       # today's risk: full, half or a quarter
 python3 "${CLAUDE_SKILL_DIR}/journal.py" gate         # each model: PAPER until 30 fills over 10 sessions show an edge
@@ -148,7 +161,20 @@ python3 "${CLAUDE_SKILL_DIR}/journal.py" note --emotion calm --cause "-" --impro
 The calendar is Red and Orange US events only, live from Forex Factory or
 TradingView when they can be reached, with the CPI, PPI, NFP and FOMC dates
 shipped in `econ.json` so a day is never judged without them. A day the live
-calendar does not cover trades at half size. The user's own fills go in with
+calendar does not cover trades at half size. Forex Factory's Gray
+(non-economic) events are shown with no rule of their own (TJR D19 keeps
+them); the Fed's holidays with the stock market open are bank holidays.
+
+The official calendars (`official.py`, kept in `trader-us/official.json`,
+read again after 20 hours): the Fed's FOMC page (every decision day, this year
+and next, the projections meetings, a strategy meeting with no decision), the
+Fed's calendar feed (the press conference, the minutes, the Chair's speeches
+and testimony as Red; the Chair's name read from the Fed, never assumed), the
+Fed's RSS (its new statements), the BEA (GDP, PCE) and the Census Bureau
+(retail sales, durable goods, housing). The BLS refuses automated readers, so
+CPI, PPI and the jobs report come from Forex Factory, TradingView and
+`econ.json`. Inside the live calendar's weeks its colour wins: an official
+date only adds what it is missing. The user's own fills go in with
 `/nasdaq-journal` (`nasdaq-journal/tradelog.py log`): they become their
 setup's result, so the ladder, the caps and the gates count what they did.
 
@@ -181,6 +207,7 @@ still positive after one standard error off it.
 | the screener: the pool, pre-market gaps, earnings dates | `scanner.tradingview.com` |
 | headlines per stock | `news-headlines.tradingview.com` |
 | the economic calendar | `nfs.faireconomy.media`, `economic-calendar.tradingview.com` |
+| the official calendars (`official.py`) | `www.federalreserve.gov`, `www.bea.gov`, `www.census.gov` |
 | today's trading halts | `www.nasdaqtrader.com` |
 | filings, Form 4, the ticker list | `www.sec.gov`, `data.sec.gov` |
 | phone notifications (optional) | `ntfy.sh` |
@@ -211,7 +238,10 @@ if it ever reports one, every tool says "N min late".
    and leave it open (on the Mac, launchd can start it); explain that tickets
    are PAPER until a model's gate opens.
 3. "Can I trade today": run `newsday.py` (or `nasdaq-playbook/playbook.py
-   today`) and say trade or study day and why, in Cairo time.
+   today`) and say trade or study day and why, in Cairo time. "When is the
+   next FOMC" or "what came out today": `official.py fomc` or `official.py
+   actuals` (each number against its forecast and what the fraction rule
+   says; price action still overrides the headline).
 4. "Do the models work": read `trader-us/modeltest.json` (or run
    `modeltest.py`) and `journal.py gate`. Report the totals plainly,
    including the losses and how few trades there are.

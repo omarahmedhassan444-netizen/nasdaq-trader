@@ -86,7 +86,9 @@ the right ones.
 - Phone: `notify-setup` makes a private random ntfy topic and saves it in
   `trader-us/config.json` (`notify_ntfy_topic`); the user installs the free
   ntfy app and subscribes to that topic. No account, no login. Only the
-  alert text is sent: the ticker, the price and the rule.
+  alert text is sent: the ticker, the price and the rule, with the stock's
+  TradingView chart link (1-minute candles), so a tap on the alert opens the
+  chart. The plan's rules carry the link (`chart`) too.
 - day.py rings the same channels on a live day (and on a replay with
   `--notify`), each ticket 5 minutes before its limit may be placed.
 

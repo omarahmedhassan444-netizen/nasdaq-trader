@@ -25,7 +25,7 @@ def frontmatter(path):
     return (m.group(1) if m else ""), text
 
 
-def pack_files(exts=(".md", ".py", ".json", ".txt", ".xml", ".atom")):
+def pack_files(exts=(".md", ".py", ".json", ".txt", ".xml", ".atom", ".pine")):
     for base, dirs, files in os.walk(PACK):
         dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git", "trader-us")]
         for f in files:
@@ -166,7 +166,7 @@ class Pack(unittest.TestCase):
         allowed_third_party = {"websocket"}
         local = {"us_data", "rule", "pool", "entry", "exit", "timemachine", "size", "check", "ticket",
                  "alerts", "scan", "news", "facts", "insiders", "day", "update", "stock", "modeltest",
-                 "ict", "bias", "models", "newsday", "journal", "playbook", "tradelog"}
+                 "ict", "bias", "models", "newsday", "official", "journal", "playbook", "tradelog"}
         import sys
         std = set(getattr(sys, "stdlib_module_names", ())) or None
         for s, f, path in tools():

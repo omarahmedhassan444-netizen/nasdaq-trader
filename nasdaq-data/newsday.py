@@ -7,9 +7,14 @@
     python3 nasdaq-data/newsday.py refresh          # read the live calendar into trader-us/econ.json
 
 The calendar: Red (high) and Orange (medium) US events only; Yellow (low) is ignored (ICT Ep10,
-Ep40; TJR D19). Live from Forex Factory's weekly file, else TradingView's economic calendar,
-kept in trader-us/econ.json; the four banned releases are also shipped in nasdaq-data/econ.json
-(checked against the Fed and the BLS) so a day is never judged without them.
+Ep40; TJR D19: uncheck Yellow, keep Red, Orange and Gray). Live from Forex Factory's weekly file,
+else TradingView's economic calendar, kept in trader-us/econ.json; the four banned releases are
+also shipped in nasdaq-data/econ.json (checked against the Fed and the BLS) so a day is never judged
+without them. The official calendars (official.py: the Federal Reserve, the BEA, the Census Bureau)
+fill what the live calendar is missing and every day past its two weeks; a Gray (non-economic) event
+is shown, with no rule of its own; the Fed's holidays with the stock market open are bank holidays.
+Each released number against its forecast (TradingView) gives TJR D19's fraction rule: good for USD
+= stocks down, bad for USD = stocks up (models.py: a confluence for a long, or context against it).
 
 The rules, each named where it comes from:
   - CPI, PPI, NFP (the jobs report) and FOMC decision days: no trading. TJR D19 bans all four;
@@ -41,9 +46,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import us_data as U  # noqa: E402
+import official as O  # noqa: E402
 
 STATIC = os.path.join(HERE, "econ.json")
 LOCAL = os.path.join(U.WORK, "econ.json")
+OFFICIAL = O.OFFICIAL
 FF_URLS = ("https://nfs.faireconomy.media/ff_calendar_thisweek.json",
            "https://nfs.faireconomy.media/ff_calendar_nextweek.json")
 TV_URL = "https://economic-calendar.tradingview.com/events?from=%s&to=%s&countries=US"
@@ -106,7 +113,8 @@ def _event(et_dt, title, impact, source, all_day=False):
 
 def parse_ff(text):
     """Forex Factory's weekly JSON -> US events: [{"date", "time" (ET or None all day), "title",
-    "impact": high|medium|low|holiday, "kind", "source"}]."""
+    "impact": high|medium|low|holiday|gray, "kind", "source"}]. Gray is Forex Factory's non-economic
+    impact (TJR D19 keeps it on the calendar)."""
     try:
         doc = json.loads(text)
     except ValueError:
@@ -116,7 +124,8 @@ def parse_ff(text):
         if str(r.get("country", "")).upper() not in ("USD", "US"):
             continue
         imp = str(r.get("impact", "")).lower()
-        imp = {"high": "high", "medium": "medium", "low": "low", "holiday": "holiday"}.get(imp, "low")
+        imp = {"high": "high", "medium": "medium", "low": "low", "holiday": "holiday",
+               "non-economic": "gray"}.get(imp, "low")
         try:
             et_dt = _et_of_iso(r["date"])
         except (KeyError, ValueError):
@@ -127,7 +136,10 @@ def parse_ff(text):
 
 
 def parse_tv(text):
-    """TradingView's economic calendar JSON -> US events (importance 1 high, 0 medium, -1 low)."""
+    """TradingView's economic calendar JSON -> US events: importance 1 = high; 0 = medium only for the releases
+    Forex Factory rates Orange (official.tv_impact: TradingView's 0 also holds bill auctions, mortgage rates and
+    oil stocks); -1 = low. A title that names nothing ("Interest Rate") takes its indicator's name too
+    ("FOMC Decision Fed Funds Tgt Rate"), so the FOMC decision is the FOMC."""
     try:
         doc = json.loads(text)
     except ValueError:
@@ -136,12 +148,16 @@ def parse_tv(text):
     for r in doc.get("result") or []:
         if str(r.get("country", "")).upper() != "US":
             continue
-        imp = {1: "high", 0: "medium"}.get(r.get("importance"), "low")
+        title = " ".join(str(r.get("title") or r.get("indicator") or "").split())
+        ind = " ".join(str(r.get("indicator") or "").split())
+        imp = O.tv_impact(title, r.get("importance"))
+        if ind and ind != title and classify(title) == "other" and classify(ind) != "other":
+            title = "%s (%s)" % (title, ind)
         try:
             et_dt = _et_of_iso(str(r["date"]).replace(".000", ""))
         except (KeyError, ValueError):
             continue
-        out.append(_event(et_dt, r.get("title") or r.get("indicator"), imp, "tradingview"))
+        out.append(_event(et_dt, title, imp, "tradingview"))
     return out
 
 
@@ -194,29 +210,55 @@ def refresh(path=LOCAL, now_utc=None, http=None):
     return source, errors
 
 
-def ensure(day, now_utc=None, path=LOCAL, http=None):
-    """Refresh the live calendar when it does not cover `day` yet (a live tool's first read of the day).
-    -> the errors, if any (never raises: the shipped dates still apply)"""
-    if _covered(load(path), day):
-        return []
+def ensure(day, now_utc=None, path=LOCAL, http=None, official=OFFICIAL):
+    """Refresh the live calendar when it does not cover `day` yet (a live tool's first read of the day), and the
+    official calendars when they are a day old. -> the errors, if any (never raises: the shipped dates still
+    apply)"""
+    errs = O.ensure(now_utc, official, http)
+    if _covered(load(path, official=official), day):
+        return errs
     try:
-        return refresh(path, now_utc, http)[1]
+        return refresh(path, now_utc, http)[1] + errs
     except Exception as e:                 # a calendar that cannot be read must not stop the tool
-        return ["the economic calendar: %s" % e]
+        return ["the economic calendar: %s" % e] + errs
 
 
-def load(path=LOCAL, static=STATIC):
-    """The calendar the rules read: the shipped banned releases plus the live file.
-    -> {"events": [...], "covered": [(first, last)], "source"}"""
+def merge_official(events, official):
+    """The official dates (official.py) join the calendar where it is missing them: a banned release (CPI, PPI,
+    NFP, FOMC), FOMC minutes or a holiday of a kind the day does not list yet, or a Red/Orange release at a minute
+    the live calendar lists nothing (its colour wins for a release it lists: Forex Factory rates every release).
+    Yellow official dates stay out of the rules (official.py shows them)."""
+    base, out = list(events), list(events)
+    for e in official:
+        if e.get("impact") not in ("high", "medium", "holiday"):
+            continue
+        same = [x for x in base if x["date"] == e["date"]]
+        if e["kind"] in BANNED or e["kind"] in ("holiday", "FOMC-minutes"):
+            if any(x["kind"] == e["kind"] and (e["kind"] not in BANNED or _red_orange(x)) for x in same):
+                continue
+        elif any((x.get("time") or "") == (e.get("time") or "") for x in same if x.get("source") != "shipped"):
+            continue
+        out.append(e)
+    return out
+
+
+def load(path=LOCAL, static=STATIC, official=OFFICIAL):
+    """The calendar the rules read: the shipped banned releases, the live file, and the official calendars
+    where those are missing a release; with the released numbers of each day (TJR D19's fraction rule).
+    -> {"events": [...], "covered": [(first, last)], "source", "fetched", "readings": {date: [...]},
+        "official": the official sources' state}"""
     st = U.read_json(static, {}) or {}
     loc = U.read_json(path, {}) or {}
+    off = O._read(official) if official else {}
     covered = [tuple(c) for c in loc.get("covered") or []]
     events = [dict(e, impact="high", source="shipped") for e in st.get("events") or []]
     # classified again from the title, so a file written by an older classifier cannot carry a wrong kind
     live = [dict(e, kind=classify(e.get("title"))) for e in loc.get("events") or []]
     # a live week replaces the shipped events of that week (the live file has the moved dates)
     events = [e for e in events if not any(a <= e["date"] <= b for a, b in covered)] + live
-    return {"events": events, "covered": covered, "source": loc.get("source"), "fetched": loc.get("fetched")}
+    events = merge_official(events, [dict(e, kind=classify(e.get("title"))) for e in O.events(doc=off)])
+    return {"events": events, "covered": covered, "source": loc.get("source"), "fetched": loc.get("fetched"),
+            "readings": dict(off.get("actuals") or {}), "official": off.get("sources") or {}}
 
 
 def fomc_days(cal_doc=None):
@@ -296,15 +338,16 @@ def _at(day, hhmm):
 def verdict(day, cal_doc=None, cfg=None, cal=None):
     """The guide's news-day rules for one New York date.
     -> {"date", "trade", "study", "am", "pm", "size", "reasons", "cautions", "notes", "blackouts",
-        "events", "news_day", "catalyst_only", "known"}
+        "events", "gray", "readings", "fraction", "news_day", "catalyst_only", "known"}
     trade False = no ticket today (study only when the market is open); size multiplies the risk;
-    blackouts = [("HH:MM", "HH:MM", why)] New York minutes with no new entry."""
+    blackouts = [("HH:MM", "HH:MM", why)] New York minutes with no new entry; readings = the Red/Orange numbers
+    released today against their forecasts, fraction = TJR D19's fraction rule over them (official.fraction)."""
     cfg = dict(DEFAULTS, **{k: v for k, v in (cfg or {}).items() if k in DEFAULTS and v not in (None, "")})
     cal_doc = cal_doc if cal_doc is not None else load()
     events = cal_doc.get("events") or []
     v = {"date": day.isoformat(), "trade": True, "study": False, "am": True, "pm": True, "size": 1.0,
-         "reasons": [], "cautions": [], "notes": [], "blackouts": [], "events": [], "news_day": False,
-         "catalyst_only": False, "known": _covered(cal_doc, day)}
+         "reasons": [], "cautions": [], "notes": [], "blackouts": [], "events": [], "gray": [], "readings": [],
+         "fraction": O.fraction([]), "news_day": False, "catalyst_only": False, "known": _covered(cal_doc, day)}
     sess = U.session(day, cal)
     if not sess:
         v.update(trade=False, am=False, pm=False)
@@ -322,6 +365,14 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
 
     todays = red_orange(events, day)
     v["events"] = todays
+    iso = day.isoformat()
+    # TJR D19 keeps Gray (Forex Factory's non-economic events) on the calendar: shown, with no rule of its own
+    v["gray"] = [e for e in events if e["date"] == iso and e.get("impact") == "gray"]
+    for e in v["gray"]:
+        v["cautions"].append("Gray (non-economic) %s%s: TJR D19 keeps it on the calendar; no rule of its own, so "
+                             "watch the price around it" % (e["title"], " at %s" % _at(day, e["time"]) if e.get("time")
+                                                            else ""))
+    with_readings(v, (cal_doc.get("readings") or {}).get(iso))
     kinds = set(e["kind"] for e in todays)
     for k in BANNED:
         if k in kinds:
@@ -356,8 +407,12 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
                 WORDS[k], nxt_day.strftime("%a %Y-%m-%d"), _at(nxt_day, e[0]["time"] or "08:30")))
 
     bh = bank_holidays(day.year).get(day)
+    hol = [e for e in events if e["date"] == iso and e["kind"] == "holiday"]
     if bh:
         no("%s: a US bank holiday with the stock market open; TJR D38 bans trading on bank holidays" % bh)
+    elif hol:
+        no("%s: a US bank holiday (the Fed's calendar or Forex Factory) with the stock market open; TJR D38 bans "
+           "trading on bank holidays" % hol[0]["title"])
 
     # the day before a holiday, and early closes
     nwd = _next_weekday(day)
@@ -386,6 +441,7 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
     open_m = 9 * 60 + 30
     close_m = sess[1].hour * 60 + sess[1].minute
     in_session = False
+    by_minute = {}
     for e in todays:
         if not e["time"]:
             continue
@@ -396,10 +452,14 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
         if t >= close_m:
             continue
         in_session = True
-        a, b = t - 5, t + (30 if e["kind"] in ("FOMC", "FOMC-minutes") else wait)
+        by_minute.setdefault(t, []).append(e)
+    for t in sorted(by_minute):                 # one blackout per release minute, every release in it named
+        es = by_minute[t]
+        a, b = t - 5, t + (30 if any(e["kind"] in ("FOMC", "FOMC-minutes") for e in es) else wait)
+        names = ", ".join("%s (%s)" % (e["title"], e["impact"]) for e in es[:3]) + (
+            " and %d more" % (len(es) - 3) if len(es) > 3 else "")
         v["blackouts"].append(("%02d:%02d" % (a // 60, a % 60), "%02d:%02d" % (b // 60, b % 60),
-                               "%s (%s) at %s: wait %d minutes (TJR D19)" % (e["title"], e["impact"],
-                                                                             _at(day, e["time"]), b - t)))
+                               "%s at %s: wait %d minutes (TJR D19)" % (names, _at(day, es[0]["time"]), b - t)))
     if in_session and v["trade"]:
         half("a Red/Orange release during the session: half size (TJR D39 de-risk)")
     v["news_day"] = bool(todays)
@@ -420,14 +480,46 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
             half("a blank day (no Red/Orange US event): only stocks with their own catalyst, half size "
                  "(ICT Ep40; Caleb, Ep39: full size only on news days)")
     elif not v["known"]:
-        v["cautions"].append("the live calendar does not cover this day: only the shipped CPI/PPI/NFP/FOMC dates were "
-                             "checked. Look at Forex Factory (Red and Orange, USD) before you trade.")
+        read = [k for k, x in (cal_doc.get("official") or {}).items() if x.get("ok") and k != "actuals"]
+        v["cautions"].append("the live calendar does not cover this day: only the shipped CPI/PPI/NFP/FOMC dates%s "
+                             "were checked. Look at Forex Factory (Red and Orange, USD) before you trade." % (
+                                 " and the official Fed, BEA and Census calendars" if read else ""))
         if v["trade"]:
             half("unchecked calendar: half size")
     v["size"] = max(float(cfg["min_size"]), round(v["size"], 3)) if v["trade"] else 0.0
     if not v["trade"]:
         v["am"] = v["pm"] = False
     return v
+
+
+def with_readings(v, readings):
+    """Put the day's released numbers into a verdict: v["readings"] and v["fraction"] (TJR D19's fraction rule).
+    Red and Orange releases only: on a day the live calendar covers, only the numbers of a release it rates Red or
+    Orange (Forex Factory's colour wins over TradingView's). -> v"""
+    rs = list(readings or [])
+    if v.get("known"):
+        times = set(e["time"] for e in v.get("events") or [] if e.get("time"))
+        rs = [r for r in rs if r.get("time") in times]
+    v["readings"] = rs
+    v["fraction"] = O.fraction(rs)
+    return v
+
+
+def release_times(v):
+    """The day's Red/Orange release minutes ("HH:MM" New York) whose numbers day.py waits for."""
+    return sorted(set(e["time"] for e in v.get("events") or [] if e.get("time")) |
+                  set(r["time"] for r in v.get("readings") or [] if r.get("time")))
+
+
+def pine_times(v):
+    """Today's releases as nasdaq-playbook/guide.pine's News times box takes them, e.g. "08:30,10:00/30,14:00/30":
+    "/30" = the minutes of no new entries after a release inside the session (its blackout starts 5 minutes before);
+    a release outside the session has none (it is only marked on the chart)."""
+    waits = {}
+    for a, b, _ in v.get("blackouts") or []:
+        t = int(a[:2]) * 60 + int(a[3:5]) + 5
+        waits["%02d:%02d" % (t // 60, t % 60)] = int(b[:2]) * 60 + int(b[3:5]) - t
+    return ",".join(("%s/%d" % (t, waits[t])) if t in waits else t for t in release_times(v))
 
 
 def blocked_at(v, hhmm):
@@ -455,8 +547,16 @@ def lines(v, day=None):
         out.append("  x no new entry %s to %s: %s" % (_at(day, a), _at(day, b), why))
     if v["events"]:
         out.append("  Red/Orange today: " + "; ".join(
-            "%s %s (%s)" % (_at(day, e["time"]) if e["time"] else "all day", e["title"], e["impact"])
+            "%s %s (%s%s)" % (_at(day, e["time"]) if e["time"] else "all day", e["title"], e["impact"],
+                              "; " + O.WHO[e["source"]] if e.get("source") in O.WHO else "")
             for e in v["events"]))
+    done = [r for r in v.get("readings") or [] if r.get("actual") is not None]
+    if done:
+        out.append("  Released (TJR D19's fraction rule): " + "; ".join(
+            "%s %s" % (_at(day, r["time"]), O.reading_text(r)) for r in done))
+        ln = O.fraction_line(v.get("fraction"))
+        if ln:
+            out.append("  = " + ln[0].upper() + ln[1:] + ".")
     for n in v["notes"]:
         out.append("  · " + n)
     return out
@@ -473,16 +573,20 @@ def main(argv=None):
     a = ap.parse_args(argv)
     cfg = U.read_json(a.config, {}) or {}
     now = U.utc_now()
+    today = U.to_et(now).date()
     if a.cmd == "refresh" or not a.no_refresh:
         src, errs = refresh(now_utc=now)
+        errs += O.refresh(OFFICIAL, now)[1] if a.cmd == "refresh" else O.ensure(now)
+        if a.cmd != "day" or a.date == today.isoformat():
+            errs += [x for x in [O.refresh_actuals(today, now)[1]] if x]
         for e in errs:
             print("note: " + e)
         if a.cmd == "refresh":
             print("Calendar: %s" % (("read from %s into %s" % (src, LOCAL)) if src else
                                     "not reachable; the shipped CPI/PPI/NFP/FOMC dates are still used"))
+            print("Official calendars: %s." % O.sources_line(O._read(OFFICIAL)))
             return 0 if src else 1
     doc = load()
-    today = U.to_et(now).date()
     if a.cmd == "day":
         try:
             days = [datetime.date.fromisoformat(a.date)]
@@ -494,9 +598,10 @@ def main(argv=None):
         days = [mon + datetime.timedelta(days=k) for k in range(5)]
     else:
         days = [today]
-    print("Calendar: %s. Times in Cairo with New York in brackets." % (
-        ("%s, read %s" % (doc["source"], doc.get("fetched"))) if doc.get("source") else
-        "the shipped CPI/PPI/NFP/FOMC dates only (no live calendar)"))
+    print("Calendar: %s; the official Fed, BEA and Census calendars %s. Times in Cairo with New York in "
+          "brackets." % (("%s, read %s" % (doc["source"], doc.get("fetched"))) if doc.get("source") else
+                         "the shipped CPI/PPI/NFP/FOMC dates only (no live calendar)",
+                         "read" if any(x.get("ok") for x in (doc.get("official") or {}).values()) else "not read"))
     for d in days:
         for ln in lines(verdict(d, doc, cfg), d):
             print(ln)

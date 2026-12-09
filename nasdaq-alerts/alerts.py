@@ -548,6 +548,9 @@ def _limit_rules(plan, sym, lo, entry, stop, target, pday, cfg_flat_by, cfg_cuto
     if plan.get("date"):
         for r in out:
             r["date"] = str(plan["date"])
+    if plan.get("chart"):
+        for r in out:
+            r["chart"] = str(plan["chart"])            # tap the phone alert: the stock's chart opens
     return out
 
 
@@ -663,11 +666,13 @@ def cmd_check(a):
                   "yourself, then record any fill: ticket.py fill.")
     if rings and not a.no_notify:
         cfg = _read(a.config, {}) or {}
+        charts = dict((x.get("id"), x.get("chart")) for x in rules if isinstance(x, dict) and x.get("chart"))
         for r in rings:
             urgent = any(w in r["id"] for w in ("-plan-stop", "-flat-by", "-cancel", "-place", "-hold", "-plan-tp1",
                                                 "-plan-tp2")) and "warn" not in r["id"]
             title = "NASDAQ %s%s" % ("STOP " if r["id"].endswith("-plan-stop") else "", r.get("symbol") or "alert")
-            sent, errs = E.notify(title, r["message"], cfg, urgent=urgent)
+            click = charts.get(r["id"]) or (E.chart_url(r["symbol"]) if r.get("symbol") else None)
+            sent, errs = E.notify(title, r["message"], cfg, urgent=urgent, click=click)
             for e in errs:
                 print("note: " + e)
     return 0 if rings else 1

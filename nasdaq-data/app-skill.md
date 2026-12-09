@@ -4,14 +4,16 @@ description: >-
   Day trading US stocks (NASDAQ, NYSE, NYSE American, Cboe) from Egypt, with
   every US market time in Cairo time (New York time in brackets). Use for
   anything about the US stock market or a US stock: is the market open, can I
-  trade today (news days), what is in play, the study guide's setups (ICT
-  2022, TJR, Werlein, Powell) and its rules, an entry, stop and target for a
-  ticker, the models replayed on its past sessions, position size at the
-  guide's risk, a risk check, an order ticket to type into a broker by hand,
-  the trade log, news, SEC filings, insider buying, earnings, the backtest,
-  the journal and phone alerts. Real-time TradingView data and
-  SEC EDGAR. Paper trading by default; it never places an order, never
-  connects to a broker and never asks for a login.
+  trade today (news days, the FOMC, the Fed's, BEA's and Census Bureau's
+  releases), what is in play, the study guide's setups (ICT 2022, TJR,
+  Werlein, Powell) and its rules, drawn on TradingView candles by its own
+  indicator, an entry, stop and target for a ticker, the models replayed on
+  its past sessions, position size at the guide's risk, a risk check, an
+  order ticket to type into a broker by hand, the trade log, news, SEC
+  filings, insider buying, earnings, the backtest, the journal and phone
+  alerts. Real-time TradingView data and SEC EDGAR. Paper trading by
+  default; it never places an order, never connects to a broker and never
+  asks for a login.
 license: MIT
 ---
 
@@ -43,8 +45,9 @@ Every command in the guides runs from `~/nasdaq-trader`.
 - **Network.** The tools need `data.tradingview.com`,
   `scanner.tradingview.com`, `news-headlines.tradingview.com`, `www.sec.gov`
   and `data.sec.gov`; the news calendar `nfs.faireconomy.media` or
-  `economic-calendar.tradingview.com`, the halts `www.nasdaqtrader.com`, and
-  `ntfy.sh` for phone alerts. If one is blocked, name
+  `economic-calendar.tradingview.com`, the official calendars
+  `www.federalreserve.gov`, `www.bea.gov` and `www.census.gov`, the halts
+  `www.nasdaqtrader.com`, and `ntfy.sh` for phone alerts. If one is blocked, name
   the host and stop: in the Claude app the user allows these domains for code
   execution in Settings, under Capabilities. Do not retry in a loop.
 - **The user's numbers.** A conversation in the Claude app starts with the
@@ -77,6 +80,8 @@ The guides are in this skill's folder, next to this SKILL.md.
 | insider buying and selling | `nasdaq-insiders/GUIDE.md` |
 | start my day, status, charts, quotes, news days, the setup journal, the backtest, the gates | `nasdaq-data/GUIDE.md` |
 | can I trade today, the guide's rules, the checklist, ICT / TJR / Werlein / Powell | `nasdaq-playbook/GUIDE.md` |
+| the next FOMC, what CPI came in at, the Fed's calendar, the fraction rule | `nasdaq-data/GUIDE.md` (`official.py`) |
+| the rules on my TradingView chart, the indicator, the chart link | `nasdaq-playbook/GUIDE.md` (`guide.pine`) |
 
 A guide that says `/nasdaq-entry NET` means: follow `nasdaq-entry/GUIDE.md`
 for NET. One stock from idea to ticket goes entry, exit, budget, risk,
@@ -120,5 +125,10 @@ the next one: the journal that opens a model's edge gate is the one kept by
 - **The 5-minute rule.** Every action gets a warning at least 5 minutes before
   the user has to act. A setup without one is LATE: skip it, never chase.
   Never shorten the warning.
+- **The chart.** Give the chart link the tools print with each stock and
+  ticket (TradingView, 1-minute candles). If the user wants the rules drawn
+  on it, print `nasdaq-playbook/guide.pine` whole, for them to paste into
+  TradingView's Pine Editor, with the News times and Ticket lines the tools
+  printed for its two boxes.
 - No options, margin borrowing, short selling or leverage. Flat by 22:50
   Cairo (15:50 ET): nothing is held overnight.

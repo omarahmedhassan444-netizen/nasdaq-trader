@@ -40,7 +40,10 @@ from 10:00, the 10:00 open (TJR and Werlein too); never a long above a midnight 
 price rallied straight off with no lower wick (Powell's no-wick rule); at least one of Werlein's
 four reasons a market moves (hunt liquidity, generate liquidity, rebalance an inefficiency,
 rebalance to equilibrium); no Seek & Destroy (both sides of the pre-market range already run); no
-violent wicks after a release in the session; after a strong index-futures run before 07:00 an AM
+violent wicks after a release in the session; TJR D19's fraction rule on the numbers released by the
+confirming candle (official.py: worse than forecast = bad for USD = stocks up, a confluence; better =
+good for USD = stocks down, context against the long, a block with "news_fraction": "strict"; price
+action overrides the headline); after a strong index-futures run before 07:00 an AM
 long needs SMT (and the OTE after a run up, ICT Ep35); relative equal lows are no automatic buy
 when the daily draws to a deeper FVG just below (Ep39); the bias is abandoned when ICT Ep38's
 four signs show. Targets: TP1 and TP2 at internal liquidity above the leg's 50% (untraded swing
@@ -73,6 +76,7 @@ import datetime
 import math
 
 import ict as I
+import official as O
 import us_data as U
 
 MODELS = ("ict2022", "tjr", "werlein", "powell10")
@@ -88,7 +92,7 @@ DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12
             "fee_pct": 0.003, "slippage_pct": 0.05, "max_cost_r": 0.25,
             "min_grade": "", "focus": 2, "ladder_models": ["ict2022"],
             "dxy_filter": "strict", "no_wick_rule": True, "seek_destroy": "skip", "fast_market_atr": 1.0,
-            "violent_wick_x": 3.0, "post_news_min": 30, "tjr_counter_size": 0.1,
+            "violent_wick_x": 3.0, "post_news_min": 30, "tjr_counter_size": 0.1, "news_fraction": "confluence",
             "grade_extras": {"A+": 3, "A": 2, "B": 1},
             "min_rr": {"ict2022": 2.0, "tjr": 1.5, "werlein": 2.0, "powell10": 4.0},
             "tp1_min_r": {"ict2022": 0.8, "tjr": 1.0, "werlein": 2.0, "powell10": 1.0}}
@@ -660,6 +664,24 @@ def common_extras(c, entry):
     return out
 
 
+def news_reading(c, ci):
+    """TJR D19's fraction rule on the Red/Orange numbers released by the close of the confirming candle ci (the
+    news verdict's readings: actual against forecast, official.py). -> official.fraction's dict"""
+    return O.fraction((c.get("news") or {}).get("readings"), hm(c, ci))
+
+
+def news_extra(c, ci, st):
+    """The numbers came in bad for USD: the SPX500 is the quote side, so stocks up (TJR D19) = a confluence for a
+    long. -> [(key, text)]"""
+    if st.get("news_fraction", "confluence") == "off":
+        return []
+    fr = news_reading(c, ci)
+    if fr["usd"] != "bad":
+        return []
+    return [("news_usd", "the released numbers were bad for USD (%s): stocks up by TJR D19's fraction rule"
+             % fr["short"])]
+
+
 def bellwether_extra(c, ci, extreme):
     """ICT: the 08:30 open is the 15-minute bellwether line: a 15-minute candle closing back above it after the
     raid came under it."""
@@ -829,7 +851,7 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     lead = max(1, int(round(float(st["lead_min"]) / step)))
     ex = expire_index(c, model, ci, st)
     seen, xs = set(), []
-    for x in extras:
+    for x in list(extras) + news_extra(c, ci, st):
         if x and x[0] not in seen:
             seen.add(x[0])
             xs.append(x)
@@ -867,6 +889,10 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     uh = ultra_heavy(c, ci)
     if uh:
         s["context"].append(uh)
+    fr = news_reading(c, ci)
+    if fr["usd"] == "good" and st.get("news_fraction", "confluence") != "off":
+        s["context"].append("the released numbers were good for USD (%s): TJR D19's fraction rule says stocks down, "
+                            "against this long; price action overrides the headline" % fr["short"])
     # Powell's red flag at 10:00 for a setup confirmed before it: an open position goes to breakeven at 10:00
     corr = (c.get("market") or {}).get("index_corr_10")
     if corr is not None and float(corr) < float(st["min_index_corr"]) and s["confirm_hm"] < "10:00":
@@ -894,6 +920,9 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
         why = chop_check(c, ci, st)
     if why is None:
         why = dxy_check(c, st)
+    if why is None and fr["usd"] == "good" and st.get("news_fraction") == "strict":
+        why = ("the released numbers were good for USD (%s): TJR D19's fraction rule says stocks down "
+               "(news_fraction strict)" % fr["short"])
     if why is None and st.get("no_wick_rule", True):
         why = no_wick(c, ci, entry)
     if why is None and not s["drivers"]:
@@ -2245,6 +2274,7 @@ def plan_of(s, st):
             "be_at_price": s.get("be_at_price"), "trail": bool(s.get("trail")),
             "exit_15m_bos": bool(s.get("exit_15m_bos")),
             "management": management(s),
+            "chart": s.get("chart") or U.chart_url(s["symbol"]),   # TradingView 1m candles (+ playbook/guide.pine)
             "note": "A limit order you place yourself from your computer (ICT Ep27: never from a phone) at good_from, "
                     "5 minutes after the setup (the heads-up), never before; if the price came back to the entry before "
                     "then, skip it. A hard stop in the bracket, never a mental one (ICT checklist 16). Not financial "

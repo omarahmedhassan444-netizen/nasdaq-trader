@@ -7,9 +7,12 @@ description: >-
   (FOMC, CPI, PPI, NFP, holidays, early closes), the killzones, the news
   blackouts, the risk for one trade after the drawdown ladder, ICT's 20-item
   checklist with the tool's answers, Werlein's 4-question gate, and every rule
-  by keyword. Use when the user asks "can I trade today", "is today a news
-  day", "what are the rules", "the checklist", "the ICT model", "what does
-  the guide say about SMT", "how much do I risk", or before a trade.
+  by keyword. guide.pine draws the rules on TradingView candles: the windows,
+  the PO3 opens, the levels, the gaps, the news blackouts and the ticket. Use
+  when the user asks "can I trade today", "is today a news day", "what are
+  the rules", "the checklist", "the ICT model", "what does the guide say
+  about SMT", "how much do I risk", "show the rules on my chart", or before
+  a trade.
 argument-hint: "[today | checklist | gate | rules WORD] [--date YYYY-MM-DD]"
 ---
 
@@ -55,14 +58,21 @@ account never sizes a short).
 | ICT 2022 | 16:30-18:00 (09:30-11:00), 20:30-22:30 (13:30-15:30) | a raid + MSS + FVG at or under 50% | under the swept low | 2 |
 | TJR | the first 1.5 hours | a sweep + a 5m body-close BOS or iFVG + the retest | the sweep plus a buffer | 1.5 |
 | Werlein | the AM | SMT with QQQ or SPY + CISD or iFVG | the protected swing | 2 |
-| Powell 10 AM | 17:00-18:00 (10:00-11:00) | a push under 10:00, two 1m closes back above | the manipulation wick | 3 |
+| Powell 10 AM | 17:00-18:00 (10:00-11:00) | a push under 10:00, two 1m closes and the 10:05 5m close back above | the manipulation wick | 4 |
 
 Every setup needs 3 confluences, the model's R:R, a stop wide enough that
-costs eat at most 0.25R (ICT Ep24), a daily bias not against it and a clean
-chart (the Rattlesnake Rule). Lunch, 19:00-20:00 Cairo (12:00-13:00 ET), has
-no new entries; none after 22:30 Cairo (15:30 ET); flat by 22:50 Cairo
-(15:50 ET). An hour earlier in the 6-hour weeks: the tool prints the right
-clock.
+costs eat at most 0.25R (ICT Ep24), a daily bias not against it (and no
+falling weekly), a clean chart (the Rattlesnake Rule), a dollar index not
+rising (flat needs the indexes risk-on), the manipulation under the 04:00
+pre-market open, the 08:30 or the 10:00 open, no rally straight off the
+04:00 or 10:00 open with no lower wick (Powell's no-wick rule), one of
+Werlein's four reasons a market moves, no Seek & Destroy day, and after a
+release TJR's fraction rule (bad for the dollar is a confluence; good for it
+counts against). Lunch, 19:00-20:00 Cairo (12:00-13:00 ET), has no new
+entries; none after 22:30 Cairo (15:30 ET); flat by 22:50 Cairo (15:50 ET).
+An hour earlier in the 6-hour weeks: the tool prints the right clock.
+`PLAYBOOK.md` Part 6 lists every rule of the consolidated reference and its
+setting in `models_settings`.
 
 ## Trade days and study days
 
@@ -70,7 +80,11 @@ clock.
   setups but prints no ticket (TJR D19, ICT Ep23 and Ep37, Powell).
 - NFP week: Monday to Wednesday only; never the day before the jobs report.
 - Other Red/Orange releases: no new entry from 5 minutes before to 30 after,
-  at half size. Yellow is ignored.
+  at half size. Yellow is ignored; Gray is shown with no rule of its own.
+- The calendar is Forex Factory's (or TradingView's) and the official ones:
+  the Fed's FOMC page and calendar, the BEA and the Census Bureau
+  (`nasdaq-data/official.py`). After a release the tool reads the number
+  against its forecast: TJR's fraction rule (D19).
 - US bank holidays with the market open: no trading. The day before a
   holiday: half size. An early close: the AM only, half size.
 - A blank day trades only stocks with their own catalyst, at half size.
@@ -82,11 +96,40 @@ clock.
   `playbook.py today` prints the number and compares it with the guide: ICT
   1% of the account at most (0.25-0.5% while learning), TJR 1-3%, Werlein
   1-2%. The tool never changes the user's numbers by itself.
-- Half off at the first target with the stop to breakeven; at 50% of the way
-  the stop moves 25% closer, at 75% to breakeven; out after 2 hours or at
-  the flat-by time. Nothing is held overnight.
+- Each model is managed its own way: ICT 2022 half off at TP1 with the stop
+  to breakeven, and the ladder (at 50% of the way the stop moves 25% closer,
+  at 75% to breakeven); TJR half off at TP1, breakeven, out on an opposing
+  15-minute BOS; Werlein breakeven at TP1, trail only behind fresh
+  displacement; Powell one full target (no partials), breakeven once the
+  leg's high breaks. All: out after 2 hours or at the flat-by time. Nothing
+  is held overnight.
 - Two losses end the day, 3 minutes between trades, the PM on paper when the
   AM won, one ticket at a time.
+
+## The rules on the candles (guide.pine)
+
+`guide.pine` in this folder is a TradingView indicator (Pine Script v6) that
+draws the guide's rules with the tool's own settings:
+
+- the windows (AM, Powell's 10:00-11:00, Werlein's 09:45-09:50 macro, lunch,
+  the PM, no entries after 15:30 ET, flat by 15:50 ET) and each news blackout;
+- the PO3 opens (04:00 pre-market, 08:30, 09:30, 10:00) with their state:
+  manipulated under (the buying condition), no lower wick yet (no long above
+  it), untouched above (a magnet);
+- yesterday's high, low and close, the 3-day range, last week's high and low,
+  the pre-market range, the lunch low, the day's 50% (premium and discount);
+- fair value gaps with their 50% line until a close through them (iFVG),
+  today's and this week's opening gaps, relative equal highs and lows, sweeps;
+- the ticket (entry, stop, TP1, TP2, target) and a table: the time in Cairo
+  (New York), the window, the news, the opens, Seek & Destroy, the dollar.
+
+To add it: on tradingview.com open a chart, the Pine Editor, paste the whole
+file, Save, "Add to chart"; 1-minute candles with extended hours on. Its
+**News times** box takes the line `day.py` and `nasdaq-news` print (e.g.
+`14:00/30,14:30/30`); its **Ticket** box the line each ticket ends with
+(e.g. `373.36/369.99/385.85/377.57`). Every ticket, plan and alert carries
+the stock's chart link. The tool decides; the indicator shows why. If
+TradingView reports a compile error, ask the user to paste it.
 
 ## The 5-minute rule
 

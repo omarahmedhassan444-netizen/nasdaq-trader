@@ -135,6 +135,10 @@ def describe(plan):
                "overnight." % (int(plan.get("max_hold_min") or 120), E.et_clock(plan.get("flat_by") or "15:50", day)))
     if s.get("confluences"):
         out.append("Why (%d confluences): %s." % (len(s["confluences"]), "; ".join(s["confluences"])))
+    out.append("Chart: %s (1-minute candles; with nasdaq-playbook/guide.pine on it you see the guide's windows, "
+               "opens, levels and gaps; its Ticket box: %s)." % (
+                   plan.get("chart") or E.chart_url(plan["symbol"]),
+                   E.pine_ticket(e, st_, tg, plan.get("tp1"), plan.get("tp2"))))
     out.append(NOTE + " Not financial advice.")
     return out
 

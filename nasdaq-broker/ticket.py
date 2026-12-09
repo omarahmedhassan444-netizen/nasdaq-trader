@@ -461,6 +461,21 @@ def entry_steps(order, cfg):
     return steps
 
 
+def chart_of(order):
+    """The stock's TradingView chart: the plan's link (its exchange known when it was made), else one."""
+    return (order.get("plan") or {}).get("chart") or (E.chart_url(order["symbol"]) if order.get("symbol") else None)
+
+
+def pine_of(order):
+    """"; its Ticket box: 123.45/122.10/126.00/124.20" for a buy with its bracket, else ""."""
+    plan = order.get("plan") or {}
+    entry = _f(plan.get("entry")) or _f(order.get("limit_price"))
+    stop, target = _f(order.get("stop_loss_stop_price")), _f(order.get("take_profit_limit_price"))
+    if str(order.get("side") or "").lower() != "buy" or not (entry and stop and target):
+        return ""
+    return "; its Ticket box: %s" % E.pine_ticket(entry, stop, target, _f(plan.get("tp1")), _f(plan.get("tp2")))
+
+
 def render(order, idx, total, cfg, risk, state, today):
     ready, label, rv = status_of(order, risk, state, today)
     paper = cfg.get("paper", True)
@@ -474,6 +489,9 @@ def render(order, idx, total, cfg, risk, state, today):
     lines.append("  " + label)
     for w in (rv or {}).get("warnings", []):
         lines.append("  note: " + w)
+    if chart_of(order):
+        lines.append("  chart: %s (1-minute candles; with nasdaq-playbook/guide.pine on it you see the guide's "
+                     "windows, opens, levels and gaps%s)" % (chart_of(order), pine_of(order)))
     lines.append("  To enter it yourself:")
     for i, step in enumerate(entry_steps(order, cfg), 1):
         lines.append("    %d. %s" % (i, step))
@@ -491,7 +509,7 @@ def ticket_json(order, idx, cfg, risk, state, today):
             "fingerprint": fingerprint(order), "paper": bool(cfg.get("paper", True)),
             "broker": cfg.get("broker", "your broker"), "manual": True, "steps": entry_steps(order, cfg),
             "ticket": tool_input(order), "why": order.get("why", ""),
-            "bracket": is_bracket(order), "max_loss": loss, "stop": stop}
+            "bracket": is_bracket(order), "max_loss": loss, "stop": stop, "chart": chart_of(order)}
 
 
 # ---------------------------------------------------------------- fills -> portfolio

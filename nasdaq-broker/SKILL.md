@@ -72,6 +72,7 @@ ORDER 1 of 1, PAPER: practice only, do NOT enter it in your broker app
   READY: nasdaq-risk PASS, waiting for your yes
   note: no focus list for today: nasdaq-scanner scan.py inplay picks the one or two stocks to trade (TJR D4, D29)
   note: earnings: no earnings date for NET in trader-us/earnings.json; check that it does not report today (nasdaq-scanner writes the dates)
+  chart: https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1 (1-minute candles; with nasdaq-playbook/guide.pine on it you see the guide's windows, opens, levels and gaps; its Ticket box: 373.36/369.99/385.85/377.57)
   To enter it yourself:
     1. Wait for 16:58 Cairo (09:58 ET): place it then, not before (the 5-minute heads-up). If NET has already come back to 373.36 by then, skip it: never chase.
     2. Check the live price in your broker app first, and never chase: a limit waits for the price to come to it.
@@ -80,8 +81,9 @@ ORDER 1 of 1, PAPER: practice only, do NOT enter it in your broker app
     5. If it has not filled by 17:28 Cairo (10:28 ET), CANCEL it (and its bracket): the setup is over, never chase. nasdaq-alerts warns you 5 minutes before.
     6. TP1 377.57 (the 16:41 Cairo (09:41 ET) swing high): sell 6 of 13 and move the stop-loss of the 7 left up to breakeven 373.36 (ICT Ep14); change the bracket's take-profit to 7 shares.
     7. Halfway to the target (379.60): move the stop-loss up to 370.83, 25% closer; at 75% (382.73) to breakeven 373.36 (ICT Ep41). Skip these once TP1 has put it at breakeven.
-    8. Sell what is left 120 minutes after the fill if it is still open (ICT Ep21: 90 minutes to 2 hours, never more).
-    9. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open (the warning comes 5+ minutes before).
+    8. This model's management: out if lows keep being swept with no expansion and a close pierces the order block 370.87-373.45 (ICT Ep39).
+    9. Sell what is left 120 minutes after the fill if it is still open (ICT Ep21: 90 minutes to 2 hours, never more).
+    10. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open (the warning comes 5+ minutes before).
   Reply "yes" to take this one trade, or "no" to skip it. Nothing is sent anywhere:
   record it as a paper trade.
 ```
@@ -92,7 +94,10 @@ the trade was LATE, and the right answer was to skip it.
 ## Steps
 
 1. `show`. Paste the ticket to the user as printed (its times are Cairo time
-   for that day, New York in brackets: never convert them yourself).
+   for that day, New York in brackets: never convert them yourself). Its
+   `chart:` line opens the stock's 1-minute chart on TradingView, on its own
+   exchange; with `nasdaq-playbook/guide.pine` on the chart, the Ticket box
+   line draws the entry, stop, TP1, TP2 and target on the candles.
 2. Wait for "yes" or "no" for that ticket. Then `approve --index N --reply`
    with the user's words, or `decline --index N`.
 3. After the user acts in the app: `result --index N --status placed`

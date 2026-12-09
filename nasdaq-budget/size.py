@@ -124,7 +124,7 @@ DEFAULTS = {
 EPS = 1e-9
 PLAN_KEYS = ("model", "good_from", "good_until", "tp1", "tp2", "partial_pct", "partial2_pct", "tp1_label",
              "tp2_label", "ladder", "max_hold_min", "grade", "confirm_hm", "bias_size", "bias_notes", "management",
-             "be_at_price", "trail", "exit_15m_bos")
+             "be_at_price", "trail", "exit_15m_bos", "chart")
 
 
 class SizeError(Exception):

@@ -31,6 +31,12 @@ Sources (one attempt per request; a failure is printed as a note, never hidden):
     the last price against yesterday's close, and the pre-market or
     after-hours price when there is one. Real-time (Cboe One).
 
+The day's backdrop comes first (--no-macro leaves it out): the news rules' verdict for today
+(newsday.py: the Red/Orange US releases, the banned days, the blackouts), each released number
+against its forecast (TJR D19's fraction rule: better than forecast = good for USD = stocks down,
+worse = stocks up), and the Federal Reserve's own new statements, speeches and testimony
+(federalreserve.gov RSS, official.py). With --offline only the saved files are read.
+
 Important items get a "!": results, guidance, an offering (new shares: often a
 drop), an FDA decision, an upgrade or downgrade, a deal, an index change, a
 halt, and the 8-K items that move stocks (bankruptcy, delisting notice,
@@ -62,6 +68,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nasdaq-data"))
 import us_data as E  # noqa: E402
+import newsday as N  # noqa: E402
+import official as O  # noqa: E402
 
 KEEP_DAYS = 30
 MOVE_PCT = 3.0  # a stock this far from yesterday's close is flagged as moving
@@ -415,6 +423,39 @@ def render_moves(moves, move_pct=MOVE_PCT):
     return out
 
 
+def macro(now, hours=48, offline=False, cfg=None):
+    """The day's backdrop: the news rules' verdict (newsday.py), the numbers released today against their forecasts
+    and the Fed's new statements, speeches and testimony (official.py). -> (lines, data for --json)"""
+    utc = naive(now)
+    day = E.to_et(utc).date()
+    notes = []
+    if not offline:
+        notes += N.ensure(day, utc)[:2]
+        err = O.refresh_actuals(day, utc)[1]
+        if err:
+            notes.append(err)
+    doc = N.load()
+    v = N.verdict(day, doc, cfg or {})
+    out = ["The day (news rules): " + ln.strip() if k == 0 else ln for k, ln in enumerate(N.lines(v, day))]
+    pt = N.pine_times(v)
+    if pt:
+        out.append("On the chart: paste %s into nasdaq-playbook/guide.pine's News times box (the blackouts drawn on "
+                   "the candles)." % pt)
+    off = O._read(O.OFFICIAL)
+    since = (utc - _dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fed = [h for h in off.get("headlines") or [] if h.get("utc", "") >= since]
+    if fed:
+        out.append("The Fed, new in the last %g hours (federalreserve.gov):" % hours)
+        for h in fed[:8]:
+            t = _dt.datetime.strptime(h["utc"], "%Y-%m-%dT%H:%M:%SZ")
+            out.append("  %s  [%s] %s  %s" % (E.cairo_stamp(t), h.get("category", ""), h["title"], h.get("link", "")))
+    out += ["note: %s" % n for n in notes]
+    data = {"trade": v["trade"], "size": v["size"], "reasons": v["reasons"], "cautions": v["cautions"],
+            "blackouts": v["blackouts"], "events": v["events"], "readings": v["readings"], "pine_news": pt,
+            "fraction": {k: v["fraction"][k] for k in ("usd", "stocks", "short")}, "fed": fed[:8], "notes": notes}
+    return out, data
+
+
 def render(items, errors, now, moves=None, move_pct=MOVE_PCT):
     out = render_moves(moves or [], move_pct)
     if out:
@@ -468,6 +509,7 @@ def main(argv=None):
     ap.add_argument("--now", help='time, for reproducible runs: "2026-12-08 09:00" (New York), "... 16:00 Cairo" or ...Z')
     ap.add_argument("--dry-run", action="store_true", help="do not update the state file")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-macro", action="store_true", help="leave out the day's news rules and the Fed")
     args = ap.parse_args(argv)
 
     try:
@@ -501,6 +543,7 @@ def main(argv=None):
     items = collect(fetcher, watch, sec=not args.no_sec, all_forms=args.all_forms, errors=errors)
     items = dedupe(tag(items, watch))
     shown = select(items, state, now, hours=args.hours, show_all=args.all)
+    back, back_data = ([], None) if args.no_macro else macro(now, args.hours, bool(args.offline), cfg)
     if args.json:
         mv = []
         for m in moves:
@@ -511,8 +554,10 @@ def main(argv=None):
                                      if m["extended"].get("time") else None)
             mv.append(d)
         print(json.dumps({"checked": now.isoformat(), "moves": mv, "items": _json_ready(shown),
-                          "notes": errors}, indent=2, ensure_ascii=False))
+                          "notes": errors, "day": back_data}, indent=2, ensure_ascii=False))
     else:
+        if back:
+            sys.stdout.write("\n".join(back) + "\n\n")
         sys.stdout.write(render(shown, errors, now, moves, args.move_pct))
     if not args.dry_run:
         remember(items, state, now)
