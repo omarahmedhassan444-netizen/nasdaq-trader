@@ -64,7 +64,9 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      Powell trail behind displacement; TJR out on an opposing 15m break of structure; breakeven or
      cancel on poor index correlation), the premise broken, the stop, the target, the 2-hour limit,
      flat by. Late data (DATA LATE) and no data for
-     10 minutes (NO CONNECTION) are pushed to your phone;
+     10 minutes (NO CONNECTION) are pushed to your phone. When most of the market could not be read before
+     the open (no internet, or the computer asleep), it tries again every 2 minutes until GET READY, and
+     at the pick for up to 20 minutes more if the computer only woke after it;
   8. after the close plays every setup out (taken, skipped or on a study day) into
      trader-us/journal-models.json (journal.py: per-model records, the edge gates, the weekly
      review) and pushes the day's summary.
@@ -336,6 +338,24 @@ class Ticket(object):
         return (self.res or {}).get("status")
 
 
+def outage(failed, symbols):
+    """True when most of the market could not be read: no internet (or the computer asleep), not a few
+    tickers TradingView does not know."""
+    return len(failed) > max(20, len(symbols) // 2)
+
+
+def reread(intraday, daily, failed, offline=None):
+    """Read again the stocks whose history failed, into intraday, daily and failed. -> how many came back"""
+    if not failed:
+        return 0
+    i2, d2, f2 = P.history(sorted(failed), P.SESSIONS, offline)
+    intraday.update(i2)
+    daily.update(d2)
+    failed.clear()
+    failed.update(f2)
+    return len(i2)
+
+
 def skey(s):
     k = "%s|%s|%s" % (s["symbol"], s["model"], s["confirm_hm"])
     return k + "|short" if s.get("side") == "short" else k
@@ -571,6 +591,19 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
 
         # 3. GET READY, 5 minutes before the stocks in play
         heads_up = max(clock.now(), E.et_to_utc(picks_et) - datetime.timedelta(minutes=LEAD_MIN))
+        if live and outage(failed, symbols):
+            msg = ("%d of %d stocks could not be read (no internet, or the computer was asleep): trying again every "
+                   "2 minutes until %s." % (len(failed), len(symbols), at(heads_up)))
+            say("%s  NO CONNECTION  %s" % (stamp(clock.now()), msg))
+            notify("NASDAQ NO CONNECTION", msg, False)
+            while outage(failed, symbols) and clock.now() + datetime.timedelta(minutes=2) < heads_up:
+                clock.sleep(120)
+                if reread(intraday, daily, failed):
+                    say("%s  read again: %d of %d stocks now." % (stamp(clock.now()), len(intraday), len(symbols)))
+            if not (mkt or {}).get("indexes") and not outage(failed, symbols):
+                mkt, notes = S.market_context(day, cfg, live)
+                for ln in S.market_lines(mkt):
+                    say("Market: " + ln)
         clock.until(heads_up)
         msg = ("At %s the stocks in play are picked and the models start watching them. %s" % (
             at(E.et_to_utc(picks_et)), "Study day: watch and learn, no tickets." if study else
@@ -584,6 +617,25 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         # 4. the stocks in play and today's focus
         clock.until(E.et_to_utc(picks_et) + datetime.timedelta(seconds=SETTLE))
         now = clock.now()
+        if live and outage(failed, symbols):
+            # the computer woke (or the internet came back) after the pre-open retries: read the market now,
+            # every 2 minutes for up to 20 (the models' windows run to 11:00 ET: a late pick still has its setups)
+            say("%s  %d of %d stocks were not read before the open: reading them again (every 2 minutes, for up to "
+                "20)..." % (stamp(now), len(failed), len(symbols)))
+            give_up = now + datetime.timedelta(minutes=20)
+            while True:
+                reread(intraday, daily, failed)
+                if not outage(failed, symbols) or clock.now() >= give_up:
+                    break
+                clock.sleep(120)
+            say("%s  read %d of %d.%s" % (stamp(clock.now()), len(intraday), len(symbols),
+                                          " Still no connection: the models watch what was read." if
+                                          outage(failed, symbols) else ""))
+            if not (mkt or {}).get("indexes"):
+                mkt, notes = S.market_context(day, cfg, live)
+                for ln in S.market_lines(mkt):
+                    say("Market: " + ln)
+            now = clock.now()
         if live:
             n_today = int((E.to_et(now) - open_et).total_seconds() // 300) + 2
             say("%s  reading today's bars for %d stocks..." % (stamp(now), len(intraday)))

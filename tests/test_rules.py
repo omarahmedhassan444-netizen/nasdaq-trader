@@ -454,5 +454,26 @@ class Shorts(unittest.TestCase):
         self.assertFalse(D_.short_ticket({"entry": 101.66, "stop": 101.0}, {}, 50.0)[0])
 
 
+class Connection(unittest.TestCase):
+    """day.py: a market that could not be read before the open (no internet, the computer asleep) is read again."""
+
+    def test_an_outage_is_most_of_the_market(self):
+        D_ = load("nasdaq-data", "day")
+        syms = ["S%d" % k for k in range(100)]
+        self.assertTrue(D_.outage(dict((s, "x") for s in syms[:60]), syms))
+        self.assertFalse(D_.outage(dict((s, "x") for s in syms[:5]), syms))    # a few unknown tickers
+        self.assertFalse(D_.outage({}, syms))
+
+    def test_the_failed_stocks_are_read_again(self):
+        D_ = load("nasdaq-data", "day")
+        intraday, daily = {"A": [1]}, {"A": [1]}
+        failed = {"B": "no internet", "C": "no internet"}
+        with mock.patch.object(D_.P, "history", return_value=({"B": [2]}, {"B": [2]}, {"C": "no internet"})) as h:
+            self.assertEqual(D_.reread(intraday, daily, failed), 1)
+            self.assertEqual(h.call_args[0][0], ["B", "C"])
+        self.assertEqual((sorted(intraday), sorted(daily), failed), (["A", "B"], ["A", "B"], {"C": "no internet"}))
+        self.assertEqual(D_.reread(intraday, daily, {}), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
