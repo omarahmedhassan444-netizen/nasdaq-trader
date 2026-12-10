@@ -134,9 +134,9 @@ does, in order:
    resting limit is cancelled before the blackout starts. Besides Forex
    Factory it reads the official calendars themselves: the Federal Reserve
    (FOMC meetings, minutes, the Chair's speeches and testimony, its bank
-   holidays), the BEA (GDP, PCE) and the Census Bureau (retail sales,
-   durable goods, housing), so a date Forex Factory does not cover yet is
-   still checked. As each number comes out it is read against its forecast
+   holidays), the BEA (GDP, PCE), the Census Bureau (retail sales,
+   durable goods, housing) and the BLS (CPI, PPI, the jobs report, JOLTS),
+   so a date Forex Factory does not cover yet is still checked. As each number comes out it is read against its forecast
    (TJR D19's fraction rule: worse than forecast is bad for the dollar and
    good for stocks): bad for the dollar is a confluence for a long, good for
    it is noted against the long (`"news_fraction": "strict"` makes it a
@@ -403,7 +403,7 @@ Offline, on real files from 2026-12-07 and 2026-12-08: the 1-minute,
 5-minute bars, MGNI's SEC filings and Form 4/144 documents, headlines and
 CareDx's fundamentals; excerpts of the Federal Reserve's, the BEA's and the
 Census Bureau's calendars and of TradingView's released numbers from
-2026-12-09. The Cairo and New York clock rules are checked against the time
+2026-12-09, and of the BLS's release schedules from 2026-12-10. The Cairo and New York clock rules are checked against the time
 zone database for every half hour from 2015 to 2030, and `guide.pine`'s
 windows, waits and thresholds against the models' own settings.
 
@@ -440,7 +440,7 @@ nasdaq-trader/
   nasdaq-data/                 us_data.py, pool.py, day.py, update.py, make_skill.py (the Claude app skill),
                                ict.py (price action), bias.py (the daily bias), models.py (the four models),
                                stock.py (one stock's day), newsday.py (news days), official.py (the Fed's,
-                               the BEA's and the Census Bureau's calendars, the released numbers), journal.py
+                               the BEA's, the Census Bureau's and the BLS's calendars, the released numbers), journal.py
                                (the setup journal, the ladder, the gates), modeltest.py (the backtest),
                                rule.py (the stocks in play), calendar.json, econ.json
   nasdaq-journal/              tradelog.py: your closed trades in trader-us/journal.csv

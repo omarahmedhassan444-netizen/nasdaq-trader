@@ -24,15 +24,20 @@ def read(name):
 
 def fake_http(fail=(), pages=None):
     """The official sources from the fixtures; a URL containing any of `fail` answers HTTP 503."""
+    mine = pages is None
     pages = pages or {"fomccalendars": read("fomc.htm"), "calendar.json": read("fedcal.json"),
                       "press_monetary": read("press_monetary.xml"), "testimony": read("testimony.xml"),
                       "speeches": read("testimony.xml"), "online-calendar": read("bea.ics"),
                       "calendar-listview-2026": read("census_2026.htm"), "calendar-listview.html":
-                      read("census_2027.htm"), "economic-calendar": read("tv.json")}
+                      read("census_2027.htm"), "economic-calendar": read("tv.json"), "bls.ics": read("bls.ics")}
+    if mine:
+        for p in ("cpi", "empsit", "ppi", "jolts", "eci"):
+            pages.setdefault("news_release/%s.htm" % p, read("bls_%s.htm" % p))
     calls = []
 
     def http(url, host=None, headers=None):
         calls.append(url)
+        http.headers[url] = dict(headers or {})
         for f in fail:
             if f in url:
                 raise E.USDataError("%s answered HTTP 503" % host)
@@ -41,6 +46,7 @@ def fake_http(fail=(), pages=None):
                 return v
         raise E.USDataError("%s answered HTTP 404" % host)
     http.calls = calls
+    http.headers = {}
     return http
 
 
@@ -212,6 +218,53 @@ class Numbers(unittest.TestCase):
         self.assertEqual([e["impact"] for e in ev if "Auction" in e["title"]], ["low", "low"])
 
 
+class Bls(unittest.TestCase):
+    def test_each_release_schedule_page(self):
+        ev = O.parse_bls_page(read("bls_cpi.htm"))
+        by = dict((e["date"], e) for e in ev)
+        self.assertEqual(by["2026-12-10"]["time"], "08:30")
+        self.assertEqual(by["2026-12-10"]["impact"], "high")
+        self.assertEqual(by["2026-12-10"]["title"], "CPI (the Consumer Price Index), November 2026")
+        self.assertIn("2027-12-10", by)                                    # next year's dates are on the page
+        self.assertEqual(N.classify(by["2026-12-10"]["title"]), "CPI")
+        nfp = O.parse_bls_page(read("bls_empsit.htm"))
+        self.assertEqual(N.classify(nfp[0]["title"]), "NFP")
+        self.assertIn("2027-01-08", [e["date"] for e in nfp])
+        self.assertEqual(N.classify(O.parse_bls_page(read("bls_ppi.htm"))[0]["title"]), "PPI")
+        jolts = O.parse_bls_page(read("bls_jolts.htm"))
+        self.assertEqual((jolts[0]["time"], jolts[0]["impact"], N.classify(jolts[0]["title"])),
+                         ("10:00", "medium", "other"))
+        with self.assertRaises(O.OfficialError):
+            O.parse_bls_page("<html><h2>Schedule of Releases for the Employment Situation of Veterans</h2></html>")
+
+    def test_the_calendar_file(self):
+        ev = O.parse_bls_ics(read("bls.ics"))
+        titles = set(e["title"] for e in ev)
+        self.assertIn("CPI (the Consumer Price Index)", titles)
+        self.assertIn("Import and export prices", titles)
+        # the state, metro and annual releases are not the national numbers
+        self.assertFalse(any("State" in t or "Metropolitan" in t or "Real Earnings" in t for t in titles))
+        cpi = [e for e in ev if e["date"] == "2026-12-10" and e["title"].startswith("CPI")]
+        self.assertEqual(cpi[0]["time"], "08:30")                          # TZID=US-Eastern: New York time
+        self.assertEqual(O.bls_release("State Job Openings and Labor Turnover"), None)
+
+    def test_the_bls_is_asked_with_a_name(self):
+        http = fake_http()
+        got, errs = O.fetch(NOW, http, only=("bls",))
+        self.assertEqual(errs, [])
+        asked = [h for u, h in http.headers.items() if "bls.gov" in u]
+        self.assertEqual(len(asked), 6)                                    # five schedules and the calendar file
+        self.assertTrue(all(h["User-Agent"] == E.sec_user_agent({}) for h in asked))
+        self.assertEqual(O.bls_headers({"sec_user_agent": "Jo Trader jo@example.com"})["User-Agent"],
+                         "Jo Trader jo@example.com")
+        cpi = [e for e in got["bls"] if e["date"] == "2026-12-10" and e["title"].startswith("CPI")]
+        self.assertEqual(len(cpi), 1)                                      # the page's copy and the file's: one
+        self.assertIn("November 2026", cpi[0]["title"])
+        # one page that cannot be read leaves the rest
+        got, errs = O.fetch(NOW, fake_http(fail=("jolts",)), only=("bls",))
+        self.assertTrue(got["bls"] and len(errs) == 1 and "jolts" in errs[0])
+
+
 class Store(unittest.TestCase):
     def test_refresh_reads_every_source_and_keeps_a_last_copy(self):
         path = os.path.join(workdir(), "official.json")
@@ -224,6 +277,7 @@ class Store(unittest.TestCase):
         self.assertIn("Summary of Economic Projections", dec[0]["title"])   # the page's copy wins
         self.assertTrue(any(e["source"] == "census" and e["date"] == "2026-12-16" for e in doc["events"]))
         self.assertTrue(any(e["date"] == "2027-01-15" for e in doc["events"]))   # this year's and next year's pages
+        self.assertTrue(any(e["source"] == "bls" and e["date"] == "2027-01-13" for e in doc["events"]))
         self.assertEqual(doc["headlines"][0]["utc"][:10], "2026-11-30")
         # the BEA cannot be read: its last copy stays, marked
         doc2, errs = O.refresh(path, NOW + datetime.timedelta(days=1), fake_http(fail=("bea.gov",)))
@@ -291,7 +345,7 @@ class NewsRules(unittest.TestCase):
         self.assertTrue(any(t.startswith("Personal Income and Outlays") for t in titles))   # Red, 08:30
         self.assertTrue(any(t.startswith("Durable goods orders") for t in titles))          # Orange, 08:30 too
         self.assertEqual(v["blackouts"][0][:2], ("09:55", "10:30"))                          # new home sales 10:00
-        self.assertIn("the official Fed, BEA and Census calendars", " ".join(v["cautions"]))
+        self.assertIn("the official Fed, BEA, Census and BLS calendars", " ".join(v["cautions"]))
         self.assertIn("the Census Bureau", "\n".join(N.lines(v)))
         # the strategy meeting is no FOMC day; next year's decision days are
         self.assertTrue(N.verdict(datetime.date(2027, 10, 27), doc)["trade"])

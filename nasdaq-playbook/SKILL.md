@@ -89,7 +89,7 @@ setting in `models_settings`.
 - Other Red/Orange releases: no new entry from 5 minutes before to 30 after,
   at half size. Yellow is ignored; Gray is shown with no rule of its own.
 - The calendar is Forex Factory's (or TradingView's) and the official ones:
-  the Fed's FOMC page and calendar, the BEA and the Census Bureau
+  the Fed's FOMC page and calendar, the BEA, the Census Bureau and the BLS
   (`nasdaq-data/official.py`). After a release the tool reads the number
   against its forecast: TJR's fraction rule (D19).
 - US bank holidays with the market open: no trading. The day before a

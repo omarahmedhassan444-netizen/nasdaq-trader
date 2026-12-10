@@ -175,11 +175,13 @@ read again after 20 hours): the Fed's FOMC page (every decision day, this year
 and next, the projections meetings, a strategy meeting with no decision), the
 Fed's calendar feed (the press conference, the minutes, the Chair's speeches
 and testimony as Red; the Chair's name read from the Fed, never assumed), the
-Fed's RSS (its new statements), the BEA (GDP, PCE) and the Census Bureau
-(retail sales, durable goods, housing). The BLS refuses automated readers, so
-CPI, PPI and the jobs report come from Forex Factory, TradingView and
-`econ.json`. Inside the live calendar's weeks its colour wins: an official
-date only adds what it is missing. The user's own fills go in with
+Fed's RSS (its new statements), the BEA (GDP, PCE), the Census Bureau
+(retail sales, durable goods, housing) and the BLS (CPI, PPI and the jobs
+report as Red, JOLTS and the Employment Cost Index as Orange: each release's
+own schedule page, this year and next, and its calendar file; the BLS only
+answers readers that name themselves, so the tool sends the name it sends the
+SEC). Inside the live calendar's weeks its colour wins: an official date only
+adds what it is missing. The user's own fills go in with
 `/nasdaq-journal` (`nasdaq-journal/tradelog.py log`): they become their
 setup's result, so the ladder, the caps and the gates count what they did.
 

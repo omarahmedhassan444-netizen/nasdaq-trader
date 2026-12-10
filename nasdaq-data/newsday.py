@@ -10,7 +10,7 @@ The calendar: Red (high) and Orange (medium) US events only; Yellow (low) is ign
 Ep40; TJR D19: uncheck Yellow, keep Red, Orange and Gray). Live from Forex Factory's weekly file,
 else TradingView's economic calendar, kept in trader-us/econ.json; the four banned releases are
 also shipped in nasdaq-data/econ.json (checked against the Fed and the BLS) so a day is never judged
-without them. The official calendars (official.py: the Federal Reserve, the BEA, the Census Bureau)
+without them. The official calendars (official.py: the Federal Reserve, the BEA, the Census Bureau, the BLS)
 fill what the live calendar is missing and every day past its two weeks; a Gray (non-economic) event
 is shown, with no rule of its own; the Fed's holidays with the stock market open are bank holidays.
 Each released number against its forecast (TradingView) gives TJR D19's fraction rule: good for USD
@@ -483,7 +483,7 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
         read = [k for k, x in (cal_doc.get("official") or {}).items() if x.get("ok") and k != "actuals"]
         v["cautions"].append("the live calendar does not cover this day: only the shipped CPI/PPI/NFP/FOMC dates%s "
                              "were checked. Look at Forex Factory (Red and Orange, USD) before you trade." % (
-                                 " and the official Fed, BEA and Census calendars" if read else ""))
+                                 " and the official Fed, BEA, Census and BLS calendars" if read else ""))
         if v["trade"]:
             half("unchecked calendar: half size")
     v["size"] = max(float(cfg["min_size"]), round(v["size"], 3)) if v["trade"] else 0.0
@@ -612,7 +612,7 @@ def main(argv=None):
         days = [mon + datetime.timedelta(days=k) for k in range(5)]
     else:
         days = [today]
-    print("Calendar: %s; the official Fed, BEA and Census calendars %s. Times in Cairo with New York in "
+    print("Calendar: %s; the official Fed, BEA, Census and BLS calendars %s. Times in Cairo with New York in "
           "brackets." % (("%s, read %s" % (doc["source"], doc.get("fetched"))) if doc.get("source") else
                          "the shipped CPI/PPI/NFP/FOMC dates only (no live calendar)",
                          "read" if any(x.get("ok") for x in (doc.get("official") or {}).values()) else "not read"))

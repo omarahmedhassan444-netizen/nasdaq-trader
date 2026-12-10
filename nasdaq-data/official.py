@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The official sources behind the news rules: the Federal Reserve's, the BEA's and the Census Bureau's own
-release calendars, the Fed's latest statements, and each released number against its forecast (TJR D19's
+"""The official sources behind the news rules: the Federal Reserve's, the BEA's, the Census Bureau's and the BLS's
+own release calendars, the Fed's latest statements, and each released number against its forecast (TJR D19's
 fraction rule).
 
     python3 nasdaq-data/official.py                  # the next official releases (reads the sources first)
@@ -25,12 +25,15 @@ Where each piece comes from (each source is read on its own; one that cannot be 
     Personal Income and Outlays (the PCE inflation data, Red); the trade balance (Yellow).
   - census.gov, the economic indicator calendar: retail sales (Red); durable goods, housing starts and building
     permits, new home sales (Orange); construction spending, trade, factory orders, inventories (Yellow).
+  - bls.gov, the release schedule of each market-moving release (this year's and next year's dates) and its
+    calendar file: CPI, PPI and the jobs report (Red: the guide bans trading them), JOLTS and the Employment Cost
+    Index (Orange), import prices and productivity (Yellow). The BLS turns away readers that do not name
+    themselves: the tool sends the same name it sends the SEC ("sec_user_agent" in your config, else a generic
+    one).
   - TradingView's economic calendar: each released number against its forecast. TJR D19's fraction rule: the
     SPX500 is the quote side against the dollar, so a number better than forecast is good for USD = stocks
     down, and worse is bad for USD = stocks up (an unemployment rate or jobless claims under the forecast is
     the better number). Price action still overrides the headline: wait 15-30 minutes.
-The BLS (CPI, PPI, the jobs report) refuses automated readers (HTTP 403): those dates come from Forex Factory,
-TradingView and the shipped nasdaq-data/econ.json.
 
 newsday.py merges these dates into the news rules: where Forex Factory's two weeks do not reach, and inside
 them only what Forex Factory is missing (an FOMC decision, the Chair, a release at a minute it lists nothing).
@@ -60,11 +63,14 @@ FED_RSS = (("Monetary Policy", "https://www.federalreserve.gov/feeds/press_monet
 BEA_URL = "https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics"
 CENSUS_URL = "https://www.census.gov/economic-indicators/calendar-listview.html"
 CENSUS_YEAR_URL = "https://www.census.gov/economic-indicators/calendar-listview-%d.html"
+BLS_HOST = "www.bls.gov"
+BLS_ICS = "https://www.bls.gov/schedule/news_release/bls.ics"
+BLS_PAGE = "https://www.bls.gov/schedule/news_release/%s.htm"
 TV_HOST = "economic-calendar.tradingview.com"
 TV_URL = "https://economic-calendar.tradingview.com/events?from=%s&to=%s&countries=US"
 PAGE = {"Accept": "text/html,application/xhtml+xml,application/xml,text/calendar,*/*;q=0.8", "Origin": None}
-SOURCES = ("fomc", "fedcal", "fedrss", "bea", "census")
-WHO = {"fed": "the Federal Reserve", "bea": "the BEA", "census": "the Census Bureau"}
+SOURCES = ("fomc", "fedcal", "fedrss", "bea", "census", "bls")
+WHO = {"fed": "the Federal Reserve", "bea": "the BEA", "census": "the Census Bureau", "bls": "the BLS"}
 MAX_AGE_H = 20            # the release calendars are read again after this many hours
 KEEP_DAYS = 7             # the days before today kept in official.json (FOMC days: KEEP_FOMC)
 KEEP_FOMC = 400           # bias.py leaves the FOMC whipsaw out of the daily range (ICT Ep40): a year of them
@@ -358,7 +364,7 @@ def fed_red(h, chair=None):
     return bool(chair) and cat in ("Speech", "Testimony") and who == str(chair).split()[-1].lower()
 
 
-# ---------------------------------------------------------------- the BEA and the Census Bureau
+# ---------------------------------------------------------------- the BEA, the Census Bureau and the BLS
 
 def bea_release(title):
     """A BEA release title -> (impact, the title the rules show) or None for a release that does not move markets."""
@@ -378,11 +384,12 @@ def bea_release(title):
     return None
 
 
-def parse_bea_ics(text):
-    """The BEA's release calendar (iCalendar, UTC times) -> the events of the releases that move markets."""
+def parse_ics(text, release, source, who):
+    """An agency's release calendar (iCalendar: UTC, TZID or floating New York times) -> the events whose title
+    `release(title)` rates: (impact, the title the rules show)."""
     t = str(text).replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "")
     if "BEGIN:VCALENDAR" not in t:
-        raise OfficialError("the BEA's calendar is not an iCalendar file")
+        raise OfficialError("%s calendar is not an iCalendar file" % who)
     out = []
     for blk in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", t, re.S):
         sm = re.search(r"^SUMMARY[^:\n]*:(.*)$", blk, re.M)
@@ -390,7 +397,7 @@ def parse_bea_ics(text):
         if not (sm and dm):
             continue
         title = sm.group(1).replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").strip()
-        rel = bea_release(title)
+        rel = release(title)
         if not rel:
             continue
         day = datetime.datetime.strptime(dm.group(2), "%Y%m%d")
@@ -398,10 +405,15 @@ def parse_bea_ics(text):
             hh = dm.group(3)
             local = day.replace(hour=int(hh[:2]), minute=int(hh[2:4]))
             et = U.to_et(local) if dm.group(4) == "Z" else local      # TZID=America/New_York or floating
-            out.append(_event(et.date(), et.strftime("%H:%M"), rel[1], rel[0], "bea"))
+            out.append(_event(et.date(), et.strftime("%H:%M"), rel[1], rel[0], source))
         else:
-            out.append(_event(day.date(), None, rel[1], rel[0], "bea"))
+            out.append(_event(day.date(), None, rel[1], rel[0], source))
     return _dedupe(out)
+
+
+def parse_bea_ics(text):
+    """The BEA's release calendar (iCalendar, UTC times) -> the events of the releases that move markets."""
+    return parse_ics(text, bea_release, "bea", "the BEA's")
 
 
 CENSUS = (("advance monthly sales for retail", "high", "Retail sales (Advance Monthly Sales for Retail and Food "
@@ -451,6 +463,70 @@ def parse_census(text):
     if not out and not year:
         raise OfficialError("the Census Bureau's calendar has no release table")
     return _dedupe(out), int(year.group(1)) if year else None
+
+
+# the BLS's releases that move the index (Forex Factory's colours); the page name of each release's schedule
+BLS = (("consumer price index", "cpi", "high", "CPI (the Consumer Price Index)"),
+       ("employment situation", "empsit", "high", "Non-Farm Payrolls and the unemployment rate (the jobs report)"),
+       ("producer price index", "ppi", "high", "PPI (the Producer Price Index)"),
+       ("job openings and labor turnover survey", "jolts", "medium", "JOLTS job openings (the Job Openings and "
+                                                                     "Labor Turnover Survey)"),
+       ("employment cost index", "eci", "medium", "Employment Cost Index"),
+       ("u.s. import and export price indexes", None, "low", "Import and export prices"),
+       ("productivity and costs", None, "low", "Productivity and unit labor costs"))
+BLS_PAGES = tuple(b[1] for b in BLS if b[1])
+
+
+def bls_release(title):
+    """A BLS release title -> (impact, the title the rules show), or None (the state, metro, veterans' and
+    industry versions of a release are not the national number)."""
+    t = " ".join(str(title or "").lower().split())
+    for name, _page, impact, label in BLS:
+        if t == name:
+            return impact, label
+    return None
+
+
+def parse_bls_ics(text):
+    """The BLS's calendar file (TZID=US-Eastern times) -> the events of the releases that move markets."""
+    return parse_ics(text, bls_release, "bls", "the BLS's")
+
+
+def parse_bls_page(text):
+    """A BLS release schedule page ("Schedule of Releases for the Consumer Price Index": reference month, release
+    date, release time) -> its events, each titled with its reference month."""
+    t = str(text)
+    hm = re.search(r"Schedule of Releases for the\s+([^<]+)</h2>", t)
+    if not hm:
+        raise OfficialError("the BLS page has no release schedule")
+    rel = bls_release(_text(hm.group(1)))
+    if not rel:
+        raise OfficialError("the BLS schedule of %s is not a release the rules read" % _text(hm.group(1)))
+    out = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", t, re.S):
+        cells = [_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) < 3:
+            continue
+        dm = re.match(r"([A-Za-z]+)\.?\s+(\d{1,2}),\s*(\d{4})$", cells[1])
+        mon = _month(dm.group(1)) if dm else None
+        hhmm = _clock(cells[2])
+        if not (dm and mon):
+            continue
+        day = datetime.date(int(dm.group(3)), mon, int(dm.group(2)))
+        out.append(_event(day, hhmm, "%s, %s" % (rel[1], cells[0]) if cells[0] else rel[1], rel[0], "bls"))
+    if not out:
+        raise OfficialError("the BLS schedule of %s lists no dates" % _text(hm.group(1)))
+    return out
+
+
+def bls_headers(cfg=None):
+    """The BLS answers readers that name themselves (HTTP 403 otherwise): the name the tool gives the SEC."""
+    if cfg is None:
+        try:
+            cfg = U.read_config()[0]
+        except Exception:                  # an unreadable config still gets the generic name
+            cfg = {}
+    return dict(PAGE, **{"User-Agent": U.sec_user_agent(cfg), "Accept-Encoding": None})
 
 
 # ---------------------------------------------------------------- the released numbers (TJR D19's fraction rule)
@@ -591,8 +667,8 @@ def fraction_line(fr):
 
 # ---------------------------------------------------------------- reading the sources
 
-def _get(http, url, host, page=True):
-    return http(url, host=host, headers=PAGE) if page else http(url, host=host)
+def _get(http, url, host, page=True, headers=None):
+    return http(url, host=host, headers=headers or PAGE) if page else http(url, host=host)
 
 
 def fetch(now_utc=None, http=None, only=None):
@@ -636,6 +712,25 @@ def fetch(now_utc=None, http=None, only=None):
                     errors.append("the Census Bureau's %d calendar: %s" % (today.year, e))
             return _dedupe(evs)
         attempt("census", "the Census Bureau's calendar", census)
+    if "bls" in want:
+        def bls():
+            hdr, evs, errs = bls_headers(), [], []
+            for page in BLS_PAGES:          # each release's own schedule: this year's and next year's dates
+                try:
+                    evs += parse_bls_page(_get(http, BLS_PAGE % page, BLS_HOST, headers=hdr))
+                except Exception as e:      # one page that cannot be read (or parsed) leaves the others
+                    errs.append("%s: %s" % (page, e))
+            try:                            # the calendar file: every release of the coming months
+                evs += parse_bls_ics(_get(http, BLS_ICS, BLS_HOST, headers=hdr))
+            except Exception as e:
+                errs.append("bls.ics: %s" % e)
+            if not evs:
+                raise OfficialError("; ".join(errs) or "nothing listed")
+            if errs:
+                errors.append("the BLS's release schedules (partly read): %s" % "; ".join(errs))
+            # a page's copy (it names the reference month) wins over the calendar file's copy of the release
+            return _dedupe(evs, prefer=lambda e: "," in e["title"])
+        attempt("bls", "the BLS's release schedules", bls)
     return got, errors
 
 
@@ -674,6 +769,8 @@ def refresh(path=OFFICIAL, now_utc=None, http=None, only=None):
         by_src["bea"] = [dict(e, **{"from": "bea"}) for e in got["bea"]]
     if "census" in got:
         by_src["census"] = [dict(e, **{"from": "census"}) for e in got["census"]]
+    if "bls" in got:
+        by_src["bls"] = [dict(e, **{"from": "bls"}) for e in got["bls"]]
     keep_from = (today - datetime.timedelta(days=KEEP_DAYS)).isoformat()
     events = []
     for name, evs in by_src.items():
@@ -687,7 +784,8 @@ def refresh(path=OFFICIAL, now_utc=None, http=None, only=None):
         stamp = doc.get("fetched") or ""
     doc.update({"created_by": "nasdaq-data official.py", "fetched": stamp, "sources": srcs, "chair": chair,
                 "meetings": meetings, "events": events,
-                "note": "Official US release dates, New York time: the Federal Reserve, the BEA, the Census Bureau. "
+                "note": "Official US release dates, New York time: the Federal Reserve, the BEA, the Census Bureau, "
+                        "the BLS. "
                         "impact: high = Red, medium = Orange, low = Yellow."})
     if "fedrss" in got:
         doc["headlines"] = got["fedrss"][:30]
@@ -697,7 +795,8 @@ def refresh(path=OFFICIAL, now_utc=None, http=None, only=None):
 
 def _what(name):
     return {"fomc": "the Fed's FOMC calendar", "fedcal": "the Fed's calendar feed", "fedrss": "the Fed's RSS feeds",
-            "bea": "the BEA's release calendar", "census": "the Census Bureau's"}.get(name, name)
+            "bea": "the BEA's release calendar", "census": "the Census Bureau's",
+            "bls": "the BLS's release schedules"}.get(name, name)
 
 
 def ensure(now_utc=None, path=OFFICIAL, http=None, max_age_h=MAX_AGE_H):
