@@ -8,6 +8,7 @@ day.py (nasdaq-data/pool.py), so the stocks you are shown are the stocks the mod
     python3 scan.py inplay --offline tests/fixtures/day1m --now "2026-12-07 09:36"
     python3 scan.py bias NET                    # one stock: its daily bias, pre-open grade and map
     python3 scan.py universe                    # the pool -> trader-us/universe.txt
+    python3 scan.py week                        # the weekend prep: next week's news and expansion
 
 premarket  The pre-market markup (the ICT checklist's steps 6-10, TJR D44), from 15:00 Cairo:
            - the day: the economic calendar's verdict (nasdaq-data/newsday.py): trade or study, the
@@ -29,9 +30,10 @@ inplay     The stocks in play, as day.py picks them at 16:35 Cairo (09:35 ET): e
            The 20 highest over 1.5x (config "watch_n", "watch_min_rvol"), green or red (a red opening
            range is often the raid the models buy: ICT's Judas swing), without earnings today or a halt
            (Nasdaq Trader's halt list). Each is graded on its daily bias at the 09:30 open (TJR D44), and
-           the "focus" (2) best grades (A before B, then the higher RVOL) are today's FOCUS: the only
-           stocks that can get a ticket (TJR D4: cut the watchlist to one or two; D29: the single-chart
-           rule). For each FOCUS stock it prints the map you mark before trading (the ICT checklist's
+           the "focus" (1) best grade (A before B, a clean 1H chart before a choppy one: ICT Ep19's
+           Rattlesnake rule, then the higher RVOL) is today's FOCUS: the only stock that can get a
+           ticket (TJR D29: the single-chart rule; "focus": 2 allows D4's one or two). A muddy 1H chart
+           is skipped. For each FOCUS stock it prints the map you mark before trading (the ICT checklist's
            steps 6-9): yesterday's, last week's and the 3-day highs and lows, the pre-market high, low
            and open, the 08:30 open, the opening gaps, the draws on liquidity, the 3-day profile.
            Writes trader-us/watchlist.json ("focus" and every stock in "hits").
@@ -39,6 +41,12 @@ inplay     The stocks in play, as day.py picks them at 16:35 Cairo (09:35 ET): e
 bias       One stock's daily bias, pre-open grade and map (nasdaq-data/stock.py).
 
 universe   The pool, one SYMBOL|Name a line, most traded (in dollars) first.
+
+week       The weekend prep (ICT's checklist step 3, TJR D43's Sunday routine), for the coming week on a
+           weekend: each day's news verdict; for QQQ and SPY, will the week expand higher or lower (the
+           daily bias and the weekly line chart; never where it closes), the draw (last week's high or low,
+           an untaken weekly high or low, an unfilled new-week opening gap), May's seasonal; and your
+           Sunday routine. Writes trader-us/week.json. day.py prints the same weekly read every morning.
 
 A scan is a list of charts the guide's models watch, never a list of stocks to buy: only a setup of
 the four models (nasdaq-entry: entry.py check) makes a ticket. Bars count only once complete. Every
@@ -67,6 +75,7 @@ import pool as P  # noqa: E402
 import models as M  # noqa: E402
 import newsday as N  # noqa: E402
 import stock as S  # noqa: E402
+import bias as B  # noqa: E402
 
 DEFAULT_UNIVERSE = os.path.join(E.WORK, "universe.txt")
 DEFAULT_WATCHLIST = os.path.join(E.WORK, "watchlist.json")
@@ -346,7 +355,7 @@ def cmd_inplay(a):
     if not hits:
         print("Nothing in play for the models.")
     elif focus_n:
-        print("Focus: %s (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, no "
+        print("Focus: %s (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, no "
               "tickets." % (("%s: the only %s that can get a ticket today" % (
                   ", ".join(focus), "stock" if len(focus) == 1 else "stocks")) if focus else
                             "none: no stock in play has a bullish daily bias without the weekly against it, so no "
@@ -365,6 +374,89 @@ def cmd_inplay(a):
     print("Next: entry.py check %s (the models' setups so far), or day.py runs the whole day. %s Not financial "
           "advice." % (focus[0] if focus else "SYMBOL", NOTE))
     return 0 if hits else 1
+
+
+def coming_monday(now, week=None):
+    """The week the prep is for: --week's Monday; on a Saturday, a Sunday or a Friday after the close, the
+    coming Monday; otherwise this week's Monday."""
+    if week:
+        d = datetime.date.fromisoformat(week)
+        return d - datetime.timedelta(days=d.weekday())
+    local = E.to_et(now)
+    d = local.date()
+    if d.weekday() >= 5 or (d.weekday() == 4 and local.time() >= E.REG_CLOSE):
+        return d + datetime.timedelta(days=7 - d.weekday())
+    return d - datetime.timedelta(days=d.weekday())
+
+
+def cmd_week(a):
+    now = parse_now(a.now)
+    cfg = read_config(a.config)
+    mon = coming_monday(now, a.week)
+    syms = [x.strip().upper() for x in a.symbols.split(",") if x.strip()]
+    daily, failed = {}, {}
+    if a.offline:
+        for sym in syms:
+            p = S.find_file(a.offline, "1d", sym)
+            if p:
+                daily[sym] = S.read_bars(p)[0]
+            else:
+                failed[sym] = "no 1d/ file in %s" % a.offline
+    else:
+        r = E.chart_many(syms, "1d", P.DAILY_BARS + 20)
+        daily = dict((s_, ser["bars"]) for s_, ser in r["ok"].items())
+        failed = dict(r["errors"])
+    doc = N.load(N.LOCAL)
+    out = {"created_by": "nasdaq-scanner scan.py week", "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "week_of": mon.isoformat(), "days": [], "indexes": {}}
+    lines = ["# Weekend prep for the week of %s (%s)" % (mon.strftime("%a %Y-%m-%d"), E.cairo_et(now, date=True)), "",
+             "ICT's checklist step 3 and TJR D43's Sunday routine: the week's news, where the indexes should "
+             "expand (never where they close), the draws, and your mark-up. Every time in Cairo with New York in "
+             "brackets.", "", "## The week's news (TJR D43: skip the CPI, PPI and jobs-report mornings)"]
+    for k in range(5):
+        d = mon + datetime.timedelta(days=k)
+        v = N.verdict(d, doc, cfg)
+        out["days"].append({"date": d.isoformat(), "trade": v["trade"], "size": v["size"], "reasons": v["reasons"]})
+        lines += N.lines(v, d)
+    lines += ["", "## The indexes: will the week expand higher or lower?"]
+    seasonal = None
+    for sym in syms:
+        bars = [b for b in daily.get(sym) or [] if E.et_of_ts(b["t"]).date() < mon]
+        if not bars:
+            continue
+        w = B.week_outlook(bars, mon)
+        out["indexes"][sym] = {"expect": w["expect"], "draw": w["draw"], "week_high": w["week_high"],
+                               "week_low": w["week_low"], "above": w["above"][:4], "below": w["below"][:4],
+                               "why": w["why"]}
+        seasonal = seasonal or w.get("seasonal")
+        lines.append("- " + S.week_line(sym, w))
+        for why in w["why"][:4]:
+            lines.append("  - %s" % why)
+        if w["above"]:
+            lines.append("  - Above: %s." % "; ".join("%s %s" % (E.money(p_), n_) for p_, n_ in w["above"][:3]))
+        if w["below"]:
+            lines.append("  - Below: %s." % "; ".join("%s %s" % (E.money(p_), n_) for p_, n_ in w["below"][:3]))
+    for sym, e in sorted(failed.items()):
+        lines.append("- %s: no daily bars (%s)." % (sym, e))
+    if seasonal:
+        lines.append("- " + seasonal + ".")
+    ex = [o["expect"] for o in out["indexes"].values()]
+    if ex and all(x == "lower" for x in ex):
+        lines.append("- Both indexes are expected to expand lower: long setups go against the week; the models "
+                     "need the daily bias of the stock itself, and a falling market makes most of them skip.")
+    lines += ["", "## Your Sunday routine",
+              "- TJR D43: mark up the monthly, weekly, daily and 4H on the charts you watch; on Monday the "
+              "opening range picks the stocks in play and one FOCUS (TJR D29).",
+              "- The weekend review: timemachine.py review --write (TJR D42), then journal.py rate N (1-10).",
+              "- Rest: come in on Monday rested and calm, never emotionally compromised or sleep-deprived "
+              "(Werlein's routine), and place orders from your computer, never from a phone (ICT Ep27).",
+              "", "Not financial advice."]
+    for ln in lines:
+        print(ln)
+    if not a.no_write:
+        E.write_json(a.out, out)
+        print("Wrote %s." % a.out)
+    return 0 if out["indexes"] else 1
 
 
 def cmd_bias(a):
@@ -440,6 +532,14 @@ def main(argv=None):
     p.add_argument("--now")
     p.add_argument("--offline", metavar="PATH", help="a saved folder (5m/, 1d/, ext/) or one chart file")
     p.add_argument("--config", default=E.CONFIG)
+    p = sub.add_parser("week", help="the weekend prep: next week's news and where the indexes should expand")
+    p.add_argument("--week", help="any day of the week to prepare (YYYY-MM-DD; default: the coming week)")
+    p.add_argument("--symbols", default="QQQ,SPY", help="the indexes to read (default QQQ,SPY)")
+    p.add_argument("--offline", metavar="DIR", help="a folder with 1d/ chart files")
+    p.add_argument("--config", default=E.CONFIG)
+    p.add_argument("--now")
+    p.add_argument("--out", default=os.path.join(E.WORK, "week.json"))
+    p.add_argument("--no-write", action="store_true")
     p = sub.add_parser("universe", help="the pool -> trader-us/universe.txt")
     p.add_argument("--out", default=DEFAULT_UNIVERSE)
     p.add_argument("--limit", type=int, help="the N most traded (default %d)" % P.POOL)
@@ -452,7 +552,8 @@ def main(argv=None):
         ap.print_help()
         return 1
     try:
-        return {"premarket": cmd_premarket, "inplay": cmd_inplay, "bias": cmd_bias, "universe": cmd_universe}[a.cmd](a)
+        return {"premarket": cmd_premarket, "inplay": cmd_inplay, "bias": cmd_bias, "universe": cmd_universe,
+                "week": cmd_week}[a.cmd](a)
     except (ScanError, P.PoolError, R.RuleError, S.StockError, E.USDataError) as e:
         print("scan.py: %s" % e, file=sys.stderr)
         return 1

@@ -608,7 +608,8 @@ def main(argv=None):
             print("give a date: newsday.py day 2026-12-10")
             return 2
     elif a.cmd == "week":
-        mon = today - datetime.timedelta(days=today.weekday())
+        # TJR D43's Sunday routine maps the COMING week: on a Saturday or Sunday that is next week
+        mon = today + datetime.timedelta(days=(7 - today.weekday()) if today.weekday() >= 5 else -today.weekday())
         days = [mon + datetime.timedelta(days=k) for k in range(5)]
     else:
         days = [today]

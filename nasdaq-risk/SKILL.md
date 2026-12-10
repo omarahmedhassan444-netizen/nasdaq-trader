@@ -97,7 +97,7 @@ PASS  #1 buy NET 13 shares, entry
           entry 373.36 (the limit price), stop 369.99, target 385.85: risk 3.37 a share
           max loss $46.50 (limit $50), reward:risk 3.71 (min 1)
           today before this: 0 of 3 trades, $0 of $300 daily loss
-        ~ no focus list for today: nasdaq-scanner scan.py inplay picks the one or two stocks to trade (TJR D4, D29)
+        ~ no focus list for today: nasdaq-scanner scan.py inplay picks the one stock (two at most) to trade (TJR D4, D29)
         ~ earnings: no earnings date for NET in trader-us/earnings.json; check that it does not report today (nasdaq-scanner writes the dates)
 
 1 passed, 0 blocked at Mon 2026-12-07 16:54 Cairo (09:54 ET). Cash after the passed orders: $20,146.32, settled $20,146.32 (paper, cash account).

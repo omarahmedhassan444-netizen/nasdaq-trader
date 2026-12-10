@@ -15,7 +15,7 @@ modeltest.py and day.py, so the stocks you are shown are the stocks the models w
   premarket_grade  a pre-market mover graded on its daily bias (TJR D44)
   in_play_info   a stock in play graded the guide's way: its daily bias, map and
                  pre-open grade (TJR D44)
-  focus          today's FOCUS: the one or two charts that can get a ticket (TJR D4, D29)
+  focus          today's FOCUS: the one chart that can get a ticket (TJR D29; "focus": 2 allows D4's two)
 
 Every failure names the ticker and the reason; a ticker is never dropped silently.
 """
@@ -285,12 +285,19 @@ def premarket_grade(m, daily, day):
 GRADE_ORDER = {"A+": 0, "A": 1, "B": 2}
 
 
+def clean_1h(inf):
+    """True when the stock's 1H chart is clean (bias.chop): ICT Ep19's Rattlesnake rule picks the clean chart."""
+    ch = (((inf.get("map") or {}).get("htf") or {}).get("1H") or {}).get("chop")
+    return bool(ch and ch["clean"])
+
+
 def focus(watch, info, n):
-    """Today's FOCUS (TJR D4: cut the watchlist to one or two; D29: the single-chart rule): the n best of
-    the stocks in play by pre-open grade (A before B; "skip" never), then by opening-range RVOL (the order
-    of `watch`). n = 0: every stock in play. -> [symbols], best first."""
+    """Today's FOCUS (TJR D29: the single-chart rule; D4: one or two at most): the n best of the stocks in
+    play by pre-open grade (A before B; "skip" never), then the clean 1H charts first (ICT Ep19's Rattlesnake
+    rule: compare clean structure with chop), then by opening-range RVOL (the order of `watch`). n = 0: every
+    stock in play. -> [symbols], best first."""
     if not n:
         return list(watch)
     ranked = [s for s in watch if info[s]["grade"][0] in GRADE_ORDER]
-    ranked.sort(key=lambda s: (GRADE_ORDER[info[s]["grade"][0]], watch.index(s)))
+    ranked.sort(key=lambda s: (GRADE_ORDER[info[s]["grade"][0]], 0 if clean_1h(info[s]) else 1, watch.index(s)))
     return ranked[:n]

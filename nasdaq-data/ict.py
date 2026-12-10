@@ -509,6 +509,44 @@ def breaker(bars, sw, i, side):
     return {"top": bars[k]["h"], "bottom": bars[k]["l"], "i": k}
 
 
+def mitigation_block(bars, sw, i, side):
+    """ICT Ep16: a mitigation block is a breaker without the stop run. Bullish: a low, a high, then a HIGHER low
+    (the sellers failed to make a lower low), then a close above that high (bar i); the block is the highest
+    up-close candle between the two lows, and price returning into it is support. Bearish mirrors it.
+    -> {"top", "bottom", "i"} or None."""
+    if side == "bull":
+        lows = [s for s in sw if s["side"] == "low" and s["i"] < i]
+        highs = [s for s in sw if s["side"] == "high" and s["i"] < i]
+        if len(lows) < 2:
+            return None
+        l1, l2 = lows[-2], lows[-1]
+        mid = [h for h in highs if l1["i"] < h["i"] < l2["i"]]
+        if l2["price"] <= l1["price"] or not mid or bars[i]["c"] <= max(h["price"] for h in mid):
+            return None
+        if any(bars[k]["c"] > max(h["price"] for h in mid) for k in range(mid[-1]["i"] + 1, i)):
+            return None                           # the break happened earlier: this is not the breaking candle
+        cands = [k for k in range(l1["i"], l2["i"]) if up(bars[k])]
+        if not cands:
+            return None
+        k = max(cands, key=lambda j: bars[j]["h"])
+        return {"top": bars[k]["h"], "bottom": bars[k]["l"], "i": k}
+    highs = [s for s in sw if s["side"] == "high" and s["i"] < i]
+    lows = [s for s in sw if s["side"] == "low" and s["i"] < i]
+    if len(highs) < 2:
+        return None
+    h1, h2 = highs[-2], highs[-1]
+    mid = [lo for lo in lows if h1["i"] < lo["i"] < h2["i"]]
+    if h2["price"] >= h1["price"] or not mid or bars[i]["c"] >= min(lo["price"] for lo in mid):
+        return None
+    if any(bars[k]["c"] < min(lo["price"] for lo in mid) for k in range(mid[-1]["i"] + 1, i)):
+        return None
+    cands = [k for k in range(h1["i"], h2["i"]) if down(bars[k])]
+    if not cands:
+        return None
+    k = min(cands, key=lambda j: bars[j]["l"])
+    return {"top": bars[k]["h"], "bottom": bars[k]["l"], "i": k}
+
+
 def rejection_block(b, side, min_wick=0.5):
     """Powell: a bullish rejection block is a candle with a FAT lower wick that closes bullish; a
     bearish one a fat upper wick closing bearish. Fat: the wick is at least `min_wick` of the candle's

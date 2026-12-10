@@ -7,13 +7,15 @@ description: >-
   over $5 trading $20 million a day) graded on their daily bias (TJR D44: A,
   B or skip). At 16:35 Cairo (09:35 New York): the stocks in play, the exact
   list day.py watches (opening-range relative volume 1.5x+, green or red, no
-  earnings, no halt), each graded, and today's FOCUS: the one or two charts
-  that can get a ticket (TJR D4, D29), with the map to mark. Also one stock's
-  bias and map. Real-time TradingView data; failed tickers listed by name;
+  earnings, no halt), each graded, and today's FOCUS: the one chart that can
+  get a ticket (TJR D29), with the map to mark. Also one stock's bias and map,
+  and the weekend prep (next week's news days and whether QQQ and SPY should
+  expand higher or lower). Real-time TradingView data; failed tickers listed by name;
   writes trader-us/watchlist.json. Use when the user says "scan the market",
   "what's in play", "pre-market movers", "what's gapping", "what's my focus
-  today", "daily bias of NET", or "run the scanner".
-argument-hint: "[premarket | inplay | bias TICKER | universe] [--now \"YYYY-MM-DD HH:MM\"]"
+  today", "daily bias of NET", "weekend prep", "what about next week", or
+  "run the scanner".
+argument-hint: "[premarket | inplay | bias TICKER | week | universe] [--now \"YYYY-MM-DD HH:MM\"]"
 ---
 
 # nasdaq-scanner
@@ -30,6 +32,7 @@ Cairo time, New York in brackets; pass the times to the user the same way.
 python3 "${CLAUDE_SKILL_DIR}/scan.py" premarket            # 15:00 to 16:25 Cairo: the day, the market, the movers graded
 python3 "${CLAUDE_SKILL_DIR}/scan.py" inplay               # after 16:35 Cairo: the stocks in play and today's FOCUS
 python3 "${CLAUDE_SKILL_DIR}/scan.py" bias NET             # one stock: its daily bias, pre-open grade and map
+python3 "${CLAUDE_SKILL_DIR}/scan.py" week                 # on a weekend: the coming week's news and expansion
 python3 "${CLAUDE_SKILL_DIR}/scan.py" universe             # the pool -> trader-us/universe.txt
 ```
 
@@ -54,14 +57,24 @@ day, `--json`, `--no-write`.
   in the pool ranked by its opening range's volume against its own last 14
   sessions; the 20 highest at 1.5x or more, green or red (a red opening range
   is often the raid the models buy: ICT's Judas swing), without earnings today
-  or a halt. Each gets its daily bias and grade at the 09:30 open; the best
-  two grades (A before B, then the higher RVOL) are today's FOCUS: the only
-  stocks that get tickets (`/nasdaq-risk` blocks the rest). For each FOCUS
+  or a halt. Each gets its daily bias and grade at the 09:30 open (a muddy 1H
+  chart is graded skip: ICT Ep19's Rattlesnake rule); the best grade (A before
+  B, a clean 1H chart before a choppy one, then the higher RVOL) is today's
+  FOCUS: the only stock that gets tickets (`/nasdaq-risk` blocks the rest;
+  config `"models_settings": {"focus": 2}` allows TJR D4's two). For each FOCUS
   stock: the map (yesterday's, last week's and the 3-day highs and lows, the
   pre-market high, low and open, the 08:30 open, the opening gaps, the draws
   on liquidity). Before 16:35 Cairo it refuses: the range is not closed.
 - **bias TICKER**: one stock's daily bias with its reasons, the pre-open grade
   and the map.
+- **week** (ICT's checklist step 3, TJR D43's Sunday routine): on a Saturday,
+  a Sunday or a Friday after the close, the coming week (`--week DATE` for
+  another): each day's news verdict; for QQQ and SPY (`--symbols`), whether
+  the week should EXPAND higher or lower (the daily bias with the weekly line
+  chart; never where it closes) and toward which draw (last week's high or
+  low, an untaken weekly high or low, a new-week opening gap nobody has traded
+  back to its 50%); May's seasonal; the Sunday routine. Writes
+  `trader-us/week.json`. day.py prints the same weekly line every morning.
 - **universe**: the pool, one `SYMBOL|Name` a line, most traded first.
 
 ## Steps
@@ -85,7 +98,7 @@ The day: TRADE (size x0.5)
   TSLA   RVOL   4.39x  red   range  watch  daily bias neutral  skip no daily bias: chop (TJR D44; ICT Ep40)
   GDDY   RVOL   1.97x  green range  watch  daily bias bearish  skip daily bias bearish: a long is counter-daily (TJR D44)
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  B    daily bias bullish, the weekly in a range
-Focus: NET: the only stock that can get a ticket today (TJR D4, D29: one or two charts, never thirty).
+Focus: NET: the only stock that can get a ticket today (TJR D29: one chart; D4: two at most, never thirty).
 ```
 
 The highest relative volume is not the focus: MOD and TSLA had no daily bias

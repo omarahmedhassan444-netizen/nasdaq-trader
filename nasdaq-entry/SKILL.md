@@ -45,7 +45,7 @@ futures context), `--json`, `--offline PATH` (a saved folder with 5m/, 1d/,
 | ICT 2022 | 16:30-18:00 (09:30-11:00), 20:30-22:30 (13:30-15:30) | a raid on sell stops, displacement through the last short-term high (MSS), the limit in its FVG at or under 50% of the leg | under the swept low | 1:2 |
 | TJR | 16:30-18:00 (09:30-11:00) | a sweep, a 5-minute body-close break of structure or an iFVG, the order block or FVG in discount | the sweep plus 4 ticks | 1:1.5 |
 | Werlein | 16:30-18:00 (09:30-11:00) | a sweep or a higher-time-frame FVG, SMT against QQQ or SPY, a CISD or iFVG, the limit on the retest | the protected swing | 1:2 |
-| Powell 10 AM | 17:00-18:00 (10:00-11:00) | a push under the 10:00 open into a PD array, two 1-minute closes back over it, the limit at 0.50-0.79 of the leg | under the wick | 1:3 |
+| Powell 10 AM | 17:00-18:00 (10:00-11:00) | a push under the 10:00 open into a PD array, two 1-minute closes back over it, the limit at 0.50-0.79 of the leg; or the pullback: a 5-minute rejection block that swept the candle before it, at 0.50-0.79 on the 10:00 open or a 5-minute FVG (the Double-Tap: a second, deeper block at 0.62+ only after the first one's stop) | under the wick | 1:3 |
 
 Every setup also needs 3 confluences, a bullish daily bias (no counter-daily
 longs, no trade without a bias), a stop wide enough that fees and slippage

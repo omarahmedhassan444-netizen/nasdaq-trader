@@ -87,8 +87,8 @@ What blocks an entry (on top):
                 end the day (Werlein, Powell), and a real-money ticket in the
                 PM after the AM won (paper only: Caleb, ICT Ep39)
   focus         a stock that is not one of today's FOCUS stocks in
-                trader-us/watchlist.json (nasdaq-scanner inplay; TJR D4, D29:
-                one or two charts). No focus list for today is a warning
+                trader-us/watchlist.json (nasdaq-scanner inplay; TJR D29: one
+                chart; D4: two at most). No focus list for today is a warning
   window        before no_entries_before or after no_entries_after (New York
                 time), or the market is closed (a weekend, an NYSE/NASDAQ
                 holiday, outside 09:30 to 16:00; on an early-close day the
@@ -620,10 +620,10 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                         later.append("day: the AM won today, so the PM is paper only (Caleb, ICT Ep39)")
             fl = guide.get("focus")
             if fl is not None and sym not in fl:
-                later.append("focus: %s is not one of today's focus stocks (%s; TJR D4, D29: one or two charts, "
-                             "never thirty)" % (sym, ", ".join(fl) or "none today"))
+                later.append("focus: %s is not one of today's focus stocks (%s; TJR D29: one chart; D4: two "
+                             "at most, never thirty)" % (sym, ", ".join(fl) or "none today"))
             elif fl is None and guide:
-                warns.append("no focus list for today: nasdaq-scanner scan.py inplay picks the one or two stocks to "
+                warns.append("no focus list for today: nasdaq-scanner scan.py inplay picks the one stock (two at most) to "
                              "trade (TJR D4, D29)")
             if news is not None:
                 if not news.get("trade", True):

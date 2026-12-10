@@ -43,9 +43,10 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      earnings today or a halt (Nasdaq Trader's halt list), are in play and watched. For each: its
      daily bias (bias.py), its map (yesterday's, last week's and the 3-day highs and lows, the
      pre-market high, low and open, the 08:30 open, the opening gaps) and its index (QQQ for NASDAQ
-     stocks, else SPY). The "focus" (2) highest with a bullish daily bias and no weekly trend
-     against it are today's FOCUS, the only stocks that can get a ticket (TJR D4, D29: one or two
-     charts, never thirty); the others are watched and journaled;
+     stocks, else SPY). The "focus" (1) highest with a bullish daily bias, no weekly trend against
+     it and a 1H chart that is not muddy (ICT Ep19's Rattlesnake rule; a clean 1H first) is today's
+     FOCUS, the only stock that can get a ticket (TJR D29: the single-chart rule; "focus": 2 allows
+     D4's one or two); the others are watched and journaled;
   7. every minute until no_entries_after (15:30 ET) reads their 1-minute bars (and QQQ/SPY for SMT
      and Powell's 10 AM correlation) and runs the models. A setup that passes every rule (3+
      confluences, the model's reward to risk, its time window, no lunch, no news blackout, the bias,
@@ -542,7 +543,9 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         msg = ("At %s the stocks in play are picked and the models start watching them. %s" % (
             at(E.et_to_utc(picks_et)), "Study day: watch and learn, no tickets." if study else
             "A ticket is a BUY LIMIT you place 5 minutes after it comes, from your computer, so open your broker and "
-            "check your settled cash."))
+            "check your settled cash. Trade only rested and calm (Werlein: never emotionally compromised or "
+            "sleep-deprived; if you are, make it a study day), with the phone away: it only gets the alerts "
+            "(ICT Ep27)."))
         say("%s  GET READY  %s" % (stamp(clock.now()), msg))
         notify("NASDAQ GET READY", msg, False)
 
@@ -586,13 +589,15 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             say("Nothing in play for the models today.")
         elif focus_n:
             fl = focus_list
-            say("Focus: %s (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, "
+            say("Focus: %s (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, "
                 "no tickets." % ((", ".join(fl) + (": the only stock that can get a ticket today" if len(fl) == 1 else
                                                    ": the only stocks that can get a ticket today")) if fl else
                                  "none: no stock in play has a bullish daily bias, so no tickets today"))
         chart_syms = (focus_list if focus_n else watch)[:3]
         for sym in chart_syms:
             say("  chart %-6s %s" % (sym, E.chart_url(sym)))
+            say("         the three panes (ICT: daily, 1H, 15m): %s  %s  %s" % (
+                E.chart_url(sym, "D"), E.chart_url(sym, "60"), E.chart_url(sym, "15")))
         if chart_syms:
             news_t = N.pine_times(v)
             say("  (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, "
@@ -836,7 +841,11 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     why = stopped_day
                 elif open_t:
                     why = "a ticket is still live (%s): one trade at a time" % open_t[0].s["symbol"]
-                elif len(filled) >= trades:
+                elif len(filled) >= trades and not (
+                        s.get("double_tap") and filled and filled[-1].s["model"] == "powell10" and
+                        filled[-1].s["symbol"] == sym and filled[-1].status() == "loss" and len(filled) == trades):
+                    # Powell's Double-Tap is the same idea's second and last entry (never flip the bias): it may
+                    # follow the stopped first tap; the two-losses rule still ends the day after it
                     why = "%d trade%s today already (trades_per_day; TJR D21: 1 a day)" % (
                         len(filled), "" if len(filled) == 1 else "s")
                 elif len(tickets) >= cap:
@@ -905,11 +914,11 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 if not cb:
                     continue
                 c, bars = cb
-                res, evs = M.walk(t.s, bars, st, M.flat_index(c, st))
+                res, evs = M.walk(t.s, bars, st, M.flat_index(c, st), M.index_bars(c))
                 t.res = res
                 for e in evs:
                     name = e["kind"]
-                    key = "%s@%s" % (name, e.get("stop")) if name == "trail" else name
+                    key = "%s@%s" % (name, e.get("stop")) if name in ("trail", "trail-ob") else name
                     if key in t.rung:
                         continue
                     t.rung.add(key)
@@ -965,7 +974,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     found[kk] = s
                 for kk, s in sorted(found.items(), key=lambda x: x[1]["confirm_i"]):
                     t = by_key.get(kk)
-                    res = M.walk(t.s if t else s, bars, st, M.flat_index(c, st))[0]
+                    res = M.walk(t.s if t else s, bars, st, M.flat_index(c, st), M.index_bars(c))[0]
                     rows_j.append(JR.row(t.s if t else s, res, ticketed=bool(t), study=study,
                                          size=round(t.factor, 3) if t else None))
             J = JR.load(a.models_journal)

@@ -115,6 +115,27 @@ def draws(daily, price, tf="daily"):
             zones.append({"top": br["top"], "bottom": br["bottom"], "kind": "breaker",
                           "name": "%s bullish breaker %.2f-%.2f (%s, ICT Ep37)" % (
                               tf, br["bottom"], br["top"], _stamp(daily[br["i"]], tf))})
+    seen_mb = set()
+    for i in range(len(daily)):
+        mb = I.mitigation_block(daily, sw, i, "bull")
+        if not mb or mb["i"] in seen_mb:
+            continue
+        seen_mb.add(mb["i"])
+        if mb["top"] < price and _untouched_below(mb["top"], daily[i + 1:]):
+            zones.append({"top": mb["top"], "bottom": mb["bottom"], "kind": "mitigation",
+                          "name": "%s bullish mitigation block %.2f-%.2f (%s, ICT Ep16)" % (
+                              tf, mb["bottom"], mb["top"], _stamp(daily[mb["i"]], tf))})
+    # ICT Ep16: a broken old high is support only with an overlapping imbalance and a draw above it
+    if above:
+        for z in zones:
+            if z["kind"] != "fvg":
+                continue
+            olds = [s for s in sw if s["side"] == "high" and z["bottom"] <= s["price"] <= z["top"] and
+                    any(b["c"] > s["price"] for b in daily[s["i"] + 1:])]
+            if olds:
+                z["kind"] = "fvg+old high"
+                z["name"] += (" holding the broken old high %.2f (ICT Ep16: an old high is support with an "
+                              "overlapping imbalance and a draw above)" % olds[-1]["price"])
     # unfilled new-week opening gaps (Powell: the strongest draw; ~90% fill the same week)
     for g in (I.opening_gaps(daily)["nwog"] if tf == "daily" else []):
         k0 = next((k for k, b in enumerate(daily) if I.et(b).date().isoformat() >= g["date"]), None)
@@ -244,8 +265,12 @@ def bias(daily, price=None, whipsaw=None):
 def preopen_grade(b, m=None):
     """TJR D44: grade a chart 30 minutes before the open on its daily bias, and skip chop, conflicting
     time frames and counter-daily trades. m = the day_map(): a 4H against the daily lowers an A to a B
-    (TJR D34; his own model skips it: models.bias_check). -> (grade, why); grade "A", "B" or "skip"."""
+    (TJR D34; his own model skips it: models.bias_check); a muddy 1H chart is skipped (ICT Ep19's Rattlesnake
+    rule). -> (grade, why); grade "A", "B" or "skip"."""
     b = b or {}
+    snake = rattlesnake(m)
+    if snake and b.get("bias") == "bullish":
+        return "skip", snake
     if b.get("bias") == "bullish":
         if b.get("weekly") == "down":
             return "skip", "conflicting time frames: a bullish daily inside a falling weekly (TJR D44)"
@@ -259,6 +284,38 @@ def preopen_grade(b, m=None):
         return "skip", "daily bias bearish: a long is counter-daily (TJR D44)"
     return "skip", "no daily bias: chop (TJR D44; ICT Ep40)"
 
+OUTSIDE_NEAR_ATR = 0.15     # "stops just short" of an old daily low: within this share of the daily ATR (ICT: 1 handle)
+OUTSIDE_LOOKBACK = 40       # the old daily lows and highs looked at, sessions
+
+
+def outside_short_of(daily, atr=None):
+    """ICT Ep32: yesterday's Outside Day closed bearish and stopped just short of an old daily low that is still
+    untaken (or, mirrored, closed bullish just short of an old daily high): a Consolidation Day next.
+    -> ("bearish"|"bullish", the old level, how far short) or None"""
+    if len(daily) < 6:
+        return None
+    d1 = daily[-1]
+    atr = atr or I.atr(daily[-15:])
+    if not atr:
+        return None
+    old = daily[-(OUTSIDE_LOOKBACK + 1):-2]
+    bear = d1["c"] < d1["o"]
+    best = None
+    for k in range(1, len(old) - 1):
+        b = old[k]
+        later = old[k + 1:] + [daily[-2], d1]
+        if bear and b["l"] < old[k - 1]["l"] and b["l"] < old[k + 1]["l"] and b["l"] < min(x["l"] for x in later):
+            gap = d1["l"] - b["l"]
+        elif not bear and b["h"] > old[k - 1]["h"] and b["h"] > old[k + 1]["h"] and \
+                b["h"] > max(x["h"] for x in later):
+            gap = b["h"] - d1["h"]
+        else:
+            continue
+        if 0 < gap <= OUTSIDE_NEAR_ATR * atr and (best is None or gap < best[2]):
+            best = ("bearish" if bear else "bullish", b["l"] if bear else b["h"], gap)
+    return best
+
+
 def three_day(daily, atr=None):
     """ICT's 3-day context from the last three daily bars (oldest first). -> {"flags": [...], "levels": {...}}"""
     out = {"flags": [], "levels": {}}
@@ -270,9 +327,17 @@ def three_day(daily, atr=None):
                      "three_day_low": min(d3["l"], d2["l"], d1["l"]),
                      "yesterday_mid": (d1["h"] + d1["l"]) / 2.0}
     if d1["h"] > d2["h"] and d1["l"] < d2["l"]:
-        out["flags"].append({"kind": "outside day", "caution": True,
-                             "text": "yesterday was an Outside Day: expect a choppy Consolidation Day; mid-range odds "
-                                     "are 50/50 (ICT Ep32)"})
+        near = outside_short_of(daily, atr)
+        if near:
+            out["flags"].append({"kind": "outside day", "caution": True, "level": near[1],
+                                 "text": "yesterday was a %s Outside Day that stopped %.2f short of the old daily %s "
+                                         "%.2f: expect a choppy Consolidation Day; mid-range odds are 50/50 (ICT Ep32)"
+                                         % (near[0], near[2], "low" if near[0] == "bearish" else "high", near[1])})
+        else:
+            out["flags"].append({"kind": "outside day (open)", "caution": False,
+                                 "text": "yesterday was an Outside Day (it took both the day before's high and low) "
+                                         "that did not stop just short of an old daily level: not ICT's Consolidation "
+                                         "Day warning (Ep32)"})
     if I.span(d1) > 0 and I.body(d1) <= 0.25 * I.span(d1):
         out["flags"].append({"kind": "indecisive", "caution": False,
                              "text": "yesterday's daily candle was indecisive: a short retracement, then continuation "
@@ -345,8 +410,38 @@ def htf(bars, day, price=None):
             last = b
         out[tf] = {"draws": draws(hb, px, tf), "atr": I.atr(hb[-14:]), "n": len(hb),
                    "bos": {"dir": last["dir"], "level": last["level"], "at": _stamp(hb[last["i"]], tf)}
-                   if last else None}
+                   if last else None, "chop": chop(hb[-CHOP_N:])}
     return out
+
+
+CHOP_N = 14                 # the last 14 1H candles: two sessions
+CHOP_ER = 0.15              # muddy: under 15% net progress for the candles' bodies...
+CHOP_OVERLAP = 0.6          # ...and each candle overlapping 60%+ of its range with the one before
+CLEAN_ER = 0.3              # clean: 30%+ net progress (the focus picks clean charts first)
+
+
+def chop(hb):
+    """ICT Ep19's Rattlesnake rule on a chart's candles: compare clean structure with muddy chop and back away
+    from a messy chart. er = the net move over the sum of the bodies (1 = a straight line, 0 = no progress);
+    overlap = how much of each candle's range the one before covered, on average.
+    -> {"er", "overlap", "muddy", "clean"} or None with fewer than 6 candles"""
+    if len(hb) < 6:
+        return None
+    er = abs(hb[-1]["c"] - hb[0]["o"]) / max(1e-9, sum(I.body(b) for b in hb))
+    ov = [max(0.0, min(a["h"], b["h"]) - max(a["l"], b["l"])) / I.span(b) for a, b in zip(hb, hb[1:]) if I.span(b) > 0]
+    overlap = sum(ov) / len(ov) if ov else 1.0
+    return {"er": round(min(er, 1.0), 2), "overlap": round(overlap, 2),
+            "muddy": er < CHOP_ER and overlap >= CHOP_OVERLAP, "clean": er >= CLEAN_ER}
+
+
+def rattlesnake(m):
+    """The reason to back away from a muddy 1H chart (ICT Ep19; checklist 6), or None."""
+    ch = (((m or {}).get("htf") or {}).get("1H") or {}).get("chop")
+    if ch and ch["muddy"]:
+        return ("the 1H chart is muddy: %.0f%% net progress over the last %d candles, each overlapping %.0f%% of "
+                "the one before (the Rattlesnake rule, ICT Ep19: back away from a messy chart)" % (
+                    ch["er"] * 100, CHOP_N, ch["overlap"] * 100))
+    return None
 
 
 def h4_conflict(m):
@@ -393,12 +488,68 @@ def day_map(daily, day, ext=None, price=None, hist=None):
             "three_day": td, "pm": pm, "htf": htf(hist, day, px) if hist else {}}
 
 
+def week_outlook(daily, week_of=None):
+    """The weekend prep (ICT checklist step 3; ICT Ep2 / Ep40; TJR D43): will the coming week EXPAND higher or
+    lower? Never where it closes. From the daily bars of completed sessions: the daily bias and the weekly
+    line chart (TJR D4), last week's high and low, the untaken weekly swing highs and lows, and the new-week
+    opening gaps nobody has filled (ICT Ep34: magnets). week_of = the coming Monday (for May's seasonal).
+    -> {"expect": "higher"|"lower"|"unclear", "why": [...], "draw": (price, name) or None, "week_high",
+        "week_low", "above": [(price, name)], "below": [(price, name)], "seasonal": text or None}"""
+    out = {"expect": "unclear", "why": [], "draw": None, "week_high": None, "week_low": None, "above": [],
+           "below": [], "seasonal": None}
+    wk = I.weekly(daily)
+    if len(wk) < 5:
+        out["why"].append("fewer than 5 weeks of daily bars: no weekly read")
+        return out
+    b = bias(daily)
+    price = daily[-1]["c"]
+    last = wk[-1]
+    out["week_high"], out["week_low"] = last["h"], last["l"]
+    out["above"].append((last["h"], "last week's high"))
+    out["below"].append((last["l"], "last week's low"))
+    sw = I.swings(wk)
+    for s in reversed(sw):
+        after = wk[s["i"] + 1:]
+        if s["side"] == "high" and s["price"] > last["h"] and _intact(s["price"], "high", after):
+            out["above"].append((s["price"], "the untaken weekly high of the week of %s" %
+                                 I.et(wk[s["i"]]).date().isoformat()))
+        elif s["side"] == "low" and s["price"] < last["l"] and _intact(s["price"], "low", after):
+            out["below"].append((s["price"], "the untaken weekly low of the week of %s" %
+                                 I.et(wk[s["i"]]).date().isoformat()))
+    for g in I.opening_gaps(daily)["nwog"]:
+        # unfilled: nothing has traded through its 50% line since it opened (ICT Ep34: the CE is the measure)
+        after = [x for x in daily if I.et(x).date().isoformat() >= g["date"]]
+        name = "the unfilled new-week opening gap of %s, its 50%% at %.2f (ICT Ep34: a magnet)" % (g["date"], g["ce"])
+        if g["bottom"] > price and all(x["h"] < g["ce"] for x in after):
+            out["above"].append((g["bottom"], name))
+        elif g["top"] < price and all(x["l"] > g["ce"] for x in after):
+            out["below"].append((g["top"], name))
+    out["above"].sort(key=lambda x: x[0])
+    out["below"].sort(key=lambda x: -x[0])
+    if b["bias"] == "bullish" and b.get("weekly") != "down":
+        out["expect"] = "higher"
+        out["draw"] = out["above"][0] if out["above"] else None
+    elif b["bias"] == "bearish" and b.get("weekly") != "up":
+        out["expect"] = "lower"
+        out["draw"] = out["below"][0] if out["below"] else None
+    out["why"] = list(b.get("why") or [])
+    if out["expect"] == "unclear":
+        out["why"].append("the daily bias is %s and the weekly %s: no clear expansion; let Monday and Tuesday show "
+                          "the week's direction (ICT Ep40)" % (b["bias"], {"up": "rising", "down": "falling"}.get(
+                              b.get("weekly"), "in a range")))
+    if week_of is not None and week_of.month == 5:
+        out["seasonal"] = ("May: a bearish seasonal tendency for the index futures (ICT Ep21); read it with the "
+                           "dollar index, never alone")
+    return out
+
+
 def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):
     """The index context of the day.
     index_daily = {"SPY": daily bars, "QQQ": ..., "DIA": ..., "IWM": ...}
     dxy_daily = the dollar index's daily bars
     futures = {"NQ": 5m bars (overnight included), "ES": ...}
-    -> {"indexes": {sym: bias}, "dxy": {...}, "overnight": {...}, "flags": [...], "risk": "on"|"off"|"mixed"}"""
+    -> {"indexes": {sym: bias}, "dxy": {...}, "overnight": {...}, "flags": [...], "risk": "on"|"off"|"mixed",
+        "week": {"QQQ": week_outlook, "SPY": ...} (the weekend prep, from the weeks before this one)}"""
     cfg = cfg or {}
     out = {"indexes": {}, "dxy": None, "overnight": {}, "flags": [], "risk": "mixed"}
     for sym, bars in (index_daily or {}).items():
@@ -421,6 +572,12 @@ def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):
     if votes:
         bull, bear = votes.count("bullish"), votes.count("bearish")
         out["risk"] = "on" if bull > bear and bull >= 2 else "off" if bear > bull and bear >= 2 else "mixed"
+    if day is not None:
+        mon = day - datetime.timedelta(days=day.weekday())
+        for sym in ("QQQ", "SPY"):
+            bars = [b for b in (index_daily or {}).get(sym) or [] if I.et(b).date() < mon]
+            if len(bars) >= 25:
+                out.setdefault("week", {})[sym] = week_outlook(bars, mon)
     lim = {"NQ": float(cfg.get("overnight_nq_pct") or 2.8), "ES": float(cfg.get("overnight_es_pct") or 2.2)}
     for sym, bars in (futures or {}).items():
         if not bars or day is None:

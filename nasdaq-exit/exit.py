@@ -147,7 +147,8 @@ def stop_now(plan, events):
     """Where the stop is after the events so far: the plan's, raised by TP1, TP2 and the ladder."""
     stop = float(plan["stop"])
     for e in events:
-        if e["kind"] in ("lunch", "tp1", "tp2", "lad50", "lad75", "be-corr", "be-move", "trail") and e.get("stop") is not None:
+        if e["kind"] in ("lunch", "tp1", "tp2", "lad50", "lad75", "be-corr", "be-move", "trail", "trail-ob",
+                         "smt") and e.get("stop") is not None:
             stop = max(stop, float(e["stop"]))
     return stop
 
@@ -244,7 +245,9 @@ def cmd_manage(a):
             plan["symbol"], E.cairo_et(now), "Place the limit at %s, not before." % E.et_clock(plan["good_from"], day)))
         return 0
     flat_i = M.index_at({"bars": bars, "step": step}, st["flat_by"]) - 1
-    res, evs = M.walk(s, bars, st, flat_i)
+    idx_raw = (d.get("index") or {}).get(s.get("index_sym") or S.index_of(plan["symbol"]))
+    idx = M.session_bars(S.closed(idx_raw, now, step), day, step) if idx_raw else None
+    res, evs = M.walk(s, bars, st, flat_i, idx)
     n = len(bars)
     evs = [e for e in evs if e["at"] <= n]
     print("%s %s, %s (%s)." % (plan["symbol"], plan["setup"], E.cairo_et(now, date=True), d["source"]))

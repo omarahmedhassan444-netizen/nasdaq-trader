@@ -159,9 +159,11 @@ does, in order:
    no earnings today, not halted) are in play. Each gets its daily bias, its
    map (old highs and lows, the opens, gaps, order blocks, and the same read
    on its 1H and 4H candles) and its index. The
-   2 highest with a bullish daily bias and no weekly trend against it are
-   today's FOCUS, the only stocks that can get a ticket (TJR: one or two
-   charts, never thirty); the others are watched and journaled.
+   best with a bullish daily bias and no weekly trend against it (a clean 1H
+   chart first; a muddy 1H is skipped: ICT's Rattlesnake rule) is today's
+   FOCUS, the only stock that can get a ticket (TJR D29: one chart, never
+   thirty); the others are watched and journaled. Its daily, 1H and 15m
+   chart links come with it (ICT's three panes).
 6. **Every minute** until 22:30 Cairo it reads their 1-minute bars (and QQQ
    or SPY for SMT) and runs the four models. A setup that passes every rule
    becomes a ticket: size, risk check, the BUY LIMIT to type in by hand 5
@@ -171,8 +173,12 @@ does, in order:
    and the phone: place the limit, cancel it if unfilled, half off at the
    first target with the stop to breakeven, half the rest at the second, the
    stop up at 50% and 75% of the way, an ICT 2022 trade short of its first
-   target sells half at the 19:00 Cairo lunch start (LUNCH), out when the
-   setup's premise breaks or after 2 hours, flat by 22:50 Cairo.
+   target sells half at the 19:00 Cairo lunch start (LUNCH), an ICT 2022 stop
+   that trails under each order block that breaks an intermediate high
+   (TRAIL), Powell's breakeven and Werlein's trail at an opposing SMT (the
+   stock's higher high its index does not make), out when the setup's premise
+   breaks or after 2 hours, flat by 22:50 Cairo. A setup that runs away
+   without filling is MISSED and labelled a breakaway gap: never chased.
 8. **After the close** every setup (taken, skipped and study) is played out
    on the day's bars and journaled per model, with ICT's measures.
 
@@ -188,7 +194,7 @@ Today x0.5: no open drawdown: full risk; news size x0.5.
   TSLA   RVOL   4.39x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
   GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
-Focus: NET: the only stock that can get a ticket today (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, no tickets.
+Focus: NET: the only stock that can get a ticket today (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, no tickets.
   chart NET    https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1
   (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, opens, levels and gaps are drawn on them. Its News times box for today: leave it empty, no Red or Orange release today)
 16:53 Cairo  SETUP  NET ICT 2022: liquidity raid: entry $373.36, stop $369.99, target $385.85 (1:3.7), grade A. Building the ticket...
@@ -241,7 +247,8 @@ python3 nasdaq-playbook/playbook.py today       # trade or study day, windows in
 python3 nasdaq-playbook/playbook.py checklist   # ICT's 20 items, the tool's answers marked
 python3 nasdaq-playbook/playbook.py gate        # Werlein's 4 questions before a trade
 python3 nasdaq-playbook/playbook.py rules smt   # every rule that mentions a word
-python3 nasdaq-data/newsday.py week             # this week's trade and study days
+python3 nasdaq-data/newsday.py week             # this week's trade and study days (on a weekend: next week's)
+python3 nasdaq-scanner/scan.py week             # the weekend prep: next week's news and where QQQ/SPY should expand
 python3 nasdaq-data/journal.py ladder           # today's risk: full, half or a quarter
 python3 nasdaq-data/journal.py gate             # each model's paper record
 python3 nasdaq-data/journal.py week             # the weekend review
@@ -342,7 +349,7 @@ why the journal counts only your own forward record.
 | skill | what it does |
 | --- | --- |
 | `/nasdaq-data` | US data, the calendar in Cairo time, `day.py`, the news days, the setup journal, the backtest and the gates |
-| `/nasdaq-scanner` | before the open the day, the market and the movers graded; at 16:35 Cairo the stocks in play and today's FOCUS; any stock's daily bias |
+| `/nasdaq-scanner` | before the open the day, the market and the movers graded; at 16:35 Cairo the stocks in play and today's FOCUS; any stock's daily bias; the weekend prep |
 | `/nasdaq-news` | headlines and SEC filings that are new since you last looked |
 | `/nasdaq-entry` | the four models on one stock now: the BUY LIMIT, when to place it (the 5-minute heads-up), LATE, MISSED |
 | `/nasdaq-exit` | the model's stop, TP1, TP2 and target, the stop ladder, the 2-hour hold, the flat-by; managing the open trade |
@@ -363,7 +370,8 @@ why the journal counts only your own forward record.
   about order blocks?": `/nasdaq-playbook rules order block`.
 - "Is the US market open?": `/nasdaq-alerts clock`.
 - "What's moving before the open?": `/nasdaq-scanner premarket`. "What's in
-  play?" after 16:35 Cairo: `/nasdaq-scanner inplay`.
+  play?" after 16:35 Cairo: `/nasdaq-scanner inplay`. On the weekend, "what
+  about next week?": `/nasdaq-scanner week`.
 - One stock by hand: `/nasdaq-entry NET`, then `/nasdaq-exit`,
   `/nasdaq-budget`, `/nasdaq-risk`, `/nasdaq-broker`; `/nasdaq-timemachine
   NET` to study how the models did on it.

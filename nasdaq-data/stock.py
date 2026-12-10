@@ -151,9 +151,22 @@ def market_lines(mkt):
         out.append("%s overnight: range %.2f%%%s." % (s, o["range_pct"], (", %+.2f%% before 07:00 New York" %
                                                                            o["pre7_run_pct"]) if
                                                      o.get("pre7_run_pct") is not None else ""))
+    for s, w in sorted((mkt.get("week") or {}).items()):
+        out.append(week_line(s, w))
     for f in mkt.get("flags", []):
         out.append("! " + f)
     return out
+
+
+def week_line(sym, w):
+    """The weekend prep's one line for an index (bias.week_outlook)."""
+    if w["expect"] == "unclear":
+        return "The week (%s): no clear expansion yet; last week's range %s-%s (%s)." % (
+            sym, E.money(w["week_low"]) if w.get("week_low") else "-", E.money(w["week_high"]) if w.get("week_high")
+            else "-", (w["why"] or ["no read"])[-1])
+    d = w.get("draw")
+    return "The week (%s): expected to expand %s (ICT Ep40: where it expands, never where it closes)%s." % (
+        sym, w["expect"], ("; the draw at %s: %s" % (E.money(d[0]), d[1])) if d else "")
 
 
 # ---------------------------------------------------------------- one stock's day

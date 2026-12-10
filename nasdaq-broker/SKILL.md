@@ -70,7 +70,7 @@ ORDER 1 of 1, PAPER: practice only, do NOT enter it in your broker app
   max loss about $46.50 if the stop fills at 369.99 (it can fill worse in a fast market)
   why: ICT 2022: liquidity raid on NET: 13 shares, bound by the guide's $50 max loss for this ticket (13 x 3.37 = $46.50 at the stop)
   READY: nasdaq-risk PASS, waiting for your yes
-  note: no focus list for today: nasdaq-scanner scan.py inplay picks the one or two stocks to trade (TJR D4, D29)
+  note: no focus list for today: nasdaq-scanner scan.py inplay picks the one stock (two at most) to trade (TJR D4, D29)
   note: earnings: no earnings date for NET in trader-us/earnings.json; check that it does not report today (nasdaq-scanner writes the dates)
   chart: https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1 (1-minute candles; with nasdaq-playbook/guide.pine on it you see the guide's windows, opens, levels and gaps; its Ticket box: 373.36/369.99/385.85/377.57)
   To enter it yourself:

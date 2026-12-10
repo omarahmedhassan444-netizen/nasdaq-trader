@@ -116,9 +116,9 @@ def run(five, daily, fine, step, ext=None, index=None, cfg=None, models=M.MODELS
                 if ideas.get(ik) == "valid" or (ideas.get(ik) == "invalid" and s["why_not"]):
                     continue                                    # the same trade found again a bar later
                 ideas[ik] = "invalid" if s["why_not"] else "valid"
-                r = M.simulate(s, bars, st, fl)
+                r = M.simulate(s, bars, st, fl, M.index_bars(c))
                 s0 = dict(s, live_i=s["confirm_i"] + 1)
-                r0 = M.simulate(s0, bars, st0, fl)
+                r0 = M.simulate(s0, bars, st0, fl, M.index_bars(c))
                 rows.append({"date": d.isoformat(), "symbol": sym, "model": s["model"], "variant": s["variant"],
                              "confirm_hm": s["confirm_hm"], "live_hm": s.get("live_hm"),
                              "expire_hm": s.get("expire_hm"), "entry": s["entry"], "stop": s["stop"],

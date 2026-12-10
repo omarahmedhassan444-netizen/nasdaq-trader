@@ -41,18 +41,31 @@ plan file keeps New York times.
 
 - **Before the fill**: place the BUY LIMIT at "place at", 5 minutes after the
   setup (the heads-up), never before; skip it if the price came back to the
-  entry first (LATE) or ran to TP1 (MISSED); cancel it at "cancel at".
+  entry first (LATE) or ran to TP1 (MISSED: labelled a breakaway gap, and
+  when the index pulled back while the stock held, an SMT breakaway); cancel
+  it at "cancel at".
 - **The stop**: under the swept low (ICT; TJR adds a 4-tick buffer), the
-  protected SMT swing (Werlein), under the manipulation wick (Powell). A hard
-  stop in the bracket, never a mental one (ICT checklist 16).
+  protected SMT swing (Werlein), under the manipulation wick (Powell; for
+  its pullback entry beyond the rejection block's wick, or past 0.62 in a
+  fast market; the 10 AM ticket also shows his stops 2 and 4 to pick by
+  hand). A hard stop in the bracket, never a mental one (ICT checklist 16).
 - **TP1**: internal liquidity: sell half and move the stop to breakeven (ICT
   Ep14). **TP2**: the next pool: half of what is left (TJR D37).
-  **The target**: external liquidity (ICT Ep6), Werlein's -2 standard
-  deviation, Powell's untouched open: the take-profit sells the rest.
+  **The target**: external liquidity (ICT Ep6), Werlein's -2.0 to -2.5
+  standard deviation (past -2.5 the exit is -2.5 with -2.0 as TP2; expect a
+  reversion to the leg's 50%), Powell's untouched open: the take-profit sells
+  the rest.
   Targets sit on the price grid at or under the level, so they fill when the
   level trades.
 - **The ladder** (ICT Ep41): halfway to the target the stop moves 25% closer;
   at 75% to breakeven. Skipped once TP1 put it at breakeven.
+- **The trail** (ICT Ep10, Ep13; ICT 2022): at breakeven, each close through
+  an intermediate swing high (lower highs on both sides) moves the stop a tick
+  under the order block that broke it (TRAIL).
+- **The opposing SMT**: the stock makes a higher high that its index does not
+  make, while in profit: Powell moves the stop to breakeven; Werlein trails it
+  under the lowest low between the two highs (once a trade). It needs the
+  index's bars (`manage` reads them).
 - **Premise broken**: a close under an intermediate low that formed by
   rebalancing a bullish FVG: sell the rest (ICT Ep12, Ep39).
 - **Time**: out after 2 hours in the trade (ICT Ep21) and flat by 22:50 Cairo

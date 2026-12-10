@@ -181,7 +181,7 @@ def replay(sym, h, cfg, models, days, now):
         fl = M.flat_index(c, st)
         setups = []
         for s in M.scan(c, st, models):
-            res, evs = M.walk(s, bars, st, fl)
+            res, evs = M.walk(s, bars, st, fl, M.index_bars(c))
             setups.append({"setup": s, "res": res, "ep4": ep4(s, res, step)})
         g = B.preopen_grade(b)
         out.append({"date": d, "trade_day": v["trade"], "study_why": (v["reasons"] or ["the news rules"])[0], "rvol": rvol,
@@ -226,7 +226,8 @@ def story(s, res, day):
     fill = " My limit filled at %s." % at(res.get("fill_hm"))
     tail = {
         "late": " The price came back to it during my 5-minute heads-up, so I let it go: I never chase.",
-        "missed": " The price ran to the first target without filling my limit: a missed trade costs nothing.",
+        "missed": " The price ran to the first target without filling my limit: a missed trade costs nothing.%s" % (
+            (" I mark it %s." % res["breakaway"]) if res.get("breakaway") else ""),
         "no fill": " It did not fill by %s, so I cancelled it as planned." % at(s.get("expire_hm")),
         "win": fill + "%s The target took the rest at %s: %+.2fR." % (
             (" I sold half at TP1 %s and moved my stop to breakeven." % E.px(s["tp1"])) if res.get("tp1_hit") else "",

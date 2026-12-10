@@ -109,7 +109,7 @@ def row(s, res=None, ticketed=False, study=False, size=None):
         out["size"] = size
     if res:
         out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "tp2_hit", "mae_r", "wait_min",
-                                                        "held_min", "reason", "fill_hm", "exit_hm", "exit"))
+                                                        "held_min", "reason", "fill_hm", "exit_hm", "exit", "breakaway"))
     return out
 
 

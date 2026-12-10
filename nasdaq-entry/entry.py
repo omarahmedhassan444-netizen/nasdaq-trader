@@ -124,7 +124,7 @@ def evaluate(d, cfg, models):
     for s in M.scan(c, st, models):
         s = dict(s)
         if not s["why_not"]:
-            res, evs = M.walk(s, ctx["bars"], st, flat_i)
+            res, evs = M.walk(s, ctx["bars"], st, flat_i, M.index_bars(c))
             s.update(res=res, events=[e for e in evs if e["at"] <= n], status=status_of(s, res, n))
             if ctx["study"]:
                 s["status"] = "study"
@@ -304,7 +304,7 @@ def cmd_watch(a):
         if c is not None:
             flat_i, n = M.flat_index(c, st), len(r["ctx"]["bars"])
             for ik, s in told.items():
-                _, evs = M.walk(s, r["ctx"]["bars"], st, flat_i)
+                _, evs = M.walk(s, r["ctx"]["bars"], st, flat_i, M.index_bars(c))
                 for e in evs:
                     ek = ik + (e["kind"],)
                     if e["at"] > n or ek in rung:

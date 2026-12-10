@@ -216,7 +216,7 @@ class OneTrade(unittest.TestCase):
         w = self.copy()
         write_json(os.path.join(w, "watchlist.json"), {"mode": "inplay", "date": "2026-12-07", "focus": ["TSLA"]})
         code, out = self.check(w)
-        self.assertIn("focus: NET is not one of today's focus stocks (TSLA; TJR D4, D29", out)
+        self.assertIn("focus: NET is not one of today's focus stocks (TSLA; TJR D29: one chart", out)
         write_json(os.path.join(w, "watchlist.json"), {"mode": "inplay", "date": "2026-12-07", "focus": ["NET"]})
         code, out = self.check(w)
         self.assertEqual(code, 0, out)
@@ -332,7 +332,7 @@ class Tools(unittest.TestCase):
         self.assertIn("NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  B", out)
         self.assertIn("GDDY   RVOL   1.97x  green range  watch  daily bias bearish  skip daily bias bearish: a long is "
                       "counter-daily (TJR D44)", out)
-        self.assertIn("Focus: NET: the only stock that can get a ticket today (TJR D4, D29", out)
+        self.assertIn("Focus: NET: the only stock that can get a ticket today (TJR D29: one chart", out)
         self.assertIn("only a setup of the four models makes a ticket", out)
 
     def test_scanner_refuses_before_the_range_closes(self):

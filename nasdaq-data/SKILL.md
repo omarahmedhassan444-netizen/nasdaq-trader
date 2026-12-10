@@ -7,7 +7,7 @@ description: >-
   brackets, NYSE holidays, early closes), the screener, SEC EDGAR and the
   Fed's, BEA's and Census Bureau's release calendars. Runs the whole day in
   one command (day.py: every day-tradable US stock, the news-day rules,
-  the guide's risk, the 1-2 FOCUS stocks at 16:35 Cairo, the four models
+  the guide's risk, the FOCUS stock at 16:35 Cairo, the four models
   every minute, BUY LIMIT tickets with the 5-minute heads-up and a
   TradingView chart link, alerts, the journal), the models' backtest, the
   setup journal, the drawdown ladder and each model's edge gate. Use when
@@ -134,7 +134,7 @@ Today x0.5: no open drawdown: full risk; news size x0.5.
   TSLA   RVOL   4.39x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
   GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
-Focus: NET: the only stock that can get a ticket today (TJR D4, D29: one or two charts, never thirty). The others are watched and journaled, no tickets.
+Focus: NET: the only stock that can get a ticket today (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, no tickets.
   chart NET    https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1
   (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, opens, levels and gaps are drawn on them. Its News times box for today: leave it empty, no Red or Orange release today)
 16:53 Cairo  SETUP  NET ICT 2022: liquidity raid: entry $373.36, stop $369.99, target $385.85 (1:3.7), grade A. Building the ticket...
