@@ -522,6 +522,20 @@ def pine_times(v):
     return ",".join(("%s/%d" % (t, waits[t])) if t in waits else t for t in release_times(v))
 
 
+def add_release(v, hhmm, wait, why, close="16:00"):
+    """A release heard during the session that no calendar listed (the Fed's statement or the Chair speaking, found in
+    the Fed's RSS): no new entry from 5 minutes before its minute to wait minutes after it, as for a listed release
+    (TJR D19). Shared by v and every copy of it. -> the blackout added, or None outside the session"""
+    if not ("09:30" <= hhmm < close):
+        return None
+    t = int(hhmm[:2]) * 60 + int(hhmm[3:5])
+    a, b = t - 5, t + int(wait)
+    bo = ("%02d:%02d" % (a // 60, a % 60), "%02d:%02d" % (b // 60, b % 60), why)
+    if bo not in v["blackouts"]:
+        v["blackouts"].append(bo)
+    return bo
+
+
 def blocked_at(v, hhmm):
     """The blackout that covers New York time hh:mm, or None."""
     for a, b, why in v.get("blackouts") or []:

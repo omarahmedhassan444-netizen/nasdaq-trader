@@ -79,7 +79,11 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    Bureau) fill every day past the live calendar's two weeks. After each
    release day.py reads the number against its forecast (TJR D19's fraction
    rule): bad for USD = stocks up, a confluence for a long; good for USD =
-   stocks down, shown against it.
+   stocks down, shown against it. All session: the Fed's RSS every 10
+   minutes (a statement, rate action or the Chair speaking that no calendar
+   listed = a 30-minute blackout and a phone alert) and the FOCUS stocks'
+   headlines and SEC filings every 5 minutes (an important item in the
+   session = no new ticket on that stock for 30 minutes, and a phone alert).
 2. The risk (`journal.py`): a ticket risks `max_loss_per_trade_usd` but never
    more than the guide allows for its model (ICT 1% of the budget, TJR 3%,
    Werlein 2%, Powell 1%; on real money a model's first 30 trades less), a day

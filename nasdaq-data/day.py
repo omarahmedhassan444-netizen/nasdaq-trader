@@ -18,7 +18,10 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      Thursday and Friday of NFP weeks, US bank holidays, the Friday before a Monday holiday and days
      without Red/Orange news are STUDY days: every setup is journaled and played out, no tickets
      (ICT Ep10, Ep35-37, Ep40; TJR D19, D38, D43; Powell's red flags). Other Red/Orange releases
-     block new entries for 30 minutes and halve the size (TJR D19, D39);
+     block new entries for 30 minutes and halve the size (TJR D19, D39). All session it reads the
+     Fed's RSS every 10 minutes (a statement, rate action or the Chair speaking that no calendar listed
+     blocks new entries for 30 minutes and is pushed) and the FOCUS stocks' headlines and SEC filings
+     every 5 minutes (an important one in the session holds tickets on that stock for 30 minutes);
   3. sets today's risk. With "guide_risk" (on unless the config says false) a ticket risks your
      max_loss_per_trade_usd but never more than the guide allows for its model: ICT 1% of your
      budget (Ep7, Ep41), TJR 3% (D13, D46), Werlein 2% (his learning tier), Powell the guide's 1%
@@ -92,6 +95,8 @@ import newsday as N  # noqa: E402
 import official as O  # noqa: E402
 import journal as JR  # noqa: E402
 import stock as S  # noqa: E402
+sys.path.insert(1, os.path.join(PACK, "nasdaq-news"))
+import news as NW  # noqa: E402   the headlines and SEC filings of the focus stocks
 
 PY = sys.executable or "python3"
 LEAD_MIN = 5          # minutes of warning before you act; never shortened
@@ -100,6 +105,8 @@ RECORD_AFTER = 5      # minutes after the close before the journal is written
 DOWN_MINUTES = 10     # minutes without data before NO CONNECTION is pushed
 LATE_SECONDS = 300    # data this late makes every setup LATE: DATA LATE is pushed
 SLEEP_GAP = 180       # a gap this long between two clock readings means the computer slept
+FED_EVERY = 10        # minutes between two reads of the Fed's RSS feeds during the session
+NEWS_EVERY = 5        # minutes between two reads of the focus stocks' headlines and SEC filings
 
 # The guide's risk per trade, in % of your budget: (a model's first real-money trades, its maximum)
 LEARNING_WEEK = JR.LEARNING_WEEK   # ICT: 1 trade a week while learning (the guide's overview; Ep1)
@@ -128,6 +135,63 @@ def at(utc):
 def stamp(utc):
     """The log's time: "16:35 Cairo"."""
     return E.to_cairo(utc).strftime("%H:%M ") + E.CAIRO
+
+
+def fed_key(h):
+    return h.get("link") or "%s|%s" % (h.get("utc"), h.get("title"))
+
+
+def fed_update(v, day, seen, wait, close_hm="16:00", read=None):
+    """Read the Fed's RSS feeds again (official.py) and find what is new today. A Red one (a policy statement, the
+    minutes, a rate or emergency action, the Chair speaking: official.fed_red) inside the session gets the blackout of
+    a Red release (newsday.add_release). read() -> (official doc, errors); tests pass their own.
+    -> ([(item, red, blackout or None)], error or None)"""
+    try:
+        doc, errs = read() if read else O.refresh(only=("fedrss",))
+    except Exception as e:                      # the last copy still applies; try again next time
+        return [], "the Fed's RSS feeds: %s" % e
+    out = []
+    for h in sorted(doc.get("headlines") or [], key=lambda x: x.get("utc") or ""):
+        k = fed_key(h)
+        if k in seen:
+            continue
+        seen.add(k)
+        try:
+            et = E.to_et(datetime.datetime.strptime(h["utc"], "%Y-%m-%dT%H:%M:%SZ"))
+        except (KeyError, ValueError):
+            continue
+        if et.date() != day:
+            continue
+        red = O.fed_red(h, doc.get("chair"))
+        bo = N.add_release(v, et.strftime("%H:%M"), wait, "the Fed: %s (%s) at %s: wait %d minutes (TJR D19)" % (
+            h.get("title"), h.get("category") or "the Fed", N._at(day, et.strftime("%H:%M")), wait),
+            close_hm) if red else None
+        out.append((h, red, bo))
+    return out, (errs[0] if errs else None)
+
+
+def stock_news(syms, now, seen, fetcher, first_hours=18):
+    """The new headlines (TradingView) and SEC filings of these stocks (nasdaq-news news.py). The first read goes back
+    first_hours (last night's and this morning's news: the catalyst); later reads bring only what is new.
+    -> (items, errors): items newest last, each with "time" (aware UTC or None), "important" and "touches"."""
+    errors = []
+    watch = dict((x, None) for x in syms)
+    items = NW.dedupe(NW.tag(NW.collect(fetcher, watch, sec=True, errors=errors), watch))
+    since = now - datetime.timedelta(hours=first_hours)
+    out = []
+    for it in items:
+        if not it.get("touches"):
+            continue
+        fp = NW.fingerprint(it)
+        if fp in seen:
+            continue
+        seen.add(fp)
+        t = NW.naive(it["time"]) if it.get("time") else None
+        if t is None or t < since or t > now + datetime.timedelta(minutes=10):
+            continue
+        out.append(it)
+    out.sort(key=lambda i: NW.naive(i["time"]))
+    return out, errors
 
 
 # ---------------------------------------------------------------- the clock
@@ -557,6 +621,13 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         down_since = None
         act_done, act_at = set(), None          # the release minutes whose numbers are in (or no longer awaited)
         heard = set((r["time"], r["title"]) for r in v["readings"] if r.get("actual") is not None)
+        # the news all session: the Fed's RSS every FED_EVERY minutes, the focus stocks' own news every NEWS_EVERY
+        wait = int(cfg.get("news_wait_min") or N.DEFAULTS["news_wait_min"])
+        close_hm = close_et.strftime("%H:%M")
+        fed_seen = set(fed_key(h) for h in O._read(O.OFFICIAL).get("headlines") or [])
+        fed_at = news_at = None
+        news_seen, stock_wait, news_first = set(), {}, True
+        news_fetch = NW.Fetcher(cfg=cfg) if live else None
         say("%s  watching %d stocks %s until %s; tickets until %s." % (
             stamp(clock.now()), len(watch), "every minute" if step == 1 else "every 5 minutes (a replay of 5-minute bars)",
             at(E.et_to_utc(flat_et)), at(E.et_to_utc(cutoff_et))))
@@ -633,6 +704,60 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                         if any(r["time"] == t and r.get("actual") is not None for r in rs) or \
                                 late.total_seconds() >= O.WAIT_ACTUAL_MIN * 60:
                             act_done.add(t)
+            if live and (fed_at is None or (now - fed_at).total_seconds() >= FED_EVERY * 60 - 5):
+                fed_at = now
+                got, err = fed_update(v, day, fed_seen, wait, close_hm)
+                if err and "fedrss" not in said:
+                    said.add("fedrss")
+                    say("%s  note: %s (the last copy still applies)" % (stamp(now), err))
+                for h, red, bo in got:
+                    t = datetime.datetime.strptime(h["utc"], "%Y-%m-%dT%H:%M:%SZ")
+                    if red:
+                        msg = ("The Fed at %s: %s (%s). %s" % (
+                            at(t), h.get("title"), h.get("category") or "", "No new entry until %s (TJR D19: wait %d "
+                            "minutes; price action over the headline). An unfilled limit: cancel it." % (
+                                N._at(day, bo[1]), wait) if bo else "Outside the session: no blackout."))
+                        say("%s  FED NEWS  %s" % (stamp(now), msg))
+                        notify("NASDAQ FED NEWS", msg, True, click=h.get("link"))
+                    else:
+                        say("%s  the Fed: %s (%s) at %s." % (stamp(now), h.get("title"), h.get("category") or "",
+                                                             at(t)))
+            news_syms = sorted(set(focus) | set(t.s["symbol"] for t in tickets
+                                                if t.status() in (None, "open", "pending")))
+            if live and news_syms and (news_at is None or (now - news_at).total_seconds() >= NEWS_EVERY * 60 - 5):
+                news_at = now
+                items, errs = stock_news(news_syms, now, news_seen, news_fetch, 18 if news_first else 1)
+                news_first = news_first and bool(errs)      # until one read works: last night's news too
+                for e in errs:
+                    key = "news:" + e.split(":")[0]
+                    if key not in said:
+                        said.add(key)
+                        say("%s  note: %s" % (stamp(now), e))
+                for it in items:
+                    t = NW.naive(it["time"])
+                    t_hm = E.to_et(t).strftime("%H:%M")
+                    who = ",".join(it["touches"])
+                    head = "%s %s: %s (%s, %s)" % ("!" if it["important"] else " ", who, it["title"], it["source"],
+                                                   at(t))
+                    if not it["important"]:
+                        say("%s  news  %s" % (stamp(now), head.strip()))
+                        continue
+                    msg = "%s: %s (%s, %s)." % (who, it["title"], it["source"], at(t))
+                    if E.to_et(t).date() == day and "09:30" <= t_hm < close_hm:
+                        end = E.to_et(t) + datetime.timedelta(minutes=wait)
+                        why = ("its own news at %s: %s; wait %d minutes, price action over the headline (TJR D19)"
+                               % (N._at(day, t_hm), it["title"][:80], wait))
+                        for sym_ in it["touches"]:
+                            stock_wait[sym_] = (end.strftime("%H:%M"), why)
+                        msg += " No new ticket on %s until %s (TJR D19: wait %d minutes)." % (
+                            who, N._at(day, end.strftime("%H:%M")), wait)
+                        if any(t_.s["symbol"] in it["touches"] and t_.status() in (None, "open", "pending")
+                               for t_ in tickets):
+                            msg += " Your ticket on it: check the chart; an unfilled limit can be cancelled."
+                    else:
+                        msg += " Before the open: the catalyst (a headline is a lead, not a fact)."
+                    say("%s  NEWS  %s" % (stamp(now), msg))
+                    notify("NASDAQ NEWS %s" % who, msg, False, click=it.get("link"))
             src = bars1 if step == 1 else intraday
             index = {}
             for s_ in ("QQQ", "SPY"):
@@ -736,6 +861,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     why = "no time left to give you the 5-minute heads-up before it expires"
                 elif sym in halted:
                     why = "%s is halted" % sym
+                elif sym in stock_wait and E.to_et(now).strftime("%H:%M") < stock_wait[sym][0]:
+                    why = stock_wait[sym][1]
                 if why:
                     log["skipped"].append(sym)
                     say("%s  SETUP  %s. No ticket: %s." % (stamp(now), line, why))

@@ -233,6 +233,18 @@ class Store(unittest.TestCase):
         self.assertEqual(doc2["sources"]["bea"]["read"], doc["sources"]["bea"]["read"])
         self.assertTrue(any(e["source"] == "bea" and e["date"] == "2026-12-23" for e in doc2["events"]))
 
+    def test_the_session_read_of_the_feeds_is_not_the_days_full_read(self):
+        path = os.path.join(workdir(), "official.json")
+        doc, _ = O.refresh(path, NOW, fake_http())
+        http = fake_http()
+        later = NOW + datetime.timedelta(hours=6)
+        doc2, errs = O.refresh(path, later, http, only=("fedrss",))      # day.py, every 10 minutes
+        self.assertEqual(errs, [])
+        self.assertTrue(all("feeds" in u for u in http.calls))          # only the Fed's RSS was read
+        self.assertEqual(doc2["fetched"], doc["fetched"])                # the full read stays due on time
+        self.assertEqual(doc2["sources"]["fedrss"]["read"], later.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual(len(doc2["events"]), len(doc["events"]))        # the calendars are kept
+
     def test_ensure_reads_once_a_day_and_never_raises(self):
         path = os.path.join(workdir(), "official.json")
         http = fake_http()

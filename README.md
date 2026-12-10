@@ -140,7 +140,13 @@ does, in order:
    (TJR D19's fraction rule: worse than forecast is bad for the dollar and
    good for stocks): bad for the dollar is a confluence for a long, good for
    it is noted against the long (`"news_fraction": "strict"` makes it a
-   block).
+   block). All session it keeps reading: the Fed's own feed every 10
+   minutes (a surprise statement, rate action or the Chair speaking blocks
+   new entries for 30 minutes, like a Red release, and rings your phone),
+   and the FOCUS stocks' headlines and SEC filings every 5 minutes (an
+   important one, such as results, an offering, an FDA decision, a
+   downgrade or a deal, rings your phone; in the session it holds new
+   tickets on that stock for 30 minutes: price action over the headline).
 2. **The risk.** Each model's risk a ticket, the guide's way (below), the
    drawdown ladder, the day's cap, and each model's edge gate.
 3. **The universe.** Every common stock on NASDAQ, NYSE, NYSE American and

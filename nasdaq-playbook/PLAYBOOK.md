@@ -83,8 +83,11 @@ a strong run before 07:00, SMT and an entry in the OTE (Ep35); no swept equal lo
 deeper daily FVG (Ep39); no bias flip earlier in the day (Ep38); after a Red or Orange release, TJR's
 fraction rule (D19) read on the official numbers (official.py: a number worse than forecast is bad for
 the dollar, so stocks up: a confluence; better than forecast is good for the dollar: context against
-the long, or a block with `"news_fraction": "strict"`). Part 6 lists every rule of the consolidated
-reference and where it lives.
+the long, or a block with `"news_fraction": "strict"`); the news read all session (day.py: the Fed's RSS
+every 10 minutes, a statement, rate action or the Chair speaking that no calendar listed blocks new entries
+for 30 minutes like a Red release; the FOCUS stocks' headlines and SEC filings every 5 minutes, an important
+one in the session holds new tickets on that stock for 30 minutes, TJR D19: price action over the headline).
+Part 6 lists every rule of the consolidated reference and where it lives.
 
 On the chart [TOOL] `nasdaq-playbook/guide.pine`: a TradingView indicator that draws these rules on
 the candles with the same numbers as the tool: the windows (AM, Powell's 10:00-11:00, Werlein's

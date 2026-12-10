@@ -341,6 +341,23 @@ def parse_rss(text, label=""):
     return sorted(out, key=lambda h: h["utc"], reverse=True)
 
 
+# The Fed's own releases that move the market like a Red event: a policy statement, the minutes, the projections,
+# a rate or emergency action (not the discount-rate minutes or a schedule), and the Chair's speeches and testimony.
+RED_POLICY = re.compile(r"FOMC statement|Minutes of the Federal Open Market Committee|economic projections|"
+                        r"federal funds|interest rates?\b|unscheduled|emergency|liquidity facilit|swap lines?", re.I)
+
+
+def fed_red(h, chair=None):
+    """Is one of the Fed's RSS items (parse_rss) a Red release: a policy action or the Chair speaking?"""
+    title = str(h.get("title") or "")
+    cat = str(h.get("category") or "")
+    if cat.startswith("Monetary") and RED_POLICY.search(title) and not re.search(
+            r"discount rate meetings|schedule", title, re.I):
+        return True
+    who = title.split(",")[0].strip().lower()
+    return bool(chair) and cat in ("Speech", "Testimony") and who == str(chair).split()[-1].lower()
+
+
 # ---------------------------------------------------------------- the BEA and the Census Bureau
 
 def bea_release(title):
@@ -666,6 +683,8 @@ def refresh(path=OFFICIAL, now_utc=None, http=None, only=None):
                 events.append(e)
     # the FOMC page wins for the decision days (it marks the projections): the feed's copy is the same release
     events = _dedupe(events, prefer=lambda e: e.get("from") == "fomc")
+    if only and set(only) != set(SOURCES):      # a partial read (the Fed's RSS during the session) is not a full one
+        stamp = doc.get("fetched") or ""
     doc.update({"created_by": "nasdaq-data official.py", "fetched": stamp, "sources": srcs, "chair": chair,
                 "meetings": meetings, "events": events,
                 "note": "Official US release dates, New York time: the Federal Reserve, the BEA, the Census Bureau. "
