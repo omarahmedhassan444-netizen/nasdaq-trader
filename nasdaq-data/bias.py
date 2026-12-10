@@ -2,8 +2,9 @@
 """The daily bias and the day's map: where price is drawn, and the levels the models trade.
 
   bias(daily)              ICT's three steps (Ep10: framework, the next draw on liquidity,
-                           premium/discount), TJR's daily BOS anchor (D34) and the weekly read
-                           (TJR D4 line chart; ICT Ep2 / Ep40 weekly expansion)
+                           premium/discount), TJR's daily BOS anchor (D34), the weekly read
+                           (TJR D4 line chart; ICT Ep2 / Ep40 weekly expansion) and yesterday's
+                           close through a daily order block's mean threshold (ICT Ep35)
   three_day(daily)         the 3-day context (ICT checklist 6): Daily Rebalance (Ep25), Purge and
                            Revert (Ep19), Outside Day -> Consolidation Day (Ep32), mid-range chop
                            (Ep7, Ep32), an indecisive daily candle (Ep9)
@@ -178,13 +179,54 @@ def bodies_on(daily, dates):
     return out
 
 
+def ob_through(daily, look=3):
+    """ICT Ep35: a daily candle through a bearish order block's mean threshold means strength (and through a
+    bullish one's, weakness). Yesterday's candle against the order blocks of the last `look` daily swing highs
+    and lows: a block that worked (a later close beyond its far side) and that no close had gone through since,
+    crossed by yesterday's close (opened, or the day before closed, on the other side of its 50%).
+    -> {"dir": "up"|"down", "mean", "low", "high", "date", "text"} or None (none, or both ways)"""
+    if len(daily) < 6:
+        return None
+    y, prior = daily[-1], daily[:-1]
+    sw = I.swings(prior)
+    found = []
+    for side, want in (("bear", "high"), ("bull", "low")):
+        for s in [x for x in sw if x["side"] == want][-look:][::-1]:
+            ob = I.order_block(prior, s["i"], side)
+            if not ob:
+                continue
+            after = prior[ob["last"] + 1:]
+            m = ob["mean"]
+            if side == "bear":
+                worked = any(b["c"] < ob["low"] for b in after)
+                held = all(b["c"] <= m for b in after)
+                crossed = y["c"] > m and (y["o"] <= m or prior[-1]["c"] <= m)
+            else:
+                worked = any(b["c"] > ob["high"] for b in after)
+                held = all(b["c"] >= m for b in after)
+                crossed = y["c"] < m and (y["o"] >= m or prior[-1]["c"] >= m)
+            if worked and held and crossed:
+                d = I.et(prior[ob["first"]]).date().isoformat()
+                found.append({"dir": "up" if side == "bear" else "down", "mean": m, "low": ob["low"],
+                              "high": ob["high"], "date": d,
+                              "text": "yesterday closed %s the mean threshold %.2f of the daily %s order block "
+                                      "%.2f-%.2f (%s): %s (ICT Ep35)" % (
+                                          "above" if side == "bear" else "under", m,
+                                          "bearish" if side == "bear" else "bullish", ob["low"], ob["high"], d,
+                                          "strength" if side == "bear" else "weakness")})
+                break
+    if len(set(f["dir"] for f in found)) != 1:
+        return None
+    return found[0]
+
+
 def bias(daily, price=None, whipsaw=None):
     """The daily bias of one chart from its daily bars (the days BEFORE today, oldest first). whipsaw = the
     FOMC decision dates: their wicks are left out of the dealing range (ICT Ep40: ignore FOMC whipsaw wicks).
     -> {"bias": "bullish"|"bearish"|"neutral", "score", "why": [...], "weekly", "daily_bos",
-        "framework", "dol": (price, name) or None, "zone", "dealing_range"}"""
+        "framework", "ob_through" (ICT Ep35, ob_through()), "dol": (price, name) or None, "zone", "dealing_range"}"""
     out = {"bias": "neutral", "score": 0.0, "why": [], "weekly": "range", "daily_bos": None,
-           "framework": None, "dol": None, "zone": None, "dealing_range": None}
+           "framework": None, "ob_through": None, "dol": None, "zone": None, "dealing_range": None}
     if len(daily) < 10:
         out["why"].append("fewer than 10 daily bars: no bias")
         return out
@@ -223,6 +265,12 @@ def bias(daily, price=None, whipsaw=None):
         score -= 1
     if out["framework"]:
         out["why"].append(out["framework"])
+    # ICT Ep35: yesterday's candle through an order block's mean threshold
+    obt = ob_through(daily)
+    out["ob_through"] = obt
+    if obt:
+        score += 0.5 if obt["dir"] == "up" else -0.5
+        out["why"].append(obt["text"])
     # ICT step 2, the next draw on liquidity
     d = draws(daily, price)
     up_d, dn_d = (d["above"][0] if d["above"] else None), (d["below"][0] if d["below"] else None)

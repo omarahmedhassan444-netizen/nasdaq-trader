@@ -1,7 +1,7 @@
 """The guide's rules that used to be judged by hand: ICT Ep32's strict outside day, ICT Ep16's mitigation block,
 ICT Ep19's Rattlesnake rule on the 1H chart, ICT's trail under the order blocks, the opposing SMT (Powell, Werlein),
-Werlein's -2.0/-2.5 band, Powell's other stops, the breakaway gap, the weekend prep and the paper shorts (the guide
-teaches both sides: the long models run on a mirror of the chart)."""
+Werlein's -2.0/-2.5 band, Powell's other stops, the breakaway gap, the weekend prep, ICT Ep35's order block mean
+threshold and the paper shorts (the guide teaches both sides: the long models run on a mirror of the chart)."""
 
 import datetime
 import os
@@ -473,6 +473,33 @@ class Connection(unittest.TestCase):
             self.assertEqual(h.call_args[0][0], ["B", "C"])
         self.assertEqual((sorted(intraday), sorted(daily), failed), (["A", "B"], ["A", "B"], {"C": "no internet"}))
         self.assertEqual(D_.reread(intraday, daily, {}), 0)
+
+
+class ObMeanThreshold(unittest.TestCase):
+    """ICT Ep35: a daily candle through a bearish order block's mean threshold means strength; through a
+    bullish one's, weakness (the paper short's mirror reads it as strength)."""
+    ROWS = [(10.05, 10.1, 9.9, 10.0)] * 4 + [
+        (10.05, 10.5, 10.0, 10.45),         # 4-5: the up-close candles at the swing high: the bearish block
+        (10.45, 10.8, 10.4, 10.7),          #      (the bodies 10.05-10.70: the mean threshold 10.375)
+        (10.7, 10.72, 9.8, 9.85),           # 6: it worked: a close under the block
+        (9.85, 9.95, 9.6, 9.7),
+        (9.7, 9.9, 9.5, 9.8),               # held: no close above 10.375 since
+        (9.8, 10.7, 9.75, 10.6)]            # yesterday: through it
+
+    def test_strength(self):
+        r = B.ob_through(daily_from(self.ROWS))
+        self.assertEqual((r["dir"], r["mean"]), ("up", 10.375))
+        self.assertIn("closed above the mean threshold 10.38 of the daily bearish order block", r["text"])
+        self.assertIsNone(B.ob_through(daily_from(self.ROWS[:-1] + [(9.8, 10.3, 9.75, 10.2)])))   # under it
+
+    def test_the_mirror_is_weakness(self):
+        self.assertEqual(B.ob_through(M.mirror_bars(daily_from(self.ROWS), 21.0))["dir"], "down")
+
+    def test_on_a_real_chart(self):
+        daily = [b for b in S.read_bars(S.find_file(DAY1M, "1d", "MOD"))[0]][:-1]
+        r = B.ob_through(daily)
+        self.assertEqual((r["dir"], r["mean"], r["date"]), ("down", 143.48, "2026-12-02"))
+        self.assertIn(r["text"], B.bias(daily)["why"])
 
 
 if __name__ == "__main__":

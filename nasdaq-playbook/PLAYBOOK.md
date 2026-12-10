@@ -311,7 +311,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - Anchor the Fib on the impulsive leg in the trade's direction. [TOOL]
 
 ### Ep35
-- A daily candle through a bearish OB's mean threshold means strength. [KNOW]
+- A daily candle through a bearish OB's mean threshold means strength. [TOOL] bias.ob_through: yesterday's close through the 50% of the bodies of a recent daily bearish order block that worked and had held adds +0.5 to the daily bias (strength); through a bullish one's, -0.5 (weakness, the paper short's strength).
 - Anchor the second stage of a two-stage range. [TOOL] Powell's 50% reset protocol (ict.unbalanced_leg).
 - TradingView Compare SMT: plot source Low for bullish, High for bearish. [TOOL] smt(use="wick"/"body").
 - A strong move before 7 AM means a deeper pullback + 8:30-9:30 SMT. [TOOL] NQ/ES before 07:00 ET (bias.market "pre7"): an AM long then needs SMT with its index, and after a run up an entry in the OTE, 62% or deeper (models.pre7_check).
