@@ -15,7 +15,7 @@
 //   gaps     fair value gaps with their 50% (CE) until a candle closes through (then iFVG, TJR D33); today's
 //            opening gap and this week's (ICT Ep34)
 //   stops    today's relative equal highs and lows, and the sweeps of the key lows and highs
-//   ticket   today's entry, stop, TP1, TP2 and target (day.py prints the line)
+//   ticket   today's entry, stop, TP1, TP2 and target (day.py prints the line; a stop above the entry is a paper short)
 //   table    the time in Cairo (New York), the window, the news, the PO3 opens, the pre-market range (Seek &
 //            Destroy), the dollar index, the ticket, and whether the chart is set up right
 // Every time shows Cairo first and New York in brackets, as the tool prints it.
@@ -25,7 +25,11 @@
 // 1-minute candles (the guide's execution time frame; 5 minutes for TJR's structure) with extended hours on
 // (the 04:00 open and the pre-market range are part of the rules). Paste the lines day.py prints into the News
 // times and Ticket boxes (the indicator's gear icon > Inputs). Paper trading tool. Not financial advice.
-indicator("nasdaq-trader guide", shorttitle = "guide", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 300)
+// It calculates on the last 5,000 candles only (calc_bars_count: about 5 days of 1-minute candles with extended hours,
+// enough for yesterday's and the 3-day range; last week's comes from a weekly request), so it loads in seconds.
+// If its name in the chart legend shows loading dots for long, reload the page (a chart left open while the
+// computer slept can stay stuck).
+indicator("nasdaq-trader guide", shorttitle = "guide", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 300, calc_bars_count = 5000)
 
 // ---------------------------------------------------------------- inputs
 
@@ -572,13 +576,15 @@ tkStop = tkOk ? array.get(tk, 1) : na
 tkTarget = tkOk ? array.get(tk, 2) : na
 tkTp1 = array.size(tk) >= 4 ? array.get(tk, 3) : na
 tkTp2 = array.size(tk) >= 5 ? array.get(tk, 4) : na
-tkRr = tkOk and tkEntry > tkStop ? (tkTarget - tkEntry) / (tkEntry - tkStop) : na
+tkShort = tkOk and tkStop > tkEntry               // a paper short (day.py's SELL SHORT LIMIT): the stop above
+tkRr = tkOk and tkEntry > tkStop ? (tkTarget - tkEntry) / (tkEntry - tkStop) : tkShort ? (tkEntry - tkTarget) / (tkStop - tkEntry) : na
+tkSide = tkShort ? "SELL SHORT LIMIT (paper) " : "BUY LIMIT "
 if intra and isLastDay and tkOk
     tkFrom = na(o930.t) ? dayT0 : o930.t
-    lvl(tkE, tkEntry, tkFrom, color.new(color.blue, 0), line.style_solid, "BUY LIMIT " + px(tkEntry) + " (1:" + str.tostring(tkRr, "0.0") + "): place it 5 minutes after the setup, never chase")
+    lvl(tkE, tkEntry, tkFrom, color.new(color.blue, 0), line.style_solid, tkSide + px(tkEntry) + " (1:" + str.tostring(tkRr, "0.0") + "): place it 5 minutes after the setup, never chase")
     lvl(tkS, tkStop, tkFrom, color.new(color.red, 0), line.style_solid, "STOP " + px(tkStop) + ": a hard stop in the bracket")
     lvl(tkT, tkTarget, tkFrom, color.new(color.green, 0), line.style_solid, "TARGET " + px(tkTarget))
-    lvl(tk1, tkTp1, tkFrom, color.new(color.green, 40), line.style_dashed, "TP1 " + px(tkTp1) + ": the first partial, the stop to breakeven")
+    lvl(tk1, tkTp1, tkFrom, color.new(color.green, 40), line.style_dashed, "TP1 " + px(tkTp1) + ": the first partial" + (tkShort ? " (buy back half)" : "") + ", the stop to breakeven")
     lvl(tk2, tkTp2, tkFrom, color.new(color.green, 40), line.style_dashed, "TP2 " + px(tkTp2) + ": the second partial")
 
 // ---------------------------------------------------------------- the news (TJR D19)
@@ -681,7 +687,7 @@ dxyText() =>
     s
 
 ticketText() =>
-    tkOk ? "BUY LIMIT " + px(tkEntry) + ", stop " + px(tkStop) + ", target " + px(tkTarget) + (na(tkRr) ? "" : ", 1:" + str.tostring(tkRr, "0.0")) : "none typed: paste the Ticket line day.py prints"
+    tkOk ? tkSide + px(tkEntry) + ", stop " + px(tkStop) + ", target " + px(tkTarget) + (na(tkRr) ? "" : ", 1:" + str.tostring(tkRr, "0.0")) : "none typed: paste the Ticket line day.py prints"
 
 chartText() =>
     string s = "all set"

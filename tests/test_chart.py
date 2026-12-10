@@ -133,6 +133,8 @@ class GuidePine(unittest.TestCase):
     def test_a_pine_v6_indicator_on_the_chart(self):
         self.assertTrue(self.src.startswith("//@version=6\n"))
         self.assertIn('indicator("nasdaq-trader guide", shorttitle = "guide", overlay = true', self.src)
+        self.assertIn("calc_bars_count = 5000)", self.src)     # the last 5,000 candles only: it loads in seconds
+        self.assertIn('tkSide = tkShort ? "SELL SHORT LIMIT (paper) " : "BUY LIMIT "', self.src)   # a paper short
         self.assertIn('NY = "America/New_York"', self.src)
         self.assertIn('CAIRO = "Africa/Cairo"', self.src)
         self.assertIn('" Cairo (" + str.format_time(t, "HH:mm", NY) + " NY)"', self.src)      # Cairo (New York)
