@@ -72,7 +72,8 @@ def store(doc, path=JOURNAL):
 
 
 def key(s):
-    return "%s|%s|%s|%s" % (s["date"], s["symbol"], s["model"], s.get("confirm_hm"))
+    k = "%s|%s|%s|%s" % (s["date"], s["symbol"], s["model"], s.get("confirm_hm"))
+    return k + "|short" if s.get("side") == "short" else k
 
 
 def add(doc, setups):
@@ -101,7 +102,7 @@ def row(s, res=None, ticketed=False, study=False, size=None):
     """The journal's copy of a setup (models.make) and its played-out result (models.simulate)."""
     keep = ("date", "symbol", "model", "name", "variant", "confirm_hm", "live_hm", "expire_hm", "entry", "stop", "tp1",
             "tp2", "target", "risk", "rr", "rr_tp1", "rr_tp2", "grade", "extras", "setup", "confluences", "why_not",
-            "tp1_label", "tp2_label", "target_label", "notes", "session", "focus", "real")
+            "tp1_label", "tp2_label", "target_label", "notes", "session", "focus", "real", "side", "pivot")
     out = dict((k, s.get(k)) for k in keep)
     out["ticketed"] = bool(ticketed)
     out["study"] = bool(study)

@@ -50,8 +50,9 @@ python3 "${CLAUDE_SKILL_DIR}/../nasdaq-data/modeltest.py" --top 300 --interval 1
 
 All four teach one engine: sweep resting liquidity, confirm a shift with a
 displacement, enter on the retracement into the gap it left, stop beyond the
-sweep, target the opposite liquidity. The tool trades them long only (a cash
-account never sizes a short).
+sweep, target the opposite liquidity. The tool trades them long, and on a
+bearish daily short on PAPER only (a cash account cannot short; the same
+models run on the chart's mirror, so every rule is the same).
 
 | Model | Window (Cairo, New York) | Trigger | Stop | Min R:R |
 | --- | --- | --- | --- | --- |

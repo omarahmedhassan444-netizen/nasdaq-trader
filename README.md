@@ -159,7 +159,8 @@ does, in order:
    no earnings today, not halted) are in play. Each gets its daily bias, its
    map (old highs and lows, the opens, gaps, order blocks, and the same read
    on its 1H and 4H candles) and its index. The
-   best with a bullish daily bias and no weekly trend against it (a clean 1H
+   best with a bullish daily bias and no weekly trend against it (or a
+   bearish one: a PAPER short, a long first at the same grade; a clean 1H
    chart first; a muddy 1H is skipped: ICT's Rattlesnake rule) is today's
    FOCUS, the only stock that can get a ticket (TJR D29: one chart, never
    thirty); the others are watched and journaled. Its daily, 1H and 15m
@@ -192,7 +193,7 @@ Today x0.5: no open drawdown: full risk; news size x0.5.
 16:35 Cairo  4 stocks had a complete opening range; 4 in play for the models (opening-range RVOL >= 1.5x, highest first):
   MOD    RVOL  12.03x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
   TSLA   RVOL   4.39x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
-  GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
+  GDDY   RVOL   1.97x  green range  watch  daily bias bearish  SHORT (paper) B: daily bias bearish, the weekly in a range
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
 Focus: NET: the only stock that can get a ticket today (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, no tickets.
   chart NET    https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1
@@ -221,7 +222,9 @@ python3 nasdaq-data/day.py --offline tests/fixtures/day1m --now "2026-12-07 09:2
 ## The study guide, as rules
 
 The guide's educators teach on index futures and forex; this pack applies
-the same price action to US stocks, long only, from a cash account.
+the same price action to US stocks from a cash account: longs, and on a
+bearish daily the shorts as PAPER tickets (a cash account cannot short; the
+same four models run on the chart's mirror, so every rule is the same).
 
 | Model | Window (Cairo, New York) | Trigger | Stop | Min R:R |
 | --- | --- | --- | --- | --- |
@@ -426,7 +429,8 @@ windows, waits and thresholds against the models' own settings.
   re-uploaded in February 2026) that he was not profitable live.
 - Paper trading by default. Going live is your decision, in your own config,
   and the model's own edge gate has to be open too (`require_paper_edge`).
-- No options, margin borrowing, short selling or leverage.
+- No options, margin borrowing, short selling or leverage: day.py's shorts are
+  PAPER tickets only, to practise the guide's other side in TradingView's paper trading.
 - US rules the risk check keeps: a cash account buys only with settled cash
   (T+1); the $25,000 pattern-day-trader rule ended on June 4, 2026, but
   brokers may keep it until October 20, 2027 (`broker_enforces_pdt`); no day

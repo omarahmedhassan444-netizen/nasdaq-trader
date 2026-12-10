@@ -543,6 +543,35 @@ def week_outlook(daily, week_of=None):
     return out
 
 
+FLIP = {"bullish": "bearish", "bearish": "bullish", "rising": "falling", "falling": "rising", "on": "off",
+        "off": "on", "higher": "lower", "lower": "higher", "up": "down", "down": "up"}
+
+
+def mirror_market(mkt):
+    """The market read as a short sees it, for the long models run on a mirrored chart (models.context_short): a
+    falling dollar is the risk-off a short wants, a bearish index the trend it joins, a run DOWN before 07:00 the
+    run ICT Ep35 warns about. The facts are the same; only their direction is flipped. -> a new dict"""
+    if not mkt:
+        return {}
+    out = dict(mkt)
+    out["indexes"] = dict((s, dict(b, bias=FLIP.get(b.get("bias"), b.get("bias"))))
+                          for s, b in (mkt.get("indexes") or {}).items())
+    if mkt.get("dxy"):
+        d = dict(mkt["dxy"])
+        d["bias"] = FLIP.get(d.get("bias"), d.get("bias"))
+        d["state"] = FLIP.get(d.get("state"), d.get("state"))
+        d["change_5d_pct"] = -float(d.get("change_5d_pct") or 0)
+        out["dxy"] = d
+    out["risk"] = FLIP.get(mkt.get("risk"), mkt.get("risk"))
+    if mkt.get("pre7"):
+        out["pre7"] = dict(mkt["pre7"], run_pct=-float(mkt["pre7"]["run_pct"]))
+    if mkt.get("week"):
+        out["week"] = dict((s, dict(w, expect=FLIP.get(w.get("expect"), w.get("expect"))))
+                           for s, w in mkt["week"].items())
+    out["mirrored"] = True
+    return out
+
+
 def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):
     """The index context of the day.
     index_daily = {"SPY": daily bars, "QQQ": ..., "DIA": ..., "IWM": ...}

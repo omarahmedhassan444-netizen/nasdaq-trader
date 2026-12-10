@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The guide's four setups, on US stocks, long only (this pack sizes long trades for a cash account).
-They are the ONLY way this pack trades.
+"""The guide's four setups, on US stocks. Written long (this pack sizes long trades for a cash account); a
+short is the same models on the chart's mirror, on paper only (context_short, scan_short, "shorts": "paper"
+or "off"). They are the ONLY way this pack trades.
 
     ict2022   ICT 2022 Mentorship. Its two triggers (Ep24): (1) a liquidity raid: a sweep of sell
               stops (a wick under an old low and a close back above it; a run does not count, Ep23)
@@ -74,6 +75,7 @@ slippage. Not financial advice.
 
 import datetime
 import math
+import re
 
 import ict as I
 import official as O
@@ -91,7 +93,8 @@ DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12
             "mss_within_min": 45, "fvg_cascade": [5, 4, 3, 2, 1], "invalid_exit": True, "min_index_corr": 0.5,
             "fee_pct": 0.003, "slippage_pct": 0.05, "max_cost_r": 0.25,
             "min_grade": "", "focus": 1, "ladder_models": ["ict2022"], "lunch_partial_models": ["ict2022"],
-            "ob_trail_models": ["ict2022"], "dxy_filter": "strict", "no_wick_rule": True, "seek_destroy": "skip", "fast_market_atr": 1.0,
+            "ob_trail_models": ["ict2022"], "shorts": "paper", "dxy_filter": "strict", "no_wick_rule": True,
+            "seek_destroy": "skip", "fast_market_atr": 1.0,
             "violent_wick_x": 3.0, "post_news_min": 30, "tjr_counter_size": 0.1, "news_fraction": "confluence",
             "grade_extras": {"A+": 3, "A": 2, "B": 1},
             "min_rr": {"ict2022": 2.0, "tjr": 1.5, "werlein": 2.0, "powell10": 4.0},
@@ -698,7 +701,10 @@ def common_extras(c, entry):
 def news_reading(c, ci):
     """TJR D19's fraction rule on the Red/Orange numbers released by the close of the confirming candle ci (the
     news verdict's readings: actual against forecast, official.py). -> official.fraction's dict"""
-    return O.fraction((c.get("news") or {}).get("readings"), hm(c, ci))
+    fr = O.fraction((c.get("news") or {}).get("readings"), hm(c, ci))
+    if c.get("mirror") and fr.get("usd") in ("good", "bad"):
+        fr = dict(fr, usd="bad" if fr["usd"] == "good" else "good", real=fr["usd"])   # for a short: flipped
+    return fr
 
 
 def news_extra(c, ci, st):
@@ -709,6 +715,9 @@ def news_extra(c, ci, st):
     fr = news_reading(c, ci)
     if fr["usd"] != "bad":
         return []
+    if c.get("mirror"):
+        return [("news_usd", fact(c, "the released numbers were good for USD (%s): stocks down by TJR D19's fraction "
+                                     "rule" % fr["short"]))]
     return [("news_usd", "the released numbers were bad for USD (%s): stocks up by TJR D19's fraction rule"
              % fr["short"])]
 
@@ -945,12 +954,14 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
         s["context"].append("a mid-range day: the final target is nearby session liquidity, not a multi-day draw "
                             "(ICT Ep7: surgical strikes)")
     if c["day"].month == 5:
-        s["context"].append("May: a bearish seasonal tendency for the index futures (ICT Ep21); read it with the "
-                            "dollar")
+        s["context"].append(fact(c, "May: a bearish seasonal tendency for the index futures (ICT Ep21)%s; read it "
+                                    "with the dollar" % (", with this short" if c.get("mirror") else "")))
     fr = news_reading(c, ci)
     if fr["usd"] == "good" and st.get("news_fraction", "confluence") != "off":
-        s["context"].append("the released numbers were good for USD (%s): TJR D19's fraction rule says stocks down, "
-                            "against this long; price action overrides the headline" % fr["short"])
+        s["context"].append(fact(c, "the released numbers were %s for USD (%s): TJR D19's fraction rule says stocks "
+                                    "%s, against this %s; price action overrides the headline" % (
+                                        "bad" if c.get("mirror") else "good", fr["short"],
+                                        "up" if c.get("mirror") else "down", "short" if c.get("mirror") else "long")))
     # Powell's red flag at 10:00 for a setup confirmed before it: an open position goes to breakeven at 10:00
     corr = (c.get("market") or {}).get("index_corr_10")
     if corr is not None and float(corr) < float(st["min_index_corr"]) and s["confirm_hm"] < "10:00":
@@ -979,8 +990,9 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     if why is None:
         why = dxy_check(c, st)
     if why is None and fr["usd"] == "good" and st.get("news_fraction") == "strict":
-        why = ("the released numbers were good for USD (%s): TJR D19's fraction rule says stocks down "
-               "(news_fraction strict)" % fr["short"])
+        why = fact(c, "the released numbers were %s for USD (%s): TJR D19's fraction rule says stocks %s "
+                      "(news_fraction strict)" % ("bad" if c.get("mirror") else "good", fr["short"],
+                                                  "up" if c.get("mirror") else "down"))
     if why is None and st.get("no_wick_rule", True):
         why = no_wick(c, ci, entry)
     if why is None and not s["drivers"]:
@@ -2180,7 +2192,213 @@ def scan(c, st, models=MODELS, upto=None):
 
 def idea(s):
     """A trade idea's identity: the same model, stock, entry and stop."""
-    return (s["symbol"], s["model"], s["entry"], s["stop"])
+    return (s["symbol"], s["model"], s["entry"], s["stop"], s.get("side", "long"))
+
+
+# ---------------------------------------------------------------- shorts: the long models on a mirror
+
+# A short is the long models run on a MIRROR of the stock: every price p becomes P - p (P = twice the day's open,
+# on the price grid), so highs become lows, a bearish FVG a bullish one, a sweep of buy stops a sweep of sell
+# stops, and every distance (the risk, the R:R, the ATR, the retracement of a leg) stays exactly the same. The
+# setups found there are flipped back: the entry, the stop ABOVE it, the targets UNDER it, and their texts. The
+# market read is flipped the same way (bias.mirror_market), and the news facts keep their real words.
+PRICE_KEYS = ("entry", "stop", "tp1", "tp2", "target", "open_10", "cancel_above", "be_at_price")
+PAIR_KEYS = ("leg", "fvg")
+TEXT_KEYS = ("name", "variant", "why_not", "tp1_label", "tp2_label", "target_label", "stop_method", "candle")
+LIST_KEYS = ("setup", "confluences", "context", "notes", "drivers")
+_PROTECT = ("higher-time-frame", "higher time frame", "higher-timeframe", "lower time frame", "lower-time-frame",
+            "high-probability", "high probability", "higher probability", "high conviction", "high-conviction",
+            "high-impact", "high impact", "highest odds", "up to", "set up")
+_SWAP = {"high": "low", "highs": "lows", "higher": "lower", "highest": "lowest", "bullish": "bearish",
+         "buy": "sell", "buys": "sells", "buying": "selling", "buyers": "sellers", "bought": "sold",
+         "up": "down", "rising": "falling", "rises": "falls", "rise": "fall", "rallies": "drops", "rally": "drop",
+         "support": "resistance", "supporting": "resisting", "discount": "premium", "stronger": "weaker",
+         "strongest": "weakest", "top": "bottom", "tops": "bottoms", "risk-on": "risk-off", "PDH": "PDL",
+         "PWH": "PWL", "PMH": "PML", "3DH": "3DL", "DH0830": "DL0830", "above": "under"}
+_SWAP.update(dict((v, k) for k, v in list(_SWAP.items())))
+_SWAP.update({"below": "above", "over": "under", "long": "short", "longs": "shorts"})
+_REL = ("above", "under", "below", "over")
+_PHRASES = (("at or under", "at or above"), ("at or above", "at or under"), ("at or below", "at or above"))
+_NOT_PRICE = re.compile(r"\s+[-+]?(?:1:|\d+(?:\.\d)?(?![\d.])|\d+(?:\.\d+)?\s*(?:R\b|%|x\b|ATR|minutes|confluences|"
+                        r"sessions|bars|days|hours|shares|points))")
+_WORD = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z]+)*|\x00[^\x01]*\x01")
+_PRICE = re.compile(r"(?<![\w.:+\-])(\$?)(\d+\.\d{2,4})(?:-(\$?)(\d+\.\d{2,4}))?(?![\d%x])(?!\s*R\b)")
+_SIGNED = re.compile(r"(?<![\w.])([-+])(\d+(?:\.\d+)?)%")
+_POS = re.compile(r"(premium|discount)( of the daily range [^()]*\()(\d+)%")
+
+
+def fact(c, text):
+    """A real-world fact (the news, the dollar, the season) inside a mirrored context keeps its words."""
+    return "\x00%s\x01" % text if c.get("mirror") else text
+
+
+def mirror_bars(bars, P):
+    """Bars flipped around P: highs become lows. P = 0 or None: unchanged."""
+    if not bars or not P:
+        return bars
+    return [dict(b, o=round(P - b["o"], 4), h=round(P - b["l"], 4), l=round(P - b["h"], 4), c=round(P - b["c"], 4))
+            for b in bars]
+
+
+def pivot(price):
+    """The mirror's pivot for a stock trading at `price`: twice it, on the price grid (so the mirror's prices sit
+    near the real ones and every percentage cost stays about the same)."""
+    tk = I.tick(price)
+    return round(round(2 * price / tk) * tk, 4)
+
+
+def trim_for(bars, P):
+    """The most recent bars a mirror around P can hold: older bars above 95% of P would flip under zero."""
+    k = len(bars or [])
+    while k > 0 and bars[k - 1]["h"] < 0.95 * P and bars[k - 1]["l"] > 0:
+        k -= 1
+    return (bars or [])[k:]
+
+
+def _case(src, word):
+    if src.isupper() and len(src) > 1:
+        return word.upper()
+    if src[:1].isupper():
+        return word[:1].upper() + word[1:]
+    return word
+
+
+def _num(text, P, band):
+    """Prices (2-4 decimals, inside band) flipped around P in one pass; a range "a-b" stays low-high."""
+    def inb(x):
+        return not band or band[0] <= x <= band[1]
+
+    def one(m):
+        a = float(m.group(2))
+        dec = len(m.group(2).split(".")[1])
+        if m.group(4) is None:
+            return "%s%.*f" % (m.group(1), dec, P - a) if inb(a) else m.group(0)
+        b = float(m.group(4))
+        if not (inb(a) and inb(b)):
+            return m.group(0)
+        lo, hi = sorted((P - a, P - b))
+        return "%s%.*f-%s%.*f" % (m.group(1), dec, lo, m.group(3) or "", dec, hi)
+    return _PRICE.sub(one, text)
+
+
+def translate(text, P, band=None):
+    """A text the long models wrote on the mirror, as the short reads on the real chart: its prices flipped back
+    (only numbers with 2-4 decimals inside `band`, so R, %, x, R:R and times stay), its directions swapped (high and
+    low, bullish and bearish, above and under, buy and sell, long to short) and the signed changes negated. A
+    comparison with a plain number ("under 1:2", "over 0.25R") keeps its word. Facts marked with fact() stay."""
+    if not text or not P:
+        return text
+    if isinstance(text, (list, tuple)):
+        return [translate(t, P, band) for t in text]
+    keep = {}
+
+    def stash(m):
+        tag = "\x00%d\x01" % len(keep)
+        keep[tag] = m.group(1) if m.groups() else m.group(0)
+        return tag
+    text = re.sub("\x00([^\x01]*)\x01", stash, text)                    # the facts: fact()
+    for ph in _PROTECT:
+        text = re.sub(re.escape(ph), stash, text, flags=re.I)
+    for ph, to in _PHRASES:                                              # a level, never a comparison
+
+        def swap(m, to=to):
+            tag = "\x00%d\x01" % len(keep)
+            keep[tag] = _case(m.group(0), to)
+            return tag
+        text = re.sub(r"\b%s\b" % re.escape(ph), swap, text, flags=re.I)
+    text = _POS.sub(lambda m: "%s%s%d%%" % (m.group(1), m.group(2), 100 - int(m.group(3))), text)
+    text = _SIGNED.sub(lambda m: "%s%s%%" % ("-" if m.group(1) == "+" else "+", m.group(2)), text)
+    text = _num(text, P, band)
+    out, pos = [], 0
+    for m in _WORD.finditer(text):
+        out.append(text[pos:m.start()])
+        w = m.group(0)
+        pos = m.end()
+        if w.startswith("\x00"):
+            out.append(w)
+            continue
+        parts = w.split("-")
+        lo = w.lower()
+        if lo in _SWAP and "-" in lo:
+            out.append(_case(w, _SWAP[lo]))
+            continue
+        new = []
+        for p_ in parts:
+            q = p_.lower() if not p_.isupper() or p_ in ("UP", "DOWN", "BUY", "SELL", "HIGH", "LOW") else p_
+            if q in _REL and _NOT_PRICE.match(text, pos):
+                new.append(p_)
+            elif q in _SWAP:
+                new.append(_case(p_, _SWAP[q]))
+            else:
+                new.append(p_)
+        out.append("-".join(new))
+    out.append(text[pos:])
+    text = "".join(out)
+    return re.sub("\x00\\d+\x01", lambda m: keep.get(m.group(0), ""), text)
+
+
+def mirror_setup(s):
+    """A short setup's prices as the mirror sees them (or a mirrored long's as the real chart does): P - p."""
+    P = s["pivot"]
+    out = dict(s)
+    for k in PRICE_KEYS:
+        if out.get(k) is not None:
+            out[k] = round(P - out[k], 4)
+    for k in PAIR_KEYS:
+        if out.get(k):
+            out[k] = tuple(round(P - x, 4) for x in out[k])
+    if out.get("support"):
+        out["support"] = (round(P - out["support"][0], 4), out["support"][1])
+    out["side"] = "long" if s.get("side") == "short" else "short"
+    return out
+
+
+def unmirror(s, c):
+    """A setup the long models found on c's mirror -> the short on the real chart."""
+    P = c["mirror"]
+    band = c.get("band")
+    out = mirror_setup(dict(s, pivot=P))
+    out["side"] = "short"
+    out["pivot"] = P
+    for k in TEXT_KEYS:
+        if out.get(k):
+            out[k] = translate(out[k], P, band)
+    for k in LIST_KEYS:
+        if out.get(k):
+            out[k] = translate(list(out[k]), P, band)
+    if out.get("support"):
+        out["support"] = (out["support"][0], translate(out["support"][1], P, band))
+    out["name"] = s["name"]
+    out["variant"] = "SHORT: " + (out.get("variant") or "")
+    return out
+
+
+def context_short(sym, day, bars, daily, step, P, ext=None, index=None, index_sym=None, news=None, mkt=None,
+                  catalyst=None, bias_=None, day_map=None, hist=None):
+    """The context of the long models on the stock's mirror around P (pivot(the 09:30 open)): its bars, daily
+    bars, pre-market and index bars flipped; the market read flipped (bias.mirror_market). bias_/day_map: the
+    mirrored ones when already computed (pool.in_play_info_short). Its setups go through unmirror()."""
+    import bias as B
+    mb = mirror_bars(bars, P)
+    md = mirror_bars(trim_for(daily, P), P)
+    mi = dict((k, mirror_bars(v, 2 * v[0]["o"]) if v else v) for k, v in (index or {}).items())
+    if day_map is None:
+        day_map = B.day_map([b for b in md if I.et(b).date() < day], day,
+                            mirror_bars(trim_for(ext, P), P) if ext else None, mb[0]["o"] if mb else None,
+                            mirror_bars(trim_for(hist, P), P) if hist else None)
+    c = context(sym, day, mb, md, step, index=mi, index_sym=index_sym, news=news, mkt=B.mirror_market(mkt),
+                catalyst=catalyst, bias_=bias_, day_map=day_map)
+    c["mirror"] = P
+    lo = min([b["l"] for b in mb + md] or [0])
+    hi = max([b["h"] for b in mb + md] or [P])
+    pad = 0.25 * (hi - lo) + I.tick(P)
+    c["band"] = (lo - pad, hi + pad)
+    return c
+
+
+def scan_short(c, st, models=MODELS, upto=None):
+    """Every short setup on a mirrored context (context_short), flipped back to the real chart."""
+    return [unmirror(s, c) for s in scan(c, st, models, upto)]
 
 
 # ---------------------------------------------------------------- playing a setup out
@@ -2191,6 +2409,34 @@ def index_bars(c):
 
 
 def walk(s, bars, st, flat_i=None, index=None):
+    """walk_long() for a long; a short is played out on the mirrored bars (the exact same rules, prices flipped
+    around the setup's pivot) and its events are flipped back. -> (result, events)"""
+    if s.get("side") != "short":
+        return _walk_long(s, bars, st, flat_i, index)
+    P = s["pivot"]
+    ib = mirror_bars(index, 2 * index[0]["o"]) if index else None
+    res, ev = _walk_long(mirror_setup(s), mirror_bars(bars, P), st, flat_i, ib)
+    px = [b["l"] for b in bars or []] + [b["h"] for b in bars or []] + [s["entry"], s["stop"], s["target"]]
+    pad = 0.25 * (max(px) - min(px)) + I.tick(s["entry"])
+    band = (P - max(px) - pad, P - min(px) + pad)       # the mirror's prices flip back, never a plain number
+    res = dict(res)
+    for k in ("exit", "lunch_partial"):
+        if res.get(k) is not None:
+            res[k] = round(P - res[k], 4)
+    if res.get("breakaway"):
+        res["breakaway"] = translate(res["breakaway"], P, band)
+    for e in ev:
+        for k in ("price", "stop"):
+            if e.get(k) is not None:
+                e[k] = round(P - e[k], 4)
+        if e.get("note"):
+            e["note"] = translate(e["note"], P, band)
+    if res.get("reason"):
+        res["reason"] = translate(res["reason"], P, band)
+    return res, ev
+
+
+def _walk_long(s, bars, st, flat_i=None, index=None):
     """A limit setup on the day's bars, managed the guide's way, with every event on the way. Conservative
     where a bar cannot say what came first: a bar that reaches the stop counts the stop; a bar that
     reaches the first target before the limit filled cancels it (never chase).
@@ -2516,21 +2762,23 @@ def on_grid(x, ref, down=False):
 def management(s, st=None):
     """The model's own trade management beyond the shared ladder, as you read it. -> [text]"""
     out = []
+    w = SHORT_WORDS if s.get("side") == "short" else LONG_WORDS
     if s.get("model") == "powell10" and not s.get("tp1"):
         out.append("no partials: one full target (Powell: 1:4 to 1:6, 1:5 for consistency)")
     if s.get("be_at_price"):
-        out.append("stop to breakeven once %s breaks %s (Powell: the first internal high)" % (
-            s["symbol"], U.px(s["be_at_price"])))
+        out.append("stop to breakeven once %s breaks %s (Powell: the first internal %s)" % (
+            s["symbol"], U.px(s["be_at_price"]), w["high"]))
     if s.get("trail"):
-        out.append("at breakeven, trail the stop only behind fresh displacement (under its origin)")
+        out.append("at breakeven, trail the stop only behind fresh displacement (%s its origin)" % w["under"])
     if s.get("exit_15m_bos"):
         out.append("out on an opposing 15-minute break of structure (TJR)")
     if s.get("model") in (st or DEFAULTS).get("lunch_partial_models", []) and s.get("tp1"):
-        out.append("still open at the %s lunch start, in profit and short of TP1: sell half there and move the stop "
-                   "to breakeven (ICT Ep16, Ep31)" % U.et_clock(_win((st or DEFAULTS)["lunch"])[0],
-                                                             datetime.date.fromisoformat(s["date"])))
+        out.append("still open at the %s lunch start, in profit and short of TP1: %s half there and move the stop "
+                   "to breakeven (ICT Ep16, Ep31)" % (U.et_clock(_win((st or DEFAULTS)["lunch"])[0],
+                                                              datetime.date.fromisoformat(s["date"])), w["sell"]))
     if s.get("support"):
-        out.append("out if lows keep being swept with no expansion and a close pierces %s (ICT Ep39)" % s["support"][1])
+        out.append("out if %ss keep being swept with no expansion and a close pierces %s (ICT Ep39)" % (
+            w["low"], s["support"][1]))
     if s.get("be_at_i") is not None:
         out.append("QQQ and SPY moved apart into 10:00: at 10:00 the stop goes to breakeven, or the unfilled limit "
                    "is cancelled (Powell)")
@@ -2538,7 +2786,20 @@ def management(s, st=None):
 
 
 def plan_of(s, st):
-    """The plan nasdaq-budget sizes and nasdaq-alerts reads, for a setup's limit order."""
+    """The plan nasdaq-budget sizes and nasdaq-alerts reads, for a setup's limit order (a short's ladder is the
+    long ladder of its mirror, flipped back)."""
+    if s.get("side") == "short":
+        out = plan_of(mirror_setup(s), st)
+        out.update({"side": "sell_short", "entry": s["entry"], "stop": s["stop"], "target": s["target"],
+                    "tp1": s.get("tp1"), "tp2": s.get("tp2"), "be_at_price": s.get("be_at_price"),
+                    "ladder": dict((k, round(s["pivot"] - v, 4)) for k, v in out["ladder"].items()),
+                    "stop_label": "above the swept high" if s["model"] != "werlein" else "the protected SMT swing",
+                    "management": management(s, st), "confluences": s.get("confluences") or [],
+                    "setup_parts": s.get("setup") or [], "context": s.get("context") or [],
+                    "drivers": s.get("drivers") or [], "bias_notes": s.get("notes") or [],
+                    "target_label": s.get("target_label") or "", "tp1_label": s.get("tp1_label") or "",
+                    "tp2_label": s.get("tp2_label") or "", "setup": "%s: %s" % (s["name"], s["variant"])})
+        return out
     hold = int(st["max_hold_min"])
     return {"created_by": "nasdaq-data models.py", "symbol": s["symbol"], "side": "buy", "date": s["date"],
             "setup": "%s: %s" % (s["name"], s["variant"]), "model": s["model"], "order_type": "limit",
@@ -2569,12 +2830,24 @@ def plan_of(s, st):
                     "advice."}
 
 
+LONG_WORDS = {"LIMIT": "BUY LIMIT", "sell": "sell", "Sell": "Sell", "SELL": "SELL", "sell1": "sell", "sells": "sells",
+              "hold": "hold", "up": "up", "under": "under", "over": "over", "high": "high", "low": "low",
+              "higher": "higher", "supporting": "supporting", "stop_does": "sells it", "paper": ""}
+SHORT_WORDS = {"LIMIT": "SELL SHORT LIMIT", "sell": "buy back", "Sell": "Buy back", "SELL": "COVER",
+               "sell1": "buy", "sells": "buys back", "hold": "are short", "up": "down", "under": "above",
+               "over": "under", "high": "low", "low": "high", "higher": "lower", "supporting": "resisting",
+               "stop_does": "buys it back", "paper": " A paper short: a cash account cannot short; practise it in "
+                                                     "TradingView's paper trading."}
+
+
 def event_text(s, e, qty=None, day=None, st=None):
     """One event of walk() -> (title, message, urgent) for the screen and the phone (st: the day's settings)."""
     sym = s["symbol"]
     st = st or DEFAULTS
     day = day or datetime.date.fromisoformat(s["date"])
     px = U.px
+    short = s.get("side") == "short"
+    w = SHORT_WORDS if short else LONG_WORDS
 
     def clock(hhmm):
         return U.et_clock(hhmm, day) if hhmm else "-"
@@ -2593,12 +2866,13 @@ def event_text(s, e, qty=None, day=None, st=None):
                                      if e.get("note") else ""), False)
     if k == "place":
         return ("PLACE NOW %s" % sym,
-                "Place the BUY LIMIT%s %s at %s now, from your computer (ICT Ep27: never from a phone): bracket stop %s, "
-                "take-profit %s%s%s. Cancel it at %s if it has not filled."
-                % ((" %d" % qty) if qty else "", sym, px(s["entry"]), px(s["stop"]), px(s["target"]),
-                   ("; at %s sell half and move the stop to %s" % (px(s["tp1"]), px(s["entry"]))) if s.get("tp1") else "",
-                   ("; at %s sell half of the rest" % px(s["tp2"])) if s.get("tp2") else "",
-                   clock(s.get("expire_hm"))), True)
+                "Place the %s%s %s at %s now, from your computer (ICT Ep27: never from a phone): bracket stop %s, "
+                "take-profit %s%s%s. Cancel it at %s if it has not filled.%s"
+                % (w["LIMIT"], (" %d" % qty) if qty else "", sym, px(s["entry"]), px(s["stop"]), px(s["target"]),
+                   ("; at %s %s half and move the stop to %s" % (px(s["tp1"]), w["sell"], px(s["entry"])))
+                   if s.get("tp1") else "",
+                   ("; at %s %s half of the rest" % (px(s["tp2"]), w["sell"])) if s.get("tp2") else "",
+                   clock(s.get("expire_hm")), w["paper"]), True)
     if k == "cancel-warn":
         return ("%s cancel in 5 minutes" % sym, "5-minute warning: if the %s limit at %s has not filled, you cancel it "
                                                "at %s." % (sym, px(s["entry"]), clock(s.get("expire_hm"))), False)
@@ -2609,91 +2883,96 @@ def event_text(s, e, qty=None, day=None, st=None):
         return ("FILLED? %s" % sym, "%s traded at your limit %s: it should have filled. The bracket's stop %s and "
                                     "take-profit %s are live.%s Ignore the floating P&L, watch the candles (ICT Ep14)."
                 % (sym, px(s["entry"]), px(s["stop"]), px(s["target"]),
-                   (" At %s sell half%s and move the stop to %s." % (px(s["tp1"]), half, px(s["entry"])))
+                   (" At %s %s half%s and move the stop to %s." % (px(s["tp1"]), w["sell"], half, px(s["entry"])))
                    if s.get("tp1") else ""), True)
     if k == "lunch":
-        return ("LUNCH %s: sell half" % sym,
-                "Lunch starts at %s and %s has not reached TP1 %s: sell half%s now at about %s and move the stop to "
+        return ("LUNCH %s: %s half" % (sym, w["sell"]),
+                "Lunch starts at %s and %s has not reached TP1 %s: %s half%s now at about %s and move the stop to "
                 "breakeven %s (ICT Ep16: lunch is passive profit-taking only; Ep31: secure the partial before lunch)."
-                % (clock(_win(st["lunch"])[0]), sym, px(s["tp1"]) if s.get("tp1") else "-", half, px(e["price"]),
-                   px(s["entry"])), True)
+                % (clock(_win(st["lunch"])[0]), sym, px(s["tp1"]) if s.get("tp1") else "-", w["sell"], half,
+                   px(e["price"]), px(s["entry"])), True)
     if k == "tp1":
-        return ("TP1 %s: sell half" % sym, "%s reached the first target %s (%s): sell half%s now and move the stop to "
-                                           "breakeven %s (ICT Ep14)." % (sym, px(s["tp1"]), s.get("tp1_label") or
-                                                                         "internal liquidity", half, px(s["entry"])),
+        return ("TP1 %s: %s half" % (sym, w["sell"]),
+                "%s reached the first target %s (%s): %s half%s now and move the stop to breakeven %s (ICT Ep14)." % (
+                    sym, px(s["tp1"]), s.get("tp1_label") or "internal liquidity", w["sell"], half, px(s["entry"])),
                 True)
     if k == "tp2":
-        return ("TP2 %s: sell half of the rest" % sym,
-                "%s reached the second target %s (%s): sell half of what you still hold; the rest rides to %s with the "
+        return ("TP2 %s: %s half of the rest" % (sym, w["sell"]),
+                "%s reached the second target %s (%s): %s half of what you still %s; the rest rides to %s with the "
                 "stop at breakeven %s (TJR D37: scale out across the targets)." % (
-                    sym, px(s["tp2"]), s.get("tp2_label") or "the next liquidity", px(s["target"]), px(s["entry"])),
-                True)
+                    sym, px(s["tp2"]), s.get("tp2_label") or "the next liquidity", w["sell"], w["hold"], px(s["target"]),
+                    px(s["entry"])), True)
     if k == "lad50":
-        return ("%s halfway: stop up" % sym, "%s is halfway to the target: move the stop up to %s, 25%% closer (the "
-                                             "risk ladder)." % (sym, px(e["stop"])), True)
+        return ("%s halfway: stop %s" % (sym, w["up"]), "%s is halfway to the target: move the stop %s to %s, 25%% "
+                                                         "closer (the risk ladder)." % (sym, w["up"], px(e["stop"])),
+                True)
     if k == "lad75":
         return ("%s 75%%: stop to breakeven" % sym, "%s is 75%% of the way to the target: move the stop to breakeven "
                                                    "%s (the risk ladder)." % (sym, px(s["entry"])), True)
     if k == "invalid":
-        return ("SELL %s: premise broken" % sym,
-                "Sell the rest of %s now at about %s: %s. The premise is invalid: exit early." % (
-                    sym, px(e["price"]), e.get("note") or ("a candle closed under the intermediate low %s that formed "
-                                                           "by rebalancing an FVG (ICT Ep12)" % (
-                                                               px(e["stop"]) if e.get("stop") else "-"))), True)
+        return ("%s %s: premise broken" % (w["SELL"], sym),
+                "%s the rest of %s now at about %s: %s. The premise is invalid: exit early." % (
+                    w["Sell"], sym, px(e["price"]), e.get("note") or (
+                        "a candle closed %s the intermediate %s %s that formed by rebalancing an FVG (ICT Ep12)" % (
+                            w["under"], w["low"], px(e["stop"]) if e.get("stop") else "-"))), True)
     if k == "be-corr":
         if e.get("stop") is not None:
             return ("%s red flag: stop to breakeven" % sym,
                     "QQQ and SPY moved apart into 10:00 (Powell's red flag): move the %s stop to breakeven %s now." % (
                         sym, px(s["entry"])), True)
         return ("%s red flag: out at breakeven" % sym,
-                "QQQ and SPY moved apart into 10:00 (Powell's red flag) and %s is under your entry: replace the "
-                "take-profit with a sell limit at your entry %s (out at breakeven); the stop stays." % (
-                    sym, px(s["entry"])), True)
+                "QQQ and SPY moved apart into 10:00 (Powell's red flag) and %s is %s your entry: replace the "
+                "take-profit with a %s limit at your entry %s (out at breakeven); the stop stays." % (
+                    sym, w["under"], w["sell1"], px(s["entry"])), True)
     if k == "cancel-corr":
         return ("CANCEL %s" % sym, "QQQ and SPY moved apart into 10:00 (Powell's red flag): CANCEL the unfilled %s "
                                    "limit at %s now (and its bracket)." % (sym, px(s["entry"])), True)
     if k == "be-move":
-        return ("%s stop to breakeven" % sym, "%s broke the leg's high %s: move the stop to breakeven %s (Powell: "
-                                              "breakeven at the first internal high)." % (
-                                                  sym, px(s.get("be_at_price") or e["price"]), px(s["entry"])), True)
+        return ("%s stop to breakeven" % sym, "%s broke the leg's %s %s: move the stop to breakeven %s (Powell: "
+                                              "breakeven at the first internal %s)." % (
+                                                  sym, w["high"], px(s.get("be_at_price") or e["price"]),
+                                                  px(s["entry"]), w["high"]), True)
     if k == "trail":
-        return ("%s trail the stop" % sym, "%s displaced up again: move the stop up to %s, under the origin of the "
+        return ("%s trail the stop" % sym, "%s displaced %s again: move the stop %s to %s, %s the origin of the "
                                            "fresh displacement (trail only behind displacement)." % (
-                                               sym, px(e["stop"])), True)
+                                               sym, w["up"], w["up"], px(e["stop"]), w["under"]), True)
     if k == "trail-ob":
-        return ("%s trail the stop" % sym, "%s closed over the intermediate high %s: move the stop up to %s, under the "
-                                           "order block that broke it (ICT: trail behind supporting order blocks, "
-                                           "only once an intermediate swing breaks)." % (
-                                               sym, px(e["price"]), px(e["stop"])), True)
+        return ("%s trail the stop" % sym, "%s closed %s the intermediate %s %s: move the stop %s to %s, %s the "
+                                           "order block that broke it (ICT: trail behind %s order blocks, only once "
+                                           "an intermediate swing breaks)." % (
+                                               sym, w["over"], w["high"], px(e["price"]), w["up"], px(e["stop"]),
+                                               w["under"], w["supporting"]), True)
     if k == "smt":
         if s.get("model") == "powell10":
             return ("%s opposing SMT: stop to breakeven" % sym,
-                    "%s made a higher high %s that %s did not confirm (an opposing SMT): move the stop to breakeven "
-                    "%s (Powell)." % (sym, px(e["price"]), s.get("index_sym") or "the index", px(e["stop"])), True)
+                    "%s made a %s %s %s that %s did not confirm (an opposing SMT): move the stop to breakeven "
+                    "%s (Powell)." % (sym, w["higher"], w["high"], px(e["price"]), s.get("index_sym") or "the index",
+                                      px(e["stop"])), True)
         return ("%s internal SMT: trail the stop" % sym,
-                "%s made a higher high %s that %s did not confirm (an internal SMT): move the stop up to %s, under "
-                "the low before it (Werlein: trail behind displacement or internal SMT)." % (
-                    sym, px(e["price"]), s.get("index_sym") or "the index", px(e["stop"])), True)
+                "%s made a %s %s %s that %s did not confirm (an internal SMT): move the stop %s to %s, %s "
+                "the %s before it (Werlein: trail behind displacement or internal SMT)." % (
+                    sym, w["higher"], w["high"], px(e["price"]), s.get("index_sym") or "the index", w["up"],
+                    px(e["stop"]), w["under"], w["low"]), True)
     if k == "stop":
-        return ("STOP %s" % sym, "%s hit the stop %s: you are out (the bracket's stop sells it). Log it calmly: "
-                                 "losses are part of it (ICT Ep24)." % (sym, px(e["price"])), True)
+        return ("STOP %s" % sym, "%s hit the stop %s: you are out (the bracket's stop %s). Log it calmly: "
+                                 "losses are part of it (ICT Ep24)." % (sym, px(e["price"]), w["stop_does"]), True)
     if k == "be":
         return ("%s out at breakeven" % sym, "%s came back to the stop %s: out at breakeven or better." % (
             sym, px(e["price"])), True)
     if k == "target":
-        return ("TARGET %s" % sym, "%s reached the target %s (%s): the take-profit sells the rest." % (
-            sym, px(s["target"]), s.get("target_label") or "external liquidity"), True)
+        return ("TARGET %s" % sym, "%s reached the target %s (%s): the take-profit %s the rest." % (
+            sym, px(s["target"]), s.get("target_label") or "external liquidity", w["sells"]), True)
     if k == "hold-warn":
         return ("%s 2-hour limit in 5 minutes" % sym, "5-minute warning: %s has been held almost %d minutes; at the "
-                                                      "limit you sell the rest (ICT Ep21: 90 minutes to 2 hours max)."
-                % (sym, int(float(st["max_hold_min"]))), False)
+                                                      "limit you %s the rest (ICT Ep21: 90 minutes to 2 hours max)."
+                % (sym, int(float(st["max_hold_min"])), w["sell"]), False)
     if k == "time":
-        return ("SELL %s: time" % sym, "Sell the rest of %s now at about %s: the 2-hour hold limit (ICT Ep21)." % (
-            sym, px(e["price"])), True)
+        return ("%s %s: time" % (w["SELL"], sym), "%s the rest of %s now at about %s: the 2-hour hold limit (ICT "
+                                                  "Ep21)." % (w["Sell"], sym, px(e["price"])), True)
     if k == "flat-warn":
-        return ("%s flat in 5 minutes" % sym, "5-minute warning: sell %s by %s, nothing overnight." % (
-            sym, clock(st["flat_by"])), False)
+        return ("%s flat in 5 minutes" % sym, "5-minute warning: %s %s by %s, nothing overnight." % (
+            w["sell"], sym, clock(st["flat_by"])), False)
     if k == "flat":
-        return ("FLAT %s" % sym, "Sell the rest of %s now at about %s: flat by %s, nothing overnight (ICT Ep21)." % (
-            sym, px(e["price"]), clock(st["flat_by"])), True)
+        return ("FLAT %s" % sym, "%s the rest of %s now at about %s: flat by %s, nothing overnight (ICT Ep21)." % (
+            w["Sell"], sym, px(e["price"]), clock(st["flat_by"])), True)
     return (sym, k, False)

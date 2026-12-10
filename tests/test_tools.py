@@ -330,8 +330,8 @@ class Tools(unittest.TestCase):
         rows = re.findall(r"(?m)^  ([A-Z]+) +RVOL +[\d.]+x  (?:green|red) ", out)
         self.assertEqual(rows, ["MOD", "TSLA", "GDDY", "NET"])          # highest RVOL first, red ranges too
         self.assertIn("NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  B", out)
-        self.assertIn("GDDY   RVOL   1.97x  green range  watch  daily bias bearish  skip daily bias bearish: a long is "
-                      "counter-daily (TJR D44)", out)
+        self.assertIn("GDDY   RVOL   1.97x  green range  watch  daily bias bearish  B    SHORT (paper): daily bias bearish, "
+                      "the weekly in a range", out)                     # a bearish daily grades the paper short
         self.assertIn("Focus: NET: the only stock that can get a ticket today (TJR D29: one chart", out)
         self.assertIn("only a setup of the four models makes a ticket", out)
 
@@ -520,14 +520,17 @@ class Day(unittest.TestCase):
         doc = read_json(self.journal)
         valid = [(s["symbol"], s["model"], s["ticketed"], s["result"]["status"]) for s in doc["setups"]
                  if not s.get("why_not")]
-        self.assertEqual(valid, [("NET", "ict2022", True, "late"), ("NET", "powell10", True, "loss")])
-        self.assertEqual(len(doc["setups"]), 42)      # MOD's 13:0x lunch-low raid is before the 13:30-14:30 PM raid
+        # GDDY's bearish day: two paper shorts passed the rules (not the focus: NET's B long wins the tie)
+        self.assertEqual(valid, [("GDDY", "ict2022", False, "missed"), ("GDDY", "tjr", False, "invalid"),
+                                 ("NET", "ict2022", True, "late"), ("NET", "powell10", True, "loss")])
+        self.assertEqual(len(doc["setups"]), 100)     # 42 longs (MOD's 13:0x lunch-low raid is before the PM raid)
+        self.assertEqual(sum(1 for s in doc["setups"] if s.get("side") == "short"), 58)
         w = workdir()
         shutil.copy(self.journal, os.path.join(w, "journal-models.json"))
         code, out = run("nasdaq-timemachine", "timemachine", ["review", "--week", "2026-12-07", "--now",
                                                               "2026-12-12 10:00"], w)
         self.assertEqual(code, 0, out)
-        self.assertIn("42 setups seen, 2 passed the rules, 2 ticketed.", out)
+        self.assertIn("100 setups seen, 4 passed the rules, 2 ticketed.", out)
         self.assertIn("**NET ICT 2022 16:53 Cairo (09:53 ET)** (YOUR TICKET, late)", out)
         self.assertIn("## TJR D46: the seven-part journal (write it in sentences)", out)
 

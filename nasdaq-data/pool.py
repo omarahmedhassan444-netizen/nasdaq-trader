@@ -269,6 +269,37 @@ def in_play_info(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None):
                 c["rvol"], (", a %+.1f%% pre-market gap" % gap) if gap and abs(gap) >= 2 else "")}
 
 
+def in_play_info_short(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None):
+    """The short side of a stock in play (paper only): in_play_info() on the stock's mirror around the pivot of its
+    09:30 open (models.context_short), so a bearish daily grades A or B the way a bullish one does for a long.
+    -> {"pivot", "daily" (the real bars), "bias", "map", "grade", "catalyst"} (bias and map are the mirror's)"""
+    import models as M
+    o930 = (c.get("range") or {}).get("open")
+    if not o930:
+        return None
+    pv = M.pivot(o930)
+    dd = before(daily, day)
+    md = M.mirror_bars(M.trim_for(dd, pv), pv)
+    mc = dict(c, range=dict(c.get("range") or {}, open=pv - o930))
+    out = in_play_info(mc, md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext else None, gap, whipsaw,
+                       M.mirror_bars(M.trim_for(hist, pv), pv) if hist else None)
+    lo = min([b["l"] for b in md] or [0])
+    hi = max([b["h"] for b in md] or [pv])
+    out["grade"] = (out["grade"][0], M.translate(out["grade"][1], pv, (lo - 0.25 * (hi - lo), hi + 0.25 * (hi - lo))))
+    out["daily"] = dd
+    out["pivot"] = pv
+    return out
+
+
+def side_of(inf):
+    """The side a stock in play can be traded on today: ("long"|"short", (grade, why)). A short only when its long
+    grade is skip and its short grade is not (the two never both pass: a daily bias is one or the other)."""
+    sh = inf.get("short")
+    if inf["grade"][0] == "skip" and sh and sh["grade"][0] in GRADE_ORDER:
+        return "short", sh["grade"]
+    return "long", inf["grade"]
+
+
 def premarket_grade(m, daily, day):
     """A pre-market mover (premarket()) graded before the open (TJR D44: 30 minutes before; skip chop,
     conflicting time frames and counter-daily trades) on its daily bias at the pre-market price.
@@ -287,17 +318,21 @@ GRADE_ORDER = {"A+": 0, "A": 1, "B": 2}
 
 def clean_1h(inf):
     """True when the stock's 1H chart is clean (bias.chop): ICT Ep19's Rattlesnake rule picks the clean chart."""
+    if side_of(inf)[0] == "short":
+        inf = inf["short"]
     ch = (((inf.get("map") or {}).get("htf") or {}).get("1H") or {}).get("chop")
     return bool(ch and ch["clean"])
 
 
 def focus(watch, info, n):
     """Today's FOCUS (TJR D29: the single-chart rule; D4: one or two at most): the n best of the stocks in
-    play by pre-open grade (A before B; "skip" never), then the clean 1H charts first (ICT Ep19's Rattlesnake
-    rule: compare clean structure with chop), then by opening-range RVOL (the order of `watch`). n = 0: every
-    stock in play. -> [symbols], best first."""
+    play by pre-open grade (A before B; "skip" never) on the side they can be traded (side_of: a bearish daily
+    grades the paper short), then the clean 1H charts first (ICT Ep19's Rattlesnake rule: compare clean structure
+    with chop), a long before a short, then by opening-range RVOL (the order of `watch`). n = 0: every stock in
+    play. -> [symbols], best first."""
     if not n:
         return list(watch)
-    ranked = [s for s in watch if info[s]["grade"][0] in GRADE_ORDER]
-    ranked.sort(key=lambda s: (GRADE_ORDER[info[s]["grade"][0]], 0 if clean_1h(info[s]) else 1, watch.index(s)))
+    ranked = [s for s in watch if side_of(info[s])[1][0] in GRADE_ORDER]
+    ranked.sort(key=lambda s: (GRADE_ORDER[side_of(info[s])[1][0]], 0 if clean_1h(info[s]) else 1,
+                               0 if side_of(info[s])[0] == "long" else 1, watch.index(s)))
     return ranked[:n]

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Entry Timer for nasdaq-entry: the study guide's four setups on one US stock, long only, as limit
-orders. It never places an order: you enter it yourself in your broker app.
+"""Entry Timer for nasdaq-entry: the study guide's four setups on one US stock, as limit orders: the
+longs, and on a bearish daily the PAPER shorts (the same models on the chart's mirror; a cash account
+cannot short). It never places an order: you enter it yourself in your broker app.
 
     python3 entry.py check NVDA                          # every setup today and what to do now
     python3 entry.py check NVDA --write                  # also save the newest valid one: trader-us/entry.json
@@ -24,8 +25,10 @@ The setups are nasdaq-data/models.py, the same code day.py runs:
             closes back over it (or the 10:05 candle), a limit on the retest of 10:00 at 0.50-0.79 of
             the unbalanced leg; the stop under the wick; 1:3 or better. 10:00-11:00.
 Every setup also needs 3+ confluences, its model's reward to risk, a stop wide enough for the costs,
-the daily bias bullish (no counter-daily longs), a clean chart, no lunch and no news blackout. One
-that breaks a rule is listed with the reason and never becomes a ticket.
+the daily bias bullish (no counter-daily longs; a bearish one for a short), a clean chart, no lunch and
+no news blackout. One that breaks a rule is listed with the reason and never becomes a ticket. --write
+saves only a long (nasdaq-exit, nasdaq-budget and the rest size a cash account); day.py manages a paper
+short with its alerts.
 
 What you do, the 5-minute heads-up: a setup is confirmed when its bar closes; you place its BUY LIMIT
 5 minutes later ("place at"), never before, and only if the price has not come back to the entry in
@@ -121,7 +124,8 @@ def evaluate(d, cfg, models):
         return {"ctx": ctx, "setups": out, "n": 0}
     n = len(ctx["bars"])
     flat_i = M.flat_index(c, st)
-    for s in M.scan(c, st, models):
+    found = M.scan(c, st, models) + (M.scan_short(ctx["cs"], st, models) if ctx.get("cs") else [])
+    for s in sorted(found, key=lambda x: x["confirm_i"]):
         s = dict(s)
         if not s["why_not"]:
             res, evs = M.walk(s, ctx["bars"], st, flat_i, M.index_bars(c))
@@ -141,14 +145,18 @@ def what_now(s, day):
     if k == "heads-up":
         return "the heads-up: place the limit at %s, not before, unless the price comes back to %s first" % (
             E.et_clock(s["live_hm"], day), E.px(s["entry"]))
+    short = s.get("side") == "short"
     if k == "place now":
-        return "PLACE NOW: the BUY LIMIT at %s with its bracket; cancel it at %s if it has not filled" % (
-            E.px(s["entry"]), E.et_clock(s["expire_hm"], day))
+        return "PLACE NOW: the %s at %s with its bracket; cancel it at %s if it has not filled%s" % (
+            "SELL SHORT LIMIT" if short else "BUY LIMIT", E.px(s["entry"]), E.et_clock(s["expire_hm"], day),
+            " (paper: in TradingView's paper trading)" if short else "")
     if k == "live":
         return "live: the limit at %s waits for a fill until %s" % (E.px(s["entry"]), E.et_clock(s["expire_hm"], day))
     if k == "filled":
-        return "FILLED at %s (%s): manage it with nasdaq-exit (exit.py manage); open %+.2fR" % (
-            E.et_clock(res.get("fill_hm") or "", day), E.px(s["entry"]), res.get("R") or 0)
+        return "FILLED at %s (%s): manage it with %s; open %+.2fR" % (
+            E.et_clock(res.get("fill_hm") or "", day), E.px(s["entry"]),
+            "day.py's alerts (a paper short; exit.py is long-only)" if short else "nasdaq-exit (exit.py manage)",
+            res.get("R") or 0)
     if k == "late":
         return "LATE: %s" % res.get("reason")
     if k == "missed":
@@ -166,12 +174,14 @@ def setup_lines(s, day, n=None):
     """A valid setup as you read it."""
     out = ["%s%s: %s (grade %s), confirmed %s:" % (("%d. " % n) if n else "", s["name"], s["variant"], s["grade"],
                                                  E.et_clock(s["confirm_hm"], day))]
-    out.append("   BUY LIMIT %s %s, bracket stop %s, take-profit %s (%s), 1:%.1f." % (
-        s["symbol"], E.px(s["entry"]), E.px(s["stop"]), E.px(s["target"]), s.get("target_label") or "the target",
-        s["rr"]))
+    short = s.get("side") == "short"
+    out.append("   %s %s %s, bracket stop %s, take-profit %s (%s), 1:%.1f.%s" % (
+        "SELL SHORT LIMIT" if short else "BUY LIMIT", s["symbol"], E.px(s["entry"]), E.px(s["stop"]),
+        E.px(s["target"]), s.get("target_label") or "the target", s["rr"],
+        " A PAPER short: a cash account cannot short." if short else ""))
     if s.get("tp1"):
-        out.append("   TP1 %s (%s): sell half, the stop to breakeven.%s" % (
-            E.px(s["tp1"]), s.get("tp1_label") or "internal liquidity",
+        out.append("   TP1 %s (%s): %s half, the stop to breakeven.%s" % (
+            E.px(s["tp1"]), s.get("tp1_label") or "internal liquidity", "buy back" if short else "sell",
             (" TP2 %s (%s): half of the rest." % (E.px(s["tp2"]), s.get("tp2_label") or "the next liquidity"))
             if s.get("tp2") else ""))
     out.append("   Place at %s, cancel at %s. Costs at the worst %.2fR." % (
@@ -220,8 +230,9 @@ def report(sym, r, now, d, show_invalid=12):
 
 
 def pick(r):
-    """The setup to act on: the newest valid one still to place or live, else the newest valid one."""
-    valid = [s for s in r["setups"] if not s["why_not"]]
+    """The setup to act on: the newest valid one still to place or live, else the newest valid one. Longs only:
+    nasdaq-exit, nasdaq-budget, nasdaq-risk and nasdaq-broker size a cash account (a paper short is day.py's)."""
+    valid = [s for s in r["setups"] if not s["why_not"] and s.get("side") != "short"]
     act = [s for s in valid if s.get("status") in ACT + ("filled",)]
     return (act or valid or [None])[-1]
 

@@ -17,7 +17,9 @@ Tags:
 - **[N/A]** does not apply to US stocks, and why.
 
 The guide's educators teach on index futures (NQ, ES, YM) and forex. This tool trades US stocks from a
-cash account, long only (it never sizes a short). The price-action rules are the same on a stock's
+cash account: longs, and on a bearish daily the guide's shorts as PAPER tickets (a cash account cannot
+short; models.context_short runs the same four models on the chart's mirror, so every rule, distance and R
+is the same; "shorts": "off" in models_settings leaves them out). The price-action rules are the same on a stock's
 chart; what changes is listed under [STOCKS]. Not financial advice. Nothing here guarantees a profit:
 TJR LLC does not track student performance or guarantee profits, Werlein admitted (in a video re-uploaded
 in February 2026) that he was not profitable live, and this tool's own backtest is in
@@ -131,7 +133,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
   - 1H/15m: midnight New York is the start of the day; overnight consolidations; relative equal highs/lows. [STOCKS] a stock trades from 04:00 ET (11:00 Cairo): the pre-market open stands in for the midnight open; the pre-market high/low are the overnight range (bias.premarket). Equal highs/lows: ict.equal_levels. The 1H chart (bias.htf): its swing highs/lows, equal highs/lows and arrays are on the map.
 - Inducement: before a drop, price dips under a minor low to trap breakout shorts, then rallies above relative equal highs to trigger buy stops (reverse for longs). [KNOW] [TOOL] the models only enter after the stops are taken (the sweep).
 - Execution: 1m/2m/3m during 8:30-11:00 AM NY. [TOOL] 1-minute bars, 16:30-18:00 Cairo (09:30-11:00 ET). [STOCKS] stocks open at 09:30, so 08:30-09:30 is pre-market (read for the map, not traded).
-- Premium/Discount: the dealing range's low to high gives the 50% equilibrium. Shorts in premium targeting discount; longs the reverse. [TOOL] every long's limit is at or under the leg's 50% (ict.premium_discount; the "discount" confluence).
+- Premium/Discount: the dealing range's low to high gives the 50% equilibrium. Shorts in premium targeting discount; longs the reverse. [TOOL] every long's limit is at or under the leg's 50% (ict.premium_discount; the "discount" confluence), every paper short's at or above it ("premium").
 - Entry: after a sweep, a break of a short-term swing that leaves an FVG; enter on the retrace into the FVG (buy into a down-candle; never chase); stop under the FVG candle or the swept low; target the low-hanging fruit (the closest opposing high/imbalance across 50%). [TOOL] models.ict2022; never chase = a touch during the 5-minute heads-up is LATE and skipped.
 
 ### Ep3
@@ -187,7 +189,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - Calendar in NY time; Red and Orange only. [TOOL] newsday.py reads Forex Factory's US Red/Orange events, and official.py the Fed's, the BEA's and the Census Bureau's own calendars for every day past Forex Factory's two weeks.
 - 8:30 smokescreen: false swings before the news, real displacement after. [TOOL] noted on 08:30 news days.
 - 3-step bias: (1) framework (a sweep, an FVG tap or an MSS), (2) the next DOL (never pick tops/bottoms), (3) premium/discount. [TOOL] bias.bias scores the framework, the draw and the zone.
-- Dual mindset: a bearish daily bias treats up-candles as sells; expect intraday Judas swings above the open. [TOOL] a bearish daily bias skips longs (long-only tool).
+- Dual mindset: a bearish daily bias treats up-candles as sells; expect intraday Judas swings above the open. [TOOL] a bearish daily bias skips longs and grades the paper short instead (pool.in_play_info_short): the models then sell the up-moves into premium.
 
 ### Ep11
 - On US bank holidays index futures halt ~1:00 PM and reopen ~2:00 PM. [STOCKS] the stock market is closed on NYSE holidays (the calendar); open on Columbus Day and Veterans Day, which the tool makes study days (TJR D38).
@@ -223,7 +225,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 
 ### Ep17
 - EUR/USD: swept relative equal highs + untouched equal lows; cascade 1H, 15m, 5m, 4m. [N/A] forex; the cascade is [KNOW].
-- Bearish: shorts above the 00:00 open inside a 1H imbalance. [N/A] long only.
+- Bearish: shorts above the 00:00 open inside a 1H imbalance. [TOOL] the paper short: an entry above the 04:00 pre-market open (a stock's midnight open) is its PO3 confluence, a limit inside a 1H bearish FVG or order block ICT Ep12's chain.
 - News after 10 AM (CAD, crude) extends the forex NY window. [N/A] a forex window (7-10 AM NY); the stock AM window stays 09:30-11:00 and [TOOL] the blackout follows each release.
 - Projections activate only after the referenced low breaks. [KNOW]
 
@@ -302,7 +304,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - MOC 3:00-4:00 (22:00-23:00 Cairo): a stop run outside the daily range, a 1m MSS + FVG back to the 50% daily midpoint into 4:00. [KNOW] entries stop at 15:30 ET; flat by 15:50.
 
 ### Ep33
-- Wait for a decisive 15m swing low break in noise; never short broken lows without an FVG; 1m ranges >= 50% premium on urgent runs; 1:30-3:00 PM Friday reversal. [KNOW]
+- Wait for a decisive 15m swing low break in noise; never short broken lows without an FVG; 1m ranges >= 50% premium on urgent runs; 1:30-3:00 PM Friday reversal. [KNOW] [TOOL] the paper shorts sell only a retracement into an FVG or order block at or above 50% of the leg, never a broken low.
 
 ### Ep34
 - Sunday Opening Gap (6 PM NY): extend it all week (especially FOMC weeks); true gaps are magnets. [STOCKS] the new-week opening gap (Friday's close to Monday's open) and the last day's gap, from daily bars: ict.opening_gaps; their 50% (CE) is on the map; FOMC weeks are noted.
@@ -345,7 +347,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - Realistic bias: (1) weekly expansion, (2) top-down DOL W, D, 4H, 1H, 15m, 5m-1m, (3) Forex Factory Red/Orange (ignore Yellow), (4) killzones only on news days. [TOOL] bias.py (weekly, daily, and the 4H and 1H from bias.htf), the 15-minute chart from the 1-minute bars, newsday.py.
 - Ignore FOMC whipsaw wicks when anchoring. [TOOL] the daily dealing range reads FOMC days by their bodies (bias.bias whipsaw; newsday.fomc_days).
 - London Close 10-11 AM: take ~80% off FX (12 PM on USD/CAD oil days); London forms the HOD/LOD ~70% of the time. [N/A] forex.
-- Risk-on via USD/CAD; SMT EUR/GBP and AUD/NZD to buy the leader. [N/A] forex. On elongated post-news FVGs short only in the premium half: [TOOL] mirrored for longs: a gap made in the 30 minutes after a release gets its limit at or under its 50% (models.post_news).
+- Risk-on via USD/CAD; SMT EUR/GBP and AUD/NZD to buy the leader. [N/A] forex. On elongated post-news FVGs short only in the premium half: [TOOL] mirrored for longs: a gap made in the 30 minutes after a release gets its limit at or under its 50% (models.post_news); a paper short's at or above it, as taught.
 
 ### Ep41
 - The gold standard: FVG + OB + OTE (62-79%) after closing a 15m FVG + MSS in 1:30-4:00 PM after a 1:00 PM lunch low. [TOOL] the grade rises with each confluence (A+ = 6+).
@@ -554,7 +556,7 @@ at least 3 stacked confluences. [TOOL] min_confluences 3 for every model; Powell
 - Exception: an ultra-strong external bullish DOL can whip down after the first push up. [KNOW]
 
 ### The no-wick target rule (midnight / 10:00 opens, 90-95%) [TOOL]
-- A rally straight off the open with almost no lower wick invalidates longs; fade it and target the untouched open. [TOOL] mirrored for a long-only tool: a fall straight from 10:00 with no upper wick returns to the untouched open.
+- A rally straight off the open with almost no lower wick invalidates longs; fade it and target the untouched open. [TOOL] models.no_wick: no long above an open that price rallied straight off with no lower wick (the untouched open is a magnet below); on the mirror, no paper short under an open that price fell straight from with no upper wick.
 
 ### The 8:30 exception
 - Check the data high/low only on 8:30 news days; otherwise show up at 10:00 and log off if nothing sets up. [TOOL] on an 8:30 news day the 08:30 data candle's high and low join the targets and the raid levels (DH0830/DL0830); Powell's window ends 11:00 ET (18:00 Cairo).
@@ -593,7 +595,7 @@ wrong macro anchor 21,500 to 21,350 gives 50% at 21,425. Correct: 50% = 21,400, 
 - A valid OB needs a sweep or an HTF tap. [TOOL]
 - BPR = an overlapping 5m FVG + 5m iFVG. [TOOL] ict.bpr; "the 10 AM open sits in a BPR" is a Powell confluence.
 - 50% is the most sensitive point. [TOOL] "the limit sits at or under the FVG's 50%" is a confluence.
-- On stacked 1H FVGs wait for the upper one for shorts. [TOOL] mirrored for longs: of two stacked 1H (also 4H, daily and 15-minute) bullish FVGs the upper (nearer) one is ignored, the deeper one is the tap zone.
+- On stacked 1H FVGs wait for the upper one for shorts. [TOOL] mirrored for longs: of two stacked 1H (also 4H, daily and 15-minute) bullish FVGs the upper (nearer) one is ignored, the deeper one is the tap zone; a paper short waits for the upper one, as taught.
 - Unicorns abandoned. [TOOL] skipped by design: Powell abandoned them, so the tool has no unicorn entry.
 
 ### No-trade red flags [TOOL] unless marked

@@ -139,7 +139,8 @@ Your next ticket: x1 of the guide's risk: no open drawdown: full risk (ICT Ep41)
   afterwards to make a loss look smaller in R.
 - One row per trade: the same setup cannot be logged twice (fix a mistake by
   editing the files by hand).
-- Long only, like the rest of the pack.
+- Your own trades: long only (a cash account). The models' journal
+  (journal-models.json) also keeps day.py's paper shorts, with "side": "short".
 
 ## What it never does
 

@@ -248,7 +248,8 @@ def closed(bars, now_utc, step):
 
 def context(d, cfg=None, upto_now=True, verdict=None):
     """The models' context for a loaded day (load()). Only bars closed by d["now"] (upto_now).
-    -> {"c": models.context, "st": the day's settings, "verdict": the news verdict, "study": bool}"""
+    -> {"c": models.context, "cs": the short side's (models.context_short, None with "shorts": "off"), "st": the
+        day's settings, "verdict": the news verdict, "study": bool}"""
     cfg = cfg or {}
     day, step, sym = d["day"], d["step"], d["symbol"]
     st = M.day_settings(M.settings(cfg), day)
@@ -268,7 +269,17 @@ def context(d, cfg=None, upto_now=True, verdict=None):
                   bias_=B.bias(daily, o930, whipsaw=N.fomc_days()),
                   day_map=B.day_map(daily, day, ext, o930, d.get("hist") or d["bars"])) \
         if bars else None
-    return {"c": c, "st": st, "verdict": v, "study": not v["trade"], "bars": bars, "daily": daily}
+    cs = None
+    if c is not None and st.get("shorts", "paper") != "off":
+        # the paper short: the same models on the stock's mirror (models.context_short; a cash account cannot short)
+        pv = M.pivot(o930)
+        md = M.mirror_bars(M.trim_for(daily, pv), pv)
+        hist = d.get("hist") or d["bars"]
+        cs = M.context_short(sym, day, bars, daily, step, pv, ext=ext, index=index, index_sym=index_of(sym), news=vm,
+                             mkt=mkt, bias_=B.bias(md, pv - o930, whipsaw=N.fomc_days()),
+                             day_map=B.day_map(md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext else None,
+                                               pv - o930, M.mirror_bars(M.trim_for(hist, pv), pv)))
+    return {"c": c, "cs": cs, "st": st, "verdict": v, "study": not v["trade"], "bars": bars, "daily": daily}
 
 
 # ---------------------------------------------------------------- printing

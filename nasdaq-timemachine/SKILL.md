@@ -47,10 +47,11 @@ For each session:
 
 1. Was the stock in play (its opening range's relative volume against its own
    14 sessions, as day.py ranks it at 09:35) and its pre-open grade (TJR D44:
-   A, B or skip)? In play with an A or B is FOCUS: the stock day.py would
-   have traded.
+   A, B or skip; on a bearish daily the paper short's, "short: B, paper")?
+   In play with an A or B is FOCUS: the stock day.py would have traded.
 2. The four models on its bars, exactly as day.py runs them, and every setup
-   played out the way a ticket is: the BUY LIMIT goes live after the 5-minute
+   played out the way a ticket is (a paper short on the chart's mirror, the
+   same rules): the limit goes live after the 5-minute
    heads-up (LATE when the price came back inside it, MISSED when it ran to
    the target without filling), TP1 half off with the stop to breakeven, TP2,
    the stop ladder, the premise-broken exit, the 2-hour hold, flat by 15:50

@@ -184,9 +184,27 @@ def replay(sym, h, cfg, models, days, now):
             res, evs = M.walk(s, bars, st, fl, M.index_bars(c))
             setups.append({"setup": s, "res": res, "ep4": ep4(s, res, step)})
         g = B.preopen_grade(b)
+        gs = None
+        if st.get("shorts", "paper") != "off":
+            # the short side: the same models on the stock's mirror (paper only: models.context_short)
+            pv = M.pivot(o930)
+            md = M.mirror_bars(M.trim_for(dd, pv), pv)
+            bs = B.bias(md, pv - o930, whipsaw=fomc)
+            hist = h.get("five") or h["fine"]
+            ms = B.day_map(md, d, M.mirror_bars(M.trim_for(h["ext"], pv), pv) if h["ext"] else None, pv - o930,
+                           M.mirror_bars(M.trim_for(hist, pv), pv))
+            gs = B.preopen_grade(bs, ms)
+            cs = M.context_short(sym, d, bars, dd, step, pv, index=idx, index_sym=S.index_of(sym), news=vm, mkt=mkt,
+                                 catalyst=c.get("catalyst"), bias_=bs, day_map=ms)
+            for s in M.scan_short(cs, st, models):
+                res, evs = M.walk(s, bars, st, fl, M.index_bars(c))
+                setups.append({"setup": s, "res": res, "ep4": ep4(s, res, step)})
+            setups.sort(key=lambda x: x["setup"]["confirm_i"])
         out.append({"date": d, "trade_day": v["trade"], "study_why": (v["reasons"] or ["the news rules"])[0], "rvol": rvol,
                     "in_play": playing, "not_in_play": why_not_play, "bias": b["bias"], "grade": g[0],
-                    "grade_why": g[1], "focus_ok": playing and g[0] != "skip", "setups": setups, "st": st})
+                    "grade_why": g[1], "short_grade": gs[0] if gs else None, "short_grade_why": gs[1] if gs else None,
+                    "focus_ok": playing and (g[0] != "skip" or bool(gs and gs[0] != "skip")), "setups": setups,
+                    "st": st})
     return out
 
 
@@ -221,8 +239,10 @@ def story(s, res, day):
                                        (s.get("confluences") or ["the model's setup"])[0])
     if s.get("why_not"):
         return head + " It broke a rule (%s), so I stayed out: that is my plan working." % s["why_not"]
-    plan = " I planned a BUY LIMIT at %s, the stop %s, the target %s (1:%.1f)." % (
-        E.px(s["entry"]), E.px(s["stop"]), E.px(s["target"]), s.get("rr") or 0)
+    short = s.get("side") == "short"
+    plan = " I planned a %s at %s, the stop %s, the target %s (1:%.1f)%s." % (
+        "SELL SHORT LIMIT" if short else "BUY LIMIT", E.px(s["entry"]), E.px(s["stop"]), E.px(s["target"]),
+        s.get("rr") or 0, " (a paper short)" if short else "")
     fill = " My limit filled at %s." % at(res.get("fill_hm"))
     tail = {
         "late": " The price came back to it during my 5-minute heads-up, so I let it go: I never chase.",
@@ -230,20 +250,23 @@ def story(s, res, day):
             (" I mark it %s." % res["breakaway"]) if res.get("breakaway") else ""),
         "no fill": " It did not fill by %s, so I cancelled it as planned." % at(s.get("expire_hm")),
         "win": fill + "%s The target took the rest at %s: %+.2fR." % (
-            (" I sold half at TP1 %s and moved my stop to breakeven." % E.px(s["tp1"])) if res.get("tp1_hit") else "",
+            (" I %s half at TP1 %s and moved my stop to breakeven." % ("bought back" if short else "sold",
+                                                                        E.px(s["tp1"]))) if res.get("tp1_hit") else "",
             at(res.get("exit_hm")), res.get("R") or 0),
-        "tp1 + be": fill + " I sold half at TP1 %s, moved my stop to breakeven, and the rest came back to it at %s: "
-                           "%+.2fR, paid by the plan." % (E.px(s["tp1"]) if s.get("tp1") else "-",
+        "tp1 + be": fill + " I %s half at TP1 %s, moved my stop to breakeven, and the rest came back to it at %s: "
+                           "%+.2fR, paid by the plan." % ("bought back" if short else "sold",
+                                                          E.px(s["tp1"]) if s.get("tp1") else "-",
                                                           at(res.get("exit_hm")), res.get("R") or 0),
-        "be": fill + " My ladder moved the stop up and the price came back to it at %s: out at breakeven or better "
-                     "(%+.2fR)." % (at(res.get("exit_hm")), res.get("R") or 0),
+        "be": fill + " My ladder moved the stop %s and the price came back to it at %s: out at breakeven or better "
+                     "(%+.2fR)." % ("down" if short else "up", at(res.get("exit_hm")), res.get("R") or 0),
         "loss": fill + " It reached my stop at %s: a planned loss (%+.2fR after costs). My stop did its job." % (
             at(res.get("exit_hm")), res.get("R") or 0),
-        "invalid": fill + " The premise broke (%s) and I sold at %s (%+.2fR) before the stop." % (
-            res.get("reason") or "a close under the intermediate low, ICT Ep12", at(res.get("exit_hm")),
+        "invalid": fill + " The premise broke (%s) and I %s at %s (%+.2fR) before the stop." % (
+            res.get("reason") or "a close under the intermediate low, ICT Ep12",
+            "bought back" if short else "sold", at(res.get("exit_hm")),
             res.get("R") or 0),
-        "time": fill + " After my 2 hours I sold at %s (%+.2fR), as my plan says (ICT Ep21)." % (
-            at(res.get("exit_hm")), res.get("R") or 0),
+        "time": fill + " After my 2 hours I %s at %s (%+.2fR), as my plan says (ICT Ep21)." % (
+            "bought back" if short else "sold", at(res.get("exit_hm")), res.get("R") or 0),
         "flat": fill + " I was flat by %s at %s (%+.2fR): nothing overnight." % (
             at("15:50"), E.px(res.get("exit") or 0), res.get("R") or 0),
     }.get(k, " %s." % (res.get("reason") or k))
@@ -333,8 +356,9 @@ def cmd_run(a):
                 why[x["setup"]["why_not"].split(":")[0].split("(")[0].strip()[:60]] += 1
         play = ("in play, RVOL %.1fx" % dy["rvol"]) if dy["in_play"] else ("not in play: %s" % dy["not_in_play"])
         print("")
-        print("%s  %s; daily bias %s, pre-open grade %s%s%s. %d setup%s, %d passed the rules." % (
+        print("%s  %s; daily bias %s, pre-open grade %s%s%s%s. %d setup%s, %d passed the rules." % (
             d.strftime("%a %Y-%m-%d"), play, dy["bias"], dy["grade"],
+            (" (short: %s, paper)" % dy["short_grade"]) if dy.get("short_grade") not in (None, "skip") else "",
             ": FOCUS for day.py" if dy["focus_ok"] else "", "" if dy["trade_day"] else
             "; STUDY DAY (%s)" % dy["study_why"], len(dy["setups"]), "" if len(dy["setups"]) == 1 else "s",
             len(valid)))

@@ -1,13 +1,14 @@
 """The guide's rules that used to be judged by hand: ICT Ep32's strict outside day, ICT Ep16's mitigation block,
 ICT Ep19's Rattlesnake rule on the 1H chart, ICT's trail under the order blocks, the opposing SMT (Powell, Werlein),
-Werlein's -2.0/-2.5 band, Powell's other stops, the breakaway gap and the weekend prep."""
+Werlein's -2.0/-2.5 band, Powell's other stops, the breakaway gap, the weekend prep and the paper shorts (the guide
+teaches both sides: the long models run on a mirror of the chart)."""
 
 import datetime
 import os
 import unittest
 from unittest import mock
 
-from _load import DAY1M, load, run, workdir
+from _load import DAY1M, ROOT, load, run, workdir
 
 E = load("nasdaq-data", "us_data")
 I = load("nasdaq-data", "ict")
@@ -15,6 +16,7 @@ B = load("nasdaq-data", "bias")
 M = load("nasdaq-data", "models")
 P = load("nasdaq-data", "pool")
 S = load("nasdaq-data", "stock")
+J = load("nasdaq-data", "journal")
 
 D = datetime.date(2026, 12, 11)
 FLAT = (10.05, 10.06, 10.04, 10.05)
@@ -324,6 +326,132 @@ class WeekendPrep(unittest.TestCase):
         self.assertIn("Tue 2026-12-15: NO TRADING", out)                 # PPI
         self.assertIn("The week (NET): expected to expand higher", out)
         self.assertTrue(os.path.exists(os.path.join(work, "week.json")))
+
+
+class Shorts(unittest.TestCase):
+    """The short side (paper only: a cash account cannot short): the long models on the chart's mirror around
+    P = 2 x the 09:30 open, so every rule, distance and R is the same, and the setup flipped back."""
+    st = M.settings()
+    AX = 21.0
+
+    def test_the_words_and_prices_flip(self):
+        t = M.translate
+        self.assertEqual(t("liquidity sweep of the 09:59 swing low at 10.40, entry in discount, under 1:2", self.AX),
+                         "liquidity sweep of the 09:59 swing high at 10.60, entry in premium, under 1:2")
+        self.assertEqual(t("the bullish FVG 10.20-10.40 below the 3-day high", self.AX),
+                         "the bearish FVG 10.60-10.80 above the 3-day low")             # a range stays low-high
+        self.assertEqual(t("a +1.5% gap, the higher time frame, at or under 50% of the leg", self.AX),
+                         "a -1.5% gap, the higher time frame, at or above 50% of the leg")
+        self.assertEqual(t("premium of the daily range (30%)", self.AX), "discount of the daily range (70%)")
+        self.assertEqual(t("over 0.25R, under 15%, a long", self.AX), "over 0.25R, under 15%, a short")
+        self.assertEqual(t("risk 0.10 at 10.40", self.AX, (9.0, 12.0)), "risk 0.10 at 10.60")   # only prices flip
+        fact = M.fact({"mirror": self.AX}, "the dollar is falling")
+        self.assertEqual(t("the news: %s; the stock is falling" % fact, self.AX),
+                         "the news: the dollar is falling; the stock is rising")        # a real-world fact stays
+
+    def test_the_mirror(self):
+        self.assertEqual(M.pivot(101.33), 202.66)
+        self.assertEqual(M.pivot(0.5123), 1.0246)                                 # the sub-dollar grid
+        b = bars_from([(10.0, 10.2, 9.9, 10.1)])
+        m = M.mirror_bars(b, self.AX)[0]
+        self.assertEqual((m["o"], m["h"], m["l"], m["c"]), (11.0, 11.1, 10.8, 10.9))
+        self.assertEqual(M.mirror_bars(M.mirror_bars(b, self.AX), self.AX), b)
+        sh = M.mirror_setup(dict(setup(), pivot=self.AX))
+        self.assertEqual((sh["entry"], sh["stop"], sh["tp1"], sh["target"], sh["side"]),
+                         (11.0, 11.1, 10.9, 10.0, "short"))                       # the stop above, targets under
+        back = M.mirror_setup(sh)
+        self.assertEqual((back["entry"], back["stop"], back["side"]), (10.0, 9.9, "long"))
+
+    def test_a_short_plays_out_as_its_mirror(self):
+        sh = M.mirror_setup(dict(setup(), pivot=self.AX))
+        res, ev = M.walk(sh, bars_from(mirror(Trail.ROWS, self.AX)), self.st, FLAT_I)
+        rl, _ = M.walk(setup(), bars_from(Trail.ROWS), self.st, FLAT_I)
+        self.assertEqual((res["status"], res["R"]), (rl["status"], rl["R"]))      # the same rules, the same R
+        self.assertEqual(res["exit"], 10.91)                                      # 21 - 10.09
+        tr = [e for e in ev if e["kind"] == "trail-ob"][0]
+        self.assertEqual((tr["price"], tr["stop"]), (10.8, 10.91))
+        texts = dict((e["kind"], M.event_text(sh, e, qty=10)) for e in ev)
+        self.assertIn("Place the SELL SHORT LIMIT 10 TEST at $11.00", texts["place"][1])
+        self.assertIn("at $10.90 buy back half", texts["place"][1])
+        self.assertIn("A paper short", texts["place"][1])
+        self.assertEqual(texts["tp1"][0], "TP1 TEST: buy back half")
+        self.assertIn("buy back half (5 of 10 shares)", texts["tp1"][1])
+        self.assertIn("closed under the intermediate low $10.80: move the stop down to $10.91, above the order "
+                      "block", texts["trail-ob"][1])
+
+    def test_the_plan_of_a_short(self):
+        sh = M.mirror_setup(dict(setup(), pivot=self.AX))
+        pl = M.plan_of(sh, self.st)
+        self.assertEqual((pl["side"], pl["entry"], pl["stop"], pl["target"]), ("sell_short", 11.0, 11.1, 10.0))
+        self.assertEqual(pl["ladder"], {"50": 10.5, "75": 10.25, "stop_at_50": 11.08})    # 11.075, rounded away from the price
+        self.assertEqual(pl["stop_label"], "above the swept high")
+
+    def test_the_market_read_flips(self):
+        mkt = {"indexes": {"QQQ": {"bias": "bullish"}}, "dxy": {"bias": "bearish", "state": "falling",
+                                                                 "change_5d_pct": -1.2}, "risk": "on",
+               "pre7": {"run_pct": 0.8}, "week": {"QQQ": {"expect": "higher"}}}
+        m = B.mirror_market(mkt)
+        self.assertEqual((m["indexes"]["QQQ"]["bias"], m["dxy"]["state"], m["dxy"]["change_5d_pct"], m["risk"],
+                          m["pre7"]["run_pct"], m["week"]["QQQ"]["expect"]),
+                         ("bearish", "rising", 1.2, "off", -0.8, "lower"))
+        self.assertEqual(mkt["risk"], "on")                                       # the real read is untouched
+
+    def test_the_side_a_stock_trades(self):
+        bear = {"grade": ("skip", "daily bias bearish"), "map": {}, "short": {"grade": ("B", ""), "map": {}}}
+        bull = {"grade": ("B", ""), "map": {}, "short": {"grade": ("skip", ""), "map": {}}}
+        flat = {"grade": ("skip", ""), "map": {}, "short": {"grade": ("skip", ""), "map": {}}}
+        self.assertEqual(P.side_of(bear)[0], "short")
+        self.assertEqual(P.side_of(bull)[0], "long")
+        self.assertEqual(P.side_of(flat)[1][0], "skip")
+        info = {"AAA": bear, "BBB": bull, "CCC": flat}
+        self.assertEqual(P.focus(["AAA", "BBB", "CCC"], info, 2), ["BBB", "AAA"])   # a long before a short
+        self.assertEqual(P.focus(["AAA", "BBB", "CCC"], info, 1), ["BBB"])
+
+    def test_the_journal_keeps_both_sides(self):
+        sh = M.mirror_setup(dict(setup(), pivot=self.AX))
+        self.assertEqual(J.key(sh), J.key(setup()) + "|short")
+        self.assertNotEqual(M.idea(sh), M.idea(setup()))
+
+    def test_the_time_machine_replays_the_short_side(self):
+        code, out = run("nasdaq-timemachine", "timemachine", ["run", "GDDY", "--offline", DAY1M, "--models",
+                                                              "ict2022,tjr", "--no-write"], workdir())
+        self.assertEqual(code, 0, out)
+        self.assertIn("daily bias bearish, pre-open grade skip (short: B, paper)", out)
+        self.assertIn("I planned a SELL SHORT LIMIT at $101.66, the stop $102.40, the target $100.47", out)
+        self.assertIn("a candle closed above the intermediate high $101.49 that rebalanced an FVG (ICT Ep12)) and "
+                      "I bought back", out)
+        self.assertIn("I mark it a breakaway gap", out)
+
+    def test_a_paper_short_ticket(self):
+        """day.py with "focus": 2: NET's long and GDDY's paper short both get the focus."""
+        w = workdir()
+        cfg = {k: v for k, v in E.read_json(os.path.join(ROOT, "nasdaq-budget", "config.example.json")).items()
+               if not k.startswith("_")}
+        cfg.setdefault("models_settings", {})["focus"] = 2
+        E.write_json(os.path.join(w, "config.json"), cfg)
+        code, out = run("nasdaq-data", "day", ["--offline", DAY1M, "--now", "2026-12-07 09:20", "--models", "tjr",
+                                               "--models-journal", os.path.join(w, "j.json")], w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("GDDY   RVOL   1.97x  green range  FOCUS  daily bias bearish  SHORT (paper) B:", out)
+        self.assertIn("Focus: NET, GDDY", out)
+        self.assertIn("SELL SHORT LIMIT 67 GDDY at $101.66, bracket stop $102.40, take-profit $100.47", out)
+        self.assertIn("buy back 33 and move the stop to breakeven $101.66", out)
+        self.assertIn("a limit in premium", out)
+        self.assertIn("A paper short: a cash account cannot short", out)
+        self.assertIn("ALERT  Buy back the rest of GDDY now", out)
+        self.assertIn("Your ticket: GDDY TJR invalid -0.17R", out)
+        doc = E.read_json(os.path.join(w, "j.json"))
+        t = [s for s in doc["setups"] if s.get("ticketed")]
+        self.assertEqual([(s["symbol"], s["side"]) for s in t], [("GDDY", "short")])
+
+    def test_shorts_off(self):
+        D_ = load("nasdaq-data", "day")
+        self.assertEqual(D_.short_setups("GDDY", {"short": {"pivot": 1}}, D, [], 1, {}, None, None,
+                                         {"shorts": "off"}, M.MODELS), [])
+        ok, why, o = D_.short_ticket({"entry": 101.66, "stop": 102.40}, {"budget": 25000}, 50.0)
+        self.assertEqual((ok, o["qty"], o["side"], o["plan"]["max_loss"]), (True, 67, "sell_short", 49.58))
+        self.assertEqual(D_.short_ticket({"entry": 101.66, "stop": 102.40}, {"budget": 1000}, 50.0)[2]["qty"], 9)
+        self.assertFalse(D_.short_ticket({"entry": 101.66, "stop": 101.0}, {}, 50.0)[0])
 
 
 if __name__ == "__main__":

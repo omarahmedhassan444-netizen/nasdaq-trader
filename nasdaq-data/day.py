@@ -43,7 +43,8 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      earnings today or a halt (Nasdaq Trader's halt list), are in play and watched. For each: its
      daily bias (bias.py), its map (yesterday's, last week's and the 3-day highs and lows, the
      pre-market high, low and open, the 08:30 open, the opening gaps) and its index (QQQ for NASDAQ
-     stocks, else SPY). The "focus" (1) highest with a bullish daily bias, no weekly trend against
+     stocks, else SPY). The "focus" (1) highest with a bullish daily bias (or a bearish one: a PAPER
+     short, the models on the chart's mirror, a long first at the same grade), no weekly trend against
      it and a 1H chart that is not muddy (ICT Ep19's Rattlesnake rule; a clean 1H first) is today's
      FOCUS, the only stock that can get a ticket (TJR D29: the single-chart rule; "focus": 2 allows
      D4's one or two); the others are watched and journaled;
@@ -54,7 +55,8 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      D21, D29), max_trades_per_day tickets, max_trades_per_week filled trades (3: Powell trades
      about 3 a week; ICT's model 1 a week while it is learning, Ep1), one at a time, two losses end
      the day, 3 minutes after a trade (Werlein), the PM is paper when the AM won (ICT Ep39). The best
-     grade goes first. The ticket is a BUY LIMIT bracket you place 5 minutes later (the heads-up),
+     grade goes first. The ticket is a BUY LIMIT bracket (a paper short: a SELL SHORT LIMIT, sized
+     here at the same risk; "shorts": "off" leaves them out) you place 5 minutes later (the heads-up),
      unless the price came back to it in those 5 minutes (then it is skipped, never chased). Then it
      rings the trade's events: PLACE NOW, filled, TP1 (half off, the stop to breakeven), TP2 (half of
      the rest), ICT 2022's ladder (the stop 25% closer halfway to the target, breakeven at 75%), each
@@ -335,7 +337,23 @@ class Ticket(object):
 
 
 def skey(s):
-    return "%s|%s|%s" % (s["symbol"], s["model"], s["confirm_hm"])
+    k = "%s|%s|%s" % (s["symbol"], s["model"], s["confirm_hm"])
+    return k + "|short" if s.get("side") == "short" else k
+
+
+def short_ticket(s, cfg, max_loss):
+    """A paper short's ticket, sized here (nasdaq-budget, nasdaq-risk and nasdaq-broker are long-only, as a cash
+    account is): whole shares at the guide's risk, the position capped by the budget. -> (ok, why, order)"""
+    risk = s["stop"] - s["entry"]
+    if risk <= 0:
+        return False, "the stop is not above the entry", None
+    qty = int(max_loss // risk)
+    budget = float(cfg.get("budget") or 0)
+    if budget:
+        qty = min(qty, int(budget // s["entry"]))
+    if qty < 1:
+        return False, "one share risks %s, more than the %s allowed" % (E.money(risk), E.money(max_loss)), None
+    return True, "", {"qty": qty, "side": "sell_short", "plan": {"max_loss": round(qty * risk, 2)}}
 
 
 def model_ticket(s, st, cfg, td, max_loss, daily, real, now_text):
@@ -372,33 +390,47 @@ def model_ticket(s, st, cfg, td, max_loss, daily, real, now_text):
 def ticket_text(s, o, st, day, how, record, counts):
     """The ticket as you read it and as it goes to your phone."""
     qty = int(o["qty"])
+    short = s.get("side") == "short"
+    w = M.SHORT_WORDS if short else M.LONG_WORDS
     half = int(qty * float(st["partial_pct"]) / 100.0)
     rest2 = int((qty - half) * float(st.get("partial2_pct", 50)) / 100.0)
     lad = M.plan_of(s, st)["ladder"]
     tp1 = (" TP1 %s (%s): %s and move the stop to breakeven %s." % (
         E.px(s["tp1"]), s.get("tp1_label") or "internal liquidity",
-        ("sell %d" % half) if half else "%d share%s, nothing to split: keep %s" % (qty, "" if qty == 1 else "s",
-                                                                                  "it" if qty == 1 else "them"),
+        ("%s %d" % (w["sell"], half)) if half else "%d share%s, nothing to split: keep %s" % (
+            qty, "" if qty == 1 else "s", "it" if qty == 1 else "them"),
         E.px(s["entry"]))) if s.get("tp1") else ""
-    tp2 = (" TP2 %s (%s): sell %d more." % (E.px(s["tp2"]), s.get("tp2_label") or "the next liquidity", rest2)) \
-        if s.get("tp2") and rest2 else ""
+    tp2 = (" TP2 %s (%s): %s %d more." % (E.px(s["tp2"]), s.get("tp2_label") or "the next liquidity", w["sell"],
+                                           rest2)) if s.get("tp2") and rest2 else ""
     max_loss = float((o.get("plan") or {}).get("max_loss") or 0)
-    ladder = (" Halfway (%s) move the stop up to %s; at 75%% (%s) to breakeven." % (
-        E.px(lad["50"]), E.px(lad["stop_at_50"]), E.px(lad["75"]))) if lad else ""
+    ladder = (" Halfway (%s) move the stop %s to %s; at 75%% (%s) to breakeven." % (
+        E.px(lad["50"]), w["up"], E.px(lad["stop_at_50"]), E.px(lad["75"]))) if lad else ""
     mgmt = "".join(" %s%s." % (m[0].upper(), m[1:]) for m in M.management(s))
     drv = (" Why it moves (Werlein's four reasons): %s." % "; ".join(s["drivers"])) if s.get("drivers") else ""
     ctx = (" Context: %s." % "; ".join(s["context"])) if s.get("context") else ""
-    return ("%s: %s: BUY LIMIT %d %s at %s, bracket stop %s, take-profit %s (%s), 1:%.1f.%s%s%s%s Place it at %s, not "
-            "before (the 5-minute heads-up), unless %s has come back to %s by then: then skip it, never chase. Cancel "
-            "it at %s if it has not filled. At the stop you lose about %s; %s. Grade %s: %s.%s%s Werlein's 4 questions "
-            "before you place it: conviction? (grade %s, %d confluences) seen it work? (%s in your journal: %s) your "
-            "edge or chasing? (a limit in discount, 5 minutes after the setup, never chased) building habits? (ticket "
-            "%d of %d today, trade %d of %s this week)."
+    fmt = ("%s: %s: " + w["LIMIT"] + " %d %s at %s, bracket stop %s, take-profit %s (%s), 1:%.1f.%s%s%s%s Place it "
+           "at %s, not before (the 5-minute heads-up), unless %s has come back to %s by then: then skip it, never "
+           "chase. Cancel it at %s if it has not filled. At the stop you lose about %s; %s. Grade %s: %s.%s%s "
+           "Werlein's 4 questions before you place it: conviction? (grade %s, %d confluences) seen it work? (%s in "
+           "your journal: %s) your edge or chasing? (a limit in " + ("premium" if short else "discount") +
+           ", 5 minutes after the setup, never chased) building habits? (ticket %d of %d today, trade %d of %s this "
+           "week)." + w["paper"].replace("%", "%%"))
+    return (fmt
             % (s["name"], s["variant"], qty, s["symbol"], E.px(s["entry"]), E.px(s["stop"]), E.px(s["target"]),
                s.get("target_label") or "the target", s["rr"], tp1, tp2, ladder, mgmt, E.et_clock(s["live_hm"], day),
                s["symbol"], E.px(s["entry"]), E.et_clock(s["expire_hm"], day), E.money(max_loss), how, s["grade"],
                "; ".join(s["confluences"]), drv, ctx, s["grade"], len(s["confluences"]), s["name"], record, counts[0],
                counts[1], counts[2], counts[3] or "no cap"))
+
+
+def short_setups(sym, inf, day, bars, step, index, vm, mkt, st, models):
+    """The paper short setups of a stock in play: the models on its mirror (pool.in_play_info_short)."""
+    sh = inf.get("short")
+    if not sh or st.get("shorts", "paper") == "off":
+        return []
+    c = M.context_short(sym, day, bars, inf["daily"], step, sh["pivot"], index=index, index_sym=inf["index_sym"],
+                        news=vm, mkt=mkt, catalyst=inf["catalyst"], bias_=sh["bias"], day_map=sh["map"])
+    return M.scan_short(c, st, models)
 
 
 # ---------------------------------------------------------------- the day
@@ -574,6 +606,9 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             sym = c["symbol"]
             info[sym] = P.in_play_info(c, daily.get(sym), day, ext.get(sym), gaps.get(sym), hist=intraday.get(sym))
             info[sym]["index_sym"] = S.index_of(sym)
+            if st.get("shorts", "paper") != "off":         # the paper short: the models on the stock's mirror
+                info[sym]["short"] = P.in_play_info_short(c, daily.get(sym), day, ext.get(sym), gaps.get(sym),
+                                                          hist=intraday.get(sym))
         focus_n = int(st.get("focus") or 0)
         focus_list = P.focus(watch, info, focus_n)
         focus = set(focus_list)
@@ -582,9 +617,10 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                                    ", %d halted left out" % len(halted) if halted else ""))
         for c in wl:
             sym = c["symbol"]
-            say("  %-6s RVOL %6.2fx  %-5s range  %-5s  daily bias %-8s %s" % (
+            side, gr = P.side_of(info[sym])
+            say("  %-6s RVOL %6.2fx  %-5s range  %-5s  daily bias %-8s %s%s" % (
                 sym, c["rvol"], "green" if c.get("green") else "red", "FOCUS" if sym in focus else "watch",
-                info[sym]["bias"]["bias"], info[sym]["grade"][1][:90]))
+                info[sym]["bias"]["bias"], "SHORT (paper) %s: " % gr[0] if side == "short" else "", gr[1][:90]))
         if not watch:
             say("Nothing in play for the models today.")
         elif focus_n:
@@ -592,7 +628,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             say("Focus: %s (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, "
                 "no tickets." % ((", ".join(fl) + (": the only stock that can get a ticket today" if len(fl) == 1 else
                                                    ": the only stocks that can get a ticket today")) if fl else
-                                 "none: no stock in play has a bullish daily bias, so no tickets today"))
+                                 "none: no stock in play has a clear daily bias, so no tickets today"))
         chart_syms = (focus_list if focus_n else watch)[:3]
         for sym in chart_syms:
             say("  chart %-6s %s" % (sym, E.chart_url(sym)))
@@ -791,7 +827,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 ctx[sym] = (c, bars)
                 if bound > cutoff_et:
                     continue
-                for s in M.scan(c, st, models):
+                for s in M.scan(c, st, models) + short_setups(sym, inf, day, bars, step, index, vm, mkt, st, models):
                     kk = skey(s)
                     if kk in seen or kk in again:
                         continue
@@ -879,7 +915,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 s = dict(s, live_i=live_i, notes=list(s.get("notes") or []))
                 s["live_hm"] = (open_et + datetime.timedelta(minutes=step * live_i)).strftime("%H:%M")
                 pm = s["confirm_hm"] >= "12:00"
-                real = real_of(m) and not (pm and am_won)
+                real = real_of(m) and not (pm and am_won) and s.get("side") != "short"
                 s["real"] = bool(real)
                 seen[kk] = s
                 today_rs = [t.res["R"] for t in tickets if t.status() in JR.FILLED and t.res.get("R") is not None]
@@ -891,7 +927,10 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     how += ", cut to %s: what is left of the day's %s (TJR D29: tickets share one day's risk)" % (
                         E.money(max_loss), E.money(daily_risk))
                 say("%s  SETUP  %s. Building the ticket..." % (stamp(now), line))
-                ok, text, o = model_ticket(s, st, cfg, td, max_loss, daily_risk, real, now_text())
+                if s.get("side") == "short":
+                    ok, text, o = short_ticket(s, cfg, max_loss)
+                else:
+                    ok, text, o = model_ticket(s, st, cfg, td, max_loss, daily_risk, real, now_text())
                 if not ok:
                     log["skipped"].append(sym)
                     say("%s: %s. Next setup." % (sym, text))
@@ -955,7 +994,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 c = M.context(sym, day, bars, inf["daily"], step, index=index, index_sym=inf["index_sym"], news=vm,
                               mkt=mkt, catalyst=inf["catalyst"], bias_=inf["bias"], day_map=inf["map"])
                 found, by_idea = {}, {}
-                for s in M.scan(c, st, models):
+                for s in M.scan(c, st, models) + short_setups(sym, inf, day, bars, step, index, vm, mkt, st, models):
                     s = dict(s, focus=sym in focus)
                     s.setdefault("session", "AM" if s["confirm_hm"] < "12:00" else "PM")
                     found[skey(s)] = s

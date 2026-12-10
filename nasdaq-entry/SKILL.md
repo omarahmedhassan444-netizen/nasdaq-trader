@@ -3,7 +3,8 @@ name: nasdaq-entry
 description: >-
   Entry Timer for US stocks: the study guide's four setups (ICT 2022, TJR,
   Werlein's Forever Model, Powell's 10 AM model) on one stock, on real-time
-  1-minute bars, long only. Each valid setup is one BUY LIMIT at the model's
+  1-minute bars: longs, and on a bearish daily PAPER shorts (a SELL SHORT
+  LIMIT; a cash account cannot short). Each valid setup is one limit at the model's
   entry with its bracket stop, TP1, TP2 and target, a "place at" time 5
   minutes after the setup (the heads-up) and a "cancel at" time, in Cairo time
   with New York in brackets. Says waiting, heads-up, PLACE NOW, live, filled,

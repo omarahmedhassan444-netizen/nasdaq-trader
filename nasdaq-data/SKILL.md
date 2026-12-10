@@ -98,15 +98,18 @@ has every rule), long, with a BUY LIMIT the user places by hand:
 4. 16:30 Cairo (09:30 ET): GET READY. 16:35 Cairo (09:35 ET): the 20 stocks
    in play (the highest opening-range RVOL, 1.5x or more, no earnings, not
    halted), each with its daily bias, map (its 1H and 4H charts included,
-   from the 16 sessions of 5-minute bars) and index; the 2 highest with a
-   bullish daily bias and no weekly trend against it are FOCUS, the only
-   stocks that can get a ticket (TJR D4, D29). The others are journaled.
+   from the 16 sessions of 5-minute bars) and index; the best graded with a
+   bullish daily bias and no weekly trend against it (or a bearish one: a
+   PAPER short, the models on the chart's mirror) is FOCUS, the only stock
+   that can get a ticket (TJR D29; "focus": 2 allows D4's two). The others
+   are journaled.
 5. Every minute until 22:30 Cairo (15:30 ET): their 1-minute bars (and QQQ or
    SPY for SMT) through the four models (`models.py`, `ict.py`). A setup that
    passes every rule (3+ confluences, the model's reward to risk, its window,
    no lunch, no news blackout, the bias, a clean chart, costs under 0.25R)
    becomes a BUY LIMIT bracket ticket through nasdaq-budget, nasdaq-risk and
-   nasdaq-broker, to place 5 minutes later (the heads-up); if the price came
+   nasdaq-broker (a paper short: a SELL SHORT LIMIT, sized by day.py at
+   the same risk), to place 5 minutes later (the heads-up); if the price came
    back to the limit in those 5 minutes it is LATE: skipped, never chased.
    Caps: trades_per_day filled trades (1), max_trades_per_day tickets (3),
    3 filled trades a week (ICT's model 1 a week while learning), one live
@@ -132,7 +135,7 @@ Today x0.5: no open drawdown: full risk; news size x0.5.
 16:35 Cairo  4 stocks had a complete opening range; 4 in play for the models (opening-range RVOL >= 1.5x, highest first):
   MOD    RVOL  12.03x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
   TSLA   RVOL   4.39x  red   range  watch  daily bias neutral  no daily bias: chop (TJR D44; ICT Ep40)
-  GDDY   RVOL   1.97x  green range  watch  daily bias bearish  daily bias bearish: a long is counter-daily (TJR D44)
+  GDDY   RVOL   1.97x  green range  watch  daily bias bearish  SHORT (paper) B: daily bias bearish, the weekly in a range
   NET    RVOL   1.61x  red   range  FOCUS  daily bias bullish  daily bias bullish, the weekly in a range
 Focus: NET: the only stock that can get a ticket today (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, no tickets.
   chart NET    https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1

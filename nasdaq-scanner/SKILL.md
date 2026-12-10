@@ -51,15 +51,17 @@ day, `--json`, `--no-write`.
   way on 50,000+ pre-market shares, each graded on its daily bias at the
   pre-market price: A = bullish daily with the weekly rising, B = bullish
   daily in a weekly range, skip = chop, a falling weekly or a bearish daily
-  (long only). Writes every next earnings date to `trader-us/earnings.json`
+  (a bearish daily is graded for the PAPER short at 09:35, by inplay). Writes every next earnings date to `trader-us/earnings.json`
   (a stock that reports today is left out).
 - **inplay**, after the first bar (16:30 to 16:35 Cairo) closes: every stock
   in the pool ranked by its opening range's volume against its own last 14
   sessions; the 20 highest at 1.5x or more, green or red (a red opening range
   is often the raid the models buy: ICT's Judas swing), without earnings today
   or a halt. Each gets its daily bias and grade at the 09:30 open (a muddy 1H
-  chart is graded skip: ICT Ep19's Rattlesnake rule); the best grade (A before
-  B, a clean 1H chart before a choppy one, then the higher RVOL) is today's
+  chart is graded skip: ICT Ep19's Rattlesnake rule); a bearish daily grades
+  the PAPER short the same way ("SHORT (paper)"; a cash account cannot short);
+  the best grade (A before B, a clean 1H chart before a choppy one, a long
+  before a short, then the higher RVOL) is today's
   FOCUS: the only stock that gets tickets (`/nasdaq-risk` blocks the rest;
   config `"models_settings": {"focus": 2}` allows TJR D4's two). For each FOCUS
   stock: the map (yesterday's, last week's and the 3-day highs and lows, the

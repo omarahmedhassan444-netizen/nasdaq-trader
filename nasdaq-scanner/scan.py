@@ -20,7 +20,8 @@ premarket  The pre-market markup (the ICT checklist's steps 6-10, TJR D44), from
              pre-market gap of --min-gap (2%) or more on --min-volume (50,000) shares;
            - each mover graded on its daily bias at the pre-market price (TJR D44: grade 30 minutes
              before the open; A = bullish daily with the weekly rising, B = bullish daily, the weekly in
-             a range; skip = chop, a bullish daily inside a falling weekly, or a bearish daily: long only);
+             a range; skip = chop, a bullish daily inside a falling weekly, or a bearish daily: a bearish
+             one is graded for the paper short at 09:35, by inplay);
            - earnings dates (trader-us/earnings.json; a stock reporting today is left out).
            Movers are candidates, not picks: at 09:35 the opening range decides (inplay).
 
@@ -33,7 +34,10 @@ inplay     The stocks in play, as day.py picks them at 16:35 Cairo (09:35 ET): e
            the "focus" (1) best grade (A before B, a clean 1H chart before a choppy one: ICT Ep19's
            Rattlesnake rule, then the higher RVOL) is today's FOCUS: the only stock that can get a
            ticket (TJR D29: the single-chart rule; "focus": 2 allows D4's one or two). A muddy 1H chart
-           is skipped. For each FOCUS stock it prints the map you mark before trading (the ICT checklist's
+           is skipped. A bearish daily grades the PAPER short the same way (the guide teaches both sides; a
+           cash account cannot short): "SHORT (paper)", and a long ranks before a short of the same grade
+           ("shorts": "off" in models_settings leaves them out). For each FOCUS stock it prints the map you
+           mark before trading (the ICT checklist's
            steps 6-9): yesterday's, last week's and the 3-day highs and lows, the pre-market high, low
            and open, the 08:30 open, the opening gaps, the draws on liquidity, the 3-day profile.
            Writes trader-us/watchlist.json ("focus" and every stock in "hits").
@@ -311,14 +315,17 @@ def cmd_inplay(a):
     for c in wl:
         info[c["symbol"]] = P.in_play_info(c, daily.get(c["symbol"]), day, ext.get(c["symbol"]), gaps.get(c["symbol"]),
                                            hist=intraday.get(c["symbol"]))
+        if st.get("shorts", "paper") != "off":     # the paper short (day.py's): the models on the stock's mirror
+            info[c["symbol"]]["short"] = P.in_play_info_short(c, daily.get(c["symbol"]), day, ext.get(c["symbol"]),
+                                                              gaps.get(c["symbol"]), hist=intraday.get(c["symbol"]))
     focus_n = int(st.get("focus") or 0)
     focus = P.focus(watch, info, focus_n)
     hits = []
     for c in wl:
         sym = c["symbol"]
-        g, gwhy = info[sym]["grade"]
-        hits.append({"symbol": sym, "focus": sym in focus, "rvol": c["rvol"], "green": bool(c.get("green")),
-                     "gap_pct": c.get("gap_pct"), "open": (c.get("range") or {}).get("open"),
+        side, (g, gwhy) = P.side_of(info[sym])
+        hits.append({"symbol": sym, "focus": sym in focus, "side": side, "rvol": c["rvol"],
+                     "green": bool(c.get("green")), "gap_pct": c.get("gap_pct"), "open": (c.get("range") or {}).get("open"),
                      "bias": info[sym]["bias"]["bias"], "weekly": info[sym]["bias"].get("weekly"), "grade": g,
                      "grade_why": gwhy, "index": S.index_of(sym), "atr": c.get("atr"),
                      "dollar_volume": c.get("dollar_volume"), "catalyst": info[sym]["catalyst"]})
@@ -351,14 +358,14 @@ def cmd_inplay(a):
     for h in hits:
         print("  %-6s RVOL %6.2fx  %-5s range  %-5s  daily bias %-8s %-4s %s" % (
             h["symbol"], h["rvol"], "green" if h["green"] else "red", "FOCUS" if h["focus"] else "watch",
-            h["bias"], h["grade"], h["grade_why"]))
+            h["bias"], h["grade"], ("SHORT (paper): " if h["side"] == "short" else "") + h["grade_why"]))
     if not hits:
         print("Nothing in play for the models.")
     elif focus_n:
         print("Focus: %s (TJR D29: one chart; D4: two at most, never thirty). The others are watched and journaled, no "
               "tickets." % (("%s: the only %s that can get a ticket today" % (
                   ", ".join(focus), "stock" if len(focus) == 1 else "stocks")) if focus else
-                            "none: no stock in play has a bullish daily bias without the weekly against it, so no "
+                            "none: no stock in play has a clear daily bias with the weekly not against it, so no "
                             "tickets today"))
     for sym in focus[:a.maps]:
         print("")
