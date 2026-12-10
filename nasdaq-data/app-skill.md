@@ -131,4 +131,6 @@ the next one: the journal that opens a model's edge gate is the one kept by
   TradingView's Pine Editor, with the News times and Ticket lines the tools
   printed for its two boxes.
 - No options, margin borrowing, short selling or leverage. Flat by 22:50
-  Cairo (15:50 ET): nothing is held overnight.
+  Cairo (15:50 ET): nothing is held overnight. On a bearish daily the tools
+  show the guide's shorts (the same models on the chart's mirror) as PAPER
+  tickets only, "SELL SHORT LIMIT": say so whenever you give one.
