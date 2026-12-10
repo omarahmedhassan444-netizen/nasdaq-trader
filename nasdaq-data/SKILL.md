@@ -97,7 +97,8 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    bias, the dollar index, NQ and ES overnight (`bias.py`).
 4. 16:30 Cairo (09:30 ET): GET READY. 16:35 Cairo (09:35 ET): the 20 stocks
    in play (the highest opening-range RVOL, 1.5x or more, no earnings, not
-   halted), each with its daily bias, map and index; the 2 highest with a
+   halted), each with its daily bias, map (its 1H and 4H charts included,
+   from the 16 sessions of 5-minute bars) and index; the 2 highest with a
    bullish daily bias and no weekly trend against it are FOCUS, the only
    stocks that can get a ticket (TJR D4, D29). The others are journaled.
 5. Every minute until 22:30 Cairo (15:30 ET): their 1-minute bars (and QQQ or

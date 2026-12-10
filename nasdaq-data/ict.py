@@ -99,15 +99,18 @@ def et(b):
     return U.et_of_ts(b["t"])
 
 
-def aggregate(bars, minutes):
+def aggregate(bars, minutes, anchor=None):
     """Bars -> bars of `minutes` (2, 3, 5, 15, 60, ...), on the New York clock: a 15-minute bar
     starts at :00, :15, :30 or :45, an hour bar on the hour (so 10:00 opens an hour, as on the
-    futures charts the guide uses). ICT Ep6: scan 15m -> 5m -> 4m -> 3m -> 2m -> 1m."""
+    futures charts the guide uses). ICT Ep6: scan 15m -> 5m -> 4m -> 3m -> 2m -> 1m.
+    anchor = "HH:MM": the bars start there instead and every `minutes` after it, as TradingView draws a
+    stock's 1H and 4H candles from the 09:30 open (09:30, 10:30, ...; a 4H: 09:30-13:30, 13:30-16:00)."""
+    a = int(anchor[:2]) * 60 + int(anchor[3:5]) if anchor else None
     out, key = [], None
     for b in bars:
         t = et(b)
         m = t.hour * 60 + t.minute
-        k = (t.date(), m - m % minutes)
+        k = (t.date(), m - m % minutes if a is None else a + ((m - a) // minutes) * minutes)
         if k != key:
             key = k
             start = datetime.datetime.combine(t.date(), datetime.time(k[1] // 60, k[1] % 60))

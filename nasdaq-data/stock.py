@@ -30,6 +30,7 @@ import newsday as N  # noqa: E402
 import official as O  # noqa: E402
 
 INDEXES = ("QQQ", "SPY")
+HIST_SESSIONS = 16     # the sessions of 5-minute bars the 1H and 4H charts are built from (as day.py reads)
 
 
 class StockError(Exception):
@@ -164,6 +165,7 @@ def load(sym, now_utc, offline=None, interval="1m", market=True, cfg=None):
     sym = E.norm_symbol(sym)
     day = E.to_et(now_utc).date()
     notes = []
+    hist = None
     if offline:
         bars, step, daily, ext, index = _offline(sym, offline, interval)
         src, delay, mkt = "saved files (%s)" % offline, None, {}
@@ -187,6 +189,11 @@ def load(sym, now_utc, offline=None, interval="1m", market=True, cfg=None):
             ext = E.chart_one(sym, "5m", 250, extended_hours=True)["bars"]
         except E.USDataError as e:
             notes.append("extended hours: %s" % e)
+        if step == 1:                            # the sessions before today, for the 1H and 4H charts (bias.htf)
+            try:
+                hist = E.chart_one(sym, "5m", E.bars_for_days("5m", HIST_SESSIONS))["bars"]
+            except E.USDataError as e:
+                notes.append("1H/4H history: %s" % e)
         mkt, mnotes = market_context(day, cfg, True) if market else ({}, [])
         notes += mnotes
         notes += N.ensure(day, now_utc)[:1]      # the news rules read today's Red/Orange events
@@ -196,7 +203,7 @@ def load(sym, now_utc, offline=None, interval="1m", market=True, cfg=None):
                 notes.append(err)
         src = "TradingView, real-time for US stocks"
     return {"symbol": sym, "day": day, "now": now_utc, "step": step, "bars": bars, "daily": daily, "ext": ext,
-            "index": index, "market": mkt, "notes": notes, "source": src, "delay": delay}
+            "index": index, "market": mkt, "notes": notes, "source": src, "delay": delay, "hist": hist}
 
 
 
@@ -245,7 +252,8 @@ def context(d, cfg=None, upto_now=True, verdict=None):
         mkt["index_corr_10"] = corr
     ext = d.get("ext")
     c = M.context(sym, day, bars, daily, step, ext=ext, index=index, index_sym=index_of(sym), news=vm, mkt=mkt,
-                  bias_=B.bias(daily, o930, whipsaw=N.fomc_days()), day_map=B.day_map(daily, day, ext, o930)) \
+                  bias_=B.bias(daily, o930, whipsaw=N.fomc_days()),
+                  day_map=B.day_map(daily, day, ext, o930, d.get("hist") or d["bars"])) \
         if bars else None
     return {"c": c, "st": st, "verdict": v, "study": not v["trade"], "bars": bars, "daily": daily}
 

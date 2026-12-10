@@ -100,6 +100,13 @@ new-week gaps, the news blackouts and the dollar index. Every run prints the cha
 Ticket box line (entry/stop/target/TP1/TP2). The tool decides; the indicator only shows you why.
 README, "The rules on the candles", says how to add it.
 
+The higher time frames [TOOL] `bias.htf`: every stock's 1H and 4H candles, built from its 5-minute bars of the
+16 sessions before today (closed candles only, anchored at the 09:30 open as TradingView draws a stock's 1H and
+4H). Their untouched swing highs and lows and equal highs/lows are liquidity (raid levels and targets), their
+untouched bullish FVGs, order blocks, rejection blocks and breakers are tap zones (ICT Ep24's second trigger,
+Powell's stacked-FVG rule on each), an entry inside one is ICT Ep12's chain (the "chain" confluence), and the
+4H's last break of structure against a bullish daily skips a TJR long (D34) and is context for the others.
+
 ---
 
 ## Part 2: ICT 2022 Mentorship (episodes 1-41)
@@ -119,9 +126,9 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 ### Ep2 Elements
 - Contract math: 1 handle = 4 ticks; ES $12.50/tick ($50/handle); MES $5/handle; NQ $5/tick ($20/handle); MNQ $0.50/tick ($2/handle). [STOCKS] a stock's tick is $0.01 ($0.0001 under $1); the risk per share x shares is your dollar risk (size.py).
 - Top-down bias:
-  - Weekly (weekend prep): will the week expand higher or lower (not where it closes), from seasonals, macro (the Fed, earnings) and the nearest draw on liquidity. [TOOL] bias.py: weekly closes making higher highs/lows or lower; FOMC weeks noted (newsday.py); earnings dates left out. [CHECK] weekend prep.
+  - Weekly (weekend prep): will the week expand higher or lower (not where it closes), from seasonals, macro (the Fed, earnings) and the nearest draw on liquidity. [TOOL] bias.py: weekly closes making higher highs/lows or lower; FOMC weeks noted (newsday.py); a stock that reports earnings today or before the next open is left out of the day (`earnings_blackout`); May's bearish seasonal is on the ticket (Ep21). [KNOW] the other seasonals. [CHECK] weekend prep.
   - Daily (the primary anchor): old swing highs (buy stops), old swing lows (sell stops), unfilled FVGs. [TOOL] bias.draws and bias.day_map.
-  - 1H/15m: midnight New York is the start of the day; overnight consolidations; relative equal highs/lows. [STOCKS] a stock trades from 04:00 ET (11:00 Cairo): the pre-market open stands in for the midnight open; the pre-market high/low are the overnight range (bias.premarket). Equal highs/lows: ict.equal_levels.
+  - 1H/15m: midnight New York is the start of the day; overnight consolidations; relative equal highs/lows. [STOCKS] a stock trades from 04:00 ET (11:00 Cairo): the pre-market open stands in for the midnight open; the pre-market high/low are the overnight range (bias.premarket). Equal highs/lows: ict.equal_levels. The 1H chart (bias.htf): its swing highs/lows, equal highs/lows and arrays are on the map.
 - Inducement: before a drop, price dips under a minor low to trap breakout shorts, then rallies above relative equal highs to trigger buy stops (reverse for longs). [KNOW] [TOOL] the models only enter after the stops are taken (the sweep).
 - Execution: 1m/2m/3m during 8:30-11:00 AM NY. [TOOL] 1-minute bars, 16:30-18:00 Cairo (09:30-11:00 ET). [STOCKS] stocks open at 09:30, so 08:30-09:30 is pre-market (read for the map, not traded).
 - Premium/Discount: the dealing range's low to high gives the 50% equilibrium. Shorts in premium targeting discount; longs the reverse. [TOOL] every long's limit is at or under the leg's 50% (ict.premium_discount; the "discount" confluence).
@@ -160,7 +167,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 ### Ep7
 - On NQ daily, once a daily MSS + FVG point to an old high/low, stay committed; accept counter-trend days. [TOOL] the daily bias (bias.py) holds for the day.
 - Learners risk 0.25-0.5% (<1%). Cut size counter-trend. [TOOL] see the risk section: your $50 is 2.5% of $2,000 (the tool tells you); counter-trend longs are skipped (or half size with counter_trend "half").
-- Near 50% of a large daily range: intraday "surgical strikes" at nearby session liquidity. [TOOL] the "mid-range" flag (bias.three_day).
+- Near 50% of a large daily range: intraday "surgical strikes" at nearby session liquidity. [TOOL] the "mid-range" flag (bias.three_day); on that day the final target of ICT 2022, Werlein and Powell is nearby session liquidity only (yesterday's high, the pre-market high, the 1H chart's highs, today's highs and untouched opens), never last week's high, the 3-day high, a daily draw or a gap (models.static_above surgical).
 - SMT: NQ/ES sweep a low while YM doesn't print a lower low = confirmation; never trade SMT alone. [STOCKS] the stock against its index (QQQ for NASDAQ stocks, SPY for the rest): models.smt_with_index; SMT is one confluence, never a trade by itself.
 - Cross-index timing: when ES taps its 2m FVG, enter NQ at that minute. [KNOW]
 - George Angell leader contracts: advanced only. [KNOW]
@@ -190,13 +197,13 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 ### Ep12
 - Swing tiers: STH/STL = 3-candle swing; ITH/ITL = flanked by lower STHs (higher STLs) or formed by rebalancing an FVG and rejecting; LTH/LTL = flanked by lower ITHs (higher ITLs) at an HTF PD array. [TOOL] ict.tiers.
 - In a bearish trend up-close candles cap rallies and an ITH that rebalanced a bearish FVG must not break; a bullish trend the reverse; a break invalidates the premise. [TOOL] a long is closed when a candle closes under the intermediate low that rebalanced an FVG (models.walk: "invalid", the alert says sell the rest).
-- Chain: daily DOL, 1H OB, 15m/LTF. [TOOL] daily draw (bias.draws), intraday entries.
+- Chain: daily DOL, 1H OB, 15m/LTF. [TOOL] the daily draw (bias.draws); the 1H and 4H charts (bias.htf): their untouched bullish order blocks and FVGs are tap zones, and a limit inside one is the "chain" confluence; the entry on the 1-minute chart.
 
 ### Ep13
 - A high-probability bullish OB: (1) a down-close candle before an energetic up-displacement, (2) an FVG, (3) a narrative to buy-side liquidity. [TOOL] "the FVG overlaps the order block" confluence.
 - 9:30 Judas lower into a discount 1H OB + LTF FVG + cross-index strength (ES leading NQ). [TOOL] SMT with the index.
 - Pre-define entry, invalidation, risk, partials and targets. [TOOL] every ticket carries them.
-- Trail behind OBs; pyramid only in decreasing sizes. [KNOW] the tool sends one bracket; no pyramiding.
+- Trail behind OBs; pyramid only in decreasing sizes. [TOOL] ICT's mechanical trail is the ladder (checklist 19: 50%: the stop 25% closer; 75%: breakeven) and breakeven at TP1. [KNOW] trailing under each new supporting order block by hand beyond that; the tool sends one bracket, no pyramiding.
 
 ### Ep14 (live MNQ, 12 micros)
 - A bullish MSS, the limit filled at the FVG low, targets 14,160, 14,180, 14,220. Ignore floating P&L; expect bull-flag pauses; check MES sympathy; take 50% (6) off above the first buy-side and move the stop to breakeven. [TOOL] half off at TP1 and the stop to breakeven (the TP1 alert).
@@ -205,7 +212,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - 1m Nasdaq tape before the March 2022 break; separate unfilled breakaway gaps from retracement entry gaps. [KNOW]
 
 ### Ep16
-- AM 8:30-12:00; lunch 12:00-1:00 (no new entries; passive profit-taking only); PM 1:00-4:00. [TOOL] lunch has no new entries; an open trade keeps its targets.
+- AM 8:30-12:00; lunch 12:00-1:00 (no new entries; passive profit-taking only); PM 1:00-4:00. [TOOL] lunch has no new entries; an ICT 2022 trade still open at 12:00 (19:00 Cairo), in profit and short of TP1, sells half there and moves the stop to breakeven (the LUNCH alert; `lunch_partial_models`).
 - Multiple setups: each new displacement breaking a short-term swing makes a fresh 1m FVG while the HTF draw holds. [TOOL] the models look again after a setup expires.
 - Reject 5-candle MT4 fractals. [TOOL] swings are 3-candle.
 - Body-to-body Fib from the fulcrum point (ignore wicks); best when it overlaps an HTF PD array under relative equal lows. [KNOW] [TOOL] ict.fib.
@@ -217,7 +224,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 ### Ep17
 - EUR/USD: swept relative equal highs + untouched equal lows; cascade 1H, 15m, 5m, 4m. [N/A] forex; the cascade is [KNOW].
 - Bearish: shorts above the 00:00 open inside a 1H imbalance. [N/A] long only.
-- News after 10 AM (CAD, crude) extends the window. [TOOL] blackouts follow each release.
+- News after 10 AM (CAD, crude) extends the forex NY window. [N/A] a forex window (7-10 AM NY); the stock AM window stays 09:30-11:00 and [TOOL] the blackout follows each release.
 - Projections activate only after the referenced low breaks. [KNOW]
 
 ### Ep18
@@ -240,7 +247,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - London Open 2-5 AM: sweep the old weekly high, 15m, a 2m low break, a limit at the 2m FVG, the first partial at 50% of the leg. [N/A] forex session.
 
 ### Ep21
-- A rising DXY = risk-off (bearish FX and indices); May bearish seasonal. [TOOL] no long while the dollar rises; a falling dollar is the "risk-on" confluence. [KNOW] seasonals.
+- A rising DXY = risk-off (bearish FX and indices); May bearish seasonal. [TOOL] no long while the dollar rises; a falling dollar is the "risk-on" confluence; in May every ticket notes the bearish seasonal (context, never a block: the guide pairs it with the dollar). [KNOW] the other seasonals.
 - Compressed PO3: price never rallies above 00:00 or 8:30: take smaller continuation FVGs or stand aside. [TOOL] mirrored for longs: price that never trades under the 04:00 and the 08:30 open is flagged an ultra-heavy trend day on the ticket (models.ultra_heavy, context). [KNOW] the continuation entries.
 - 9:30 is only a volatility event, never an automatic trigger. [TOOL] no model trades the open by itself.
 - Two-FVG risk: enter the closest FVG; size the stop to tolerate a wick into the deeper one. [TOOL] the closest gap in discount is taken and the stop sits under the swept low, below every gap of the leg.
@@ -288,7 +295,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - Bottom-up 1m to daily. Price stops 1 tick short of the AM high, dumps at 2:00 to sweep lunch equal lows into a 1m/15m discount FVG + OTE, then runs at 3:00 through daily buy-side 12,553.25. [KNOW]
 
 ### Ep31
-- Join mid-delivery via continuation FVGs. A 15m bearish OB, a 5m/1m FVG + a completed swing high, short on the close, stop above the FVG high. Trail faster in high volatility; partials before lunch. [KNOW]
+- Join mid-delivery via continuation FVGs. A 15m bearish OB, a 5m/1m FVG + a completed swing high, short on the close, stop above the FVG high. Trail faster in high volatility. [KNOW] Partials before lunch: [TOOL] the LUNCH partial (see Ep16).
 
 ### Ep32
 - A bearish outside day stopping 1 handle short of an old low (3855) means a choppy consolidation day next; mid-range odds 50/50. [TOOL] bias.three_day "outside day", "mid-range".
@@ -335,7 +342,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - Caleb's 5-point ES model: (1) 8:30: sell above / buy below the midnight open; take 5 handles ($250 a mini) and stop; (2) 9:30 only if 8:30 was missed or stopped; (3) 1:30 PM / 3-4 PM MOC; demo the PM if the AM won; (4) full size only on Medium/High news days. [TOOL] (2) the open; (3) PM tickets are PAPER when the AM won; (4) blank days are study days (half size with "blank_day": "catalyst"). [STOCKS] (1) stocks don't trade at 08:30 for most retail brokers' tickets.
 
 ### Ep40
-- Realistic bias: (1) weekly expansion, (2) top-down DOL W, D, 4H, 1H, 15m, 5m-1m, (3) Forex Factory Red/Orange (ignore Yellow), (4) killzones only on news days. [TOOL] bias.py, newsday.py.
+- Realistic bias: (1) weekly expansion, (2) top-down DOL W, D, 4H, 1H, 15m, 5m-1m, (3) Forex Factory Red/Orange (ignore Yellow), (4) killzones only on news days. [TOOL] bias.py (weekly, daily, and the 4H and 1H from bias.htf), the 15-minute chart from the 1-minute bars, newsday.py.
 - Ignore FOMC whipsaw wicks when anchoring. [TOOL] the daily dealing range reads FOMC days by their bodies (bias.bias whipsaw; newsday.fomc_days).
 - London Close 10-11 AM: take ~80% off FX (12 PM on USD/CAD oil days); London forms the HOD/LOD ~70% of the time. [N/A] forex.
 - Risk-on via USD/CAD; SMT EUR/GBP and AUD/NZD to buy the leader. [N/A] forex. On elongated post-news FVGs short only in the premium half: [TOOL] mirrored for longs: a gap made in the 30 minutes after a release gets its limit at or under its 50% (models.post_news).
@@ -360,7 +367,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 | 7-10 AM | 14:00-17:00 | NY FX | [N/A] |
 | 8:30-11:00 | 15:30-18:00 | Index AM (8:30 embargo + 9:30 open) | the day.py run starts 15:00 Cairo; models 16:30-18:00 |
 | 10-11 AM | 17:00-18:00 | London Close (~80% off FX) | Powell's 10 AM window |
-| 12-1 PM | 19:00-20:00 | Lunch: no new entries | no entries |
+| 12-1 PM | 19:00-20:00 | Lunch: no new entries | no entries; an open ICT 2022 trade short of TP1 sells half at 19:00 |
 | 1:30-4:00 PM | 20:30-23:00 | Index PM (2:00 lunch sweep; 3-4 PM MOC) | ICT's PM window to 22:30; flat by 22:50 |
 
 ### ICT's 20-item checklist (`playbook.py checklist` prints it with today's answers)
@@ -369,13 +376,13 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 3. Weekly expansion bias + seasonals (never predict the close); DXY risk-on/off. [TOOL] bias.py, the dollar index.
 4. Daily swings, equal highs/lows, unfilled FVGs, breakers; daily OBs with 4 levels. [TOOL] bias.day_map, ict.
 5. The Sunday 6 PM gap extended all week. [STOCKS] the new-week opening gap from daily bars.
-6. 3-day context (Daily Rebalance, Purge & Revert), Outside Day/Consolidation, mid-range chop, Rattlesnake. [TOOL] bias.three_day, chop_check.
+6. 3-day context (Daily Rebalance, Purge & Revert), Outside Day/Consolidation, mid-range chop, Rattlesnake. [TOOL] bias.three_day (any outside day is flagged, not only the bearish one that stops short of an old low: the stricter reading), chop_check (the last 30 minutes of the 1-minute chart and today's 15-minute FVGs). [CHECK] a muddy 1H chart before the open.
 7. Overnight exhaustion: skip the AM; a pre-7 AM run: a deeper pullback + 9:30 SMT. [TOOL] bias.market.
 8. Mark midnight, 8:30 and the 15m bellwether line. [TOOL] PMO, O0830 on the map; guide.pine draws both on the chart.
 9. Session pools: Asia, London, pre-9:30 swings, equal highs/lows, Three Drives, 15m parent FVGs. [TOOL] the map, ict.
 10. SMT compare: ES/NQ/YM, EUR/GBP, 6E/6J; plot source Low/High. [STOCKS] stock vs QQQ/SPY.
 11. Killzones and news rules; never trade FOMC/NFP live while learning. [TOOL]
-12. Two triggers + PM/MOC variants. [TOOL] raids; old gaps; the PM window.
+12. Two triggers + PM/MOC variants. [TOOL] raids; old daily, 4H, 1H and 15-minute gaps; the PM lunch-low raid 13:30-14:30 (20:30-21:30 Cairo, `pm_raid`); the MOC variant.
 13. Energetic MSS + FVG + SMT; the stronger asset for longs; the flip/abandon rule. [TOOL] (models.bias_flip).
 14. Cascade 5m to 1m; Fib on the impulsive leg (2nd stage; ignore FOMC wicks); shorts >= 50%, longs <= 50%; the gold standard. [TOOL] all of it.
 15. Limit at the FVG edge (1 tick past C3), OTE, Turtle Soup; close proximity OK; Two-FVG; heavy-day continuation or flat. [TOOL] the FVG edge limit, the OTE confluence, the two-FVG stop; [CHECK] Turtle Soup.
@@ -429,10 +436,10 @@ additions: the iFVG as the #2 confluence, breaker blocks, SMT. [KNOW]
 - D26: the discount/premium validator. [TOOL]
 - D27: the live transition with a $100 account at 1% ($1); back to demo after heavy losses. [TOOL] two losing days do not stop you, but the ladder cuts risk.
 - D28: the Gann box at 0/0.5/1; drag to new extremes. [TOOL] the leg's 50%.
-- D29: a 4-part plan: (1) pre-designated risk (1 trade a day; 2 max for pros splitting the risk); (2) session: the first 1.5 hours after the NYSE open, avoid Asia, a news cutoff; (3) the single-pair rule; (4) confluences + daily bias. [TOOL] all four: TJR's window is 16:30-18:00 Cairo.
+- D29: a 4-part plan: (1) pre-designated risk (1 trade a day; 2 max for pros splitting the risk); (2) session: the first 1.5 hours after the NYSE open, avoid Asia, a news cutoff; (3) the single-pair rule; (4) confluences + daily bias. [TOOL] (1), (2) (TJR's window is 16:30-18:00 Cairo) and (4). [STOCKS] (3): the stocks in play change every day, so the tool keeps one or two focus charts a day (`focus` 2, D4's "1-2 max") and one ticket at a time; `"focus": 1` in `models_settings` is the single chart.
 - D30: execution models: M1 Sweep + BOS (riskiest), M2 + OB, M3 + FVG, M4 + OB/FVG + 50% EQ (safest for beginners). [TOOL] the variant names the model; model 1 alone is never sent (it lacks a retracement zone).
 - D31: hard work. D32: M1/M2 drills. D33: M3/M4 drills; delete blown-through FVGs; a 7-confluence stack. [TOOL] blown-through (inverted) gaps are dropped.
-- D34: most of SPX's daily candle prints at the open. Bias: (1) weekly line chart, (2) daily BOS anchor, (3) 4H/1H blocks, (4) 15m/5m execution. Skip, or use conservative TPs, if the 4H conflicts with the daily. [TOOL] bias.py; a TJR long needs the last daily BOS up; a bullish daily inside a falling weekly is skipped.
+- D34: most of SPX's daily candle prints at the open. Bias: (1) weekly line chart, (2) daily BOS anchor, (3) 4H/1H blocks, (4) 15m/5m execution. Skip, or use conservative TPs, if the 4H conflicts with the daily. [TOOL] bias.py; a TJR long needs the last daily BOS up; a bullish daily inside a falling weekly is skipped; a 4H whose last break of structure was down skips a TJR long (bias.htf, models.h4_down: the stricter "skip"), lowers the pre-open grade from A to B and is context on the other models' tickets; the 4H/1H blocks are tap zones and targets.
 - D35: price action overrides fundamentals; FX 15m/5m; SPX500 5m/1m. [TOOL] 5m confirmation, 1m entries.
 - D36: the retracement ladder 1m BOS -> 5m retrace, 5m -> 15m, 15m -> 1H, 1H -> 4H, 4H -> D, D -> W. No reaction = ignore. Gold 1:4.79 TP1, 1:13.5 final. [KNOW]
 - D37: priority bias > execution > SL > TP. Target opposing blocks on the execution TF or one higher (never 1m micro levels). TP1 >= 1:1; 3-4 TPs; close at breakeven if stalled. [TOOL] TP1 at least 1:1 for TJR; TP1, TP2 and the target from the map, the 5-minute swing highs and the 5-minute opposing FVGs; out on an opposing 15-minute BOS; the 2-hour limit.
@@ -464,7 +471,7 @@ model as an ICT-derived template to backtest independently. [TOOL] modeltest.py,
 - NQ & ES (MNQ/MES) in NY AM; live CME data (else 10-15 minutes delayed); keyboard shortcuts; 95% of the time doing nothing. [STOCKS] US stocks are real-time on TradingView; the NQ/ES futures it reads for context are 10 minutes late (said in every run).
 
 ### Pillar 1: HTF context, a sweep or a POI rejection
-- Mark W/D/4H/1H/15m external/internal liquidity, the prior week's high/low, Asia high/low, London high/low, the prior NY high/low, HTF FVGs and 50%. [TOOL] the day map (PWH/PWL, PDH/PDL, PMH/PML, gaps and their CE); guide.pine draws them on the chart.
+- Mark W/D/4H/1H/15m external/internal liquidity, the prior week's high/low, Asia high/low, London high/low, the prior NY high/low, HTF FVGs and 50%. [TOOL] the day map (PWH/PWL, PDH/PDL, PMH/PML, gaps and their CE, the 4H and 1H swings, equal levels and FVGs: bias.htf); guide.pine draws the daily and session levels on the chart.
 - Wait for a sweep with a lack of displacement, or an HTF FVG rejection. [TOOL]
 - After a 60+ point overnight move, expect a morning rebalance/manipulation leg. [TOOL] NQ/ES overnight range flags.
 - Hold a loose bias; let the first 5 minutes of NY confirm. [TOOL] the stocks in play are picked at 09:35, after the first 5 minutes.
@@ -586,7 +593,7 @@ wrong macro anchor 21,500 to 21,350 gives 50% at 21,425. Correct: 50% = 21,400, 
 - A valid OB needs a sweep or an HTF tap. [TOOL]
 - BPR = an overlapping 5m FVG + 5m iFVG. [TOOL] ict.bpr; "the 10 AM open sits in a BPR" is a Powell confluence.
 - 50% is the most sensitive point. [TOOL] "the limit sits at or under the FVG's 50%" is a confluence.
-- On stacked 1H FVGs wait for the upper one for shorts. [TOOL] [STOCKS] mirrored for longs: of two stacked daily or 15-minute bullish FVGs the upper (nearer) one is ignored, the deeper one is the tap zone.
+- On stacked 1H FVGs wait for the upper one for shorts. [TOOL] mirrored for longs: of two stacked 1H (also 4H, daily and 15-minute) bullish FVGs the upper (nearer) one is ignored, the deeper one is the tap zone.
 - Unicorns abandoned. [KNOW] the tool has no unicorn entry.
 
 ### No-trade red flags [TOOL] unless marked
@@ -648,7 +655,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 ### 3. Structure
 - ICT's 3-candle swing (no 5-candle fractals); TJR's 2-candle swing. [TOOL] ict.swings(n=1); ict.two_candle_swings for TJR's highs, lows, targets and 15-minute exit.
 - STH/ITH/LTH; an ITH/ITL formed by rebalancing an FVG must not break. [TOOL] ict.tiers; models.walk closes the long on a close under such a low (ICT Ep12).
-- TJR's trends (HH/HL, LH/LL), consolidation (stand aside), the line chart on the HTF, the retracement ladder (1m BOS = 5m retracement ... daily BOS = weekly retracement), extensions with the daily trend. [TOOL] bias.py: weekly closes (the line chart), the daily BOS; a neutral daily (consolidation) is no trade. [KNOW] the retracement ladder.
+- TJR's trends (HH/HL, LH/LL), consolidation (stand aside), the line chart on the HTF, the retracement ladder (1m BOS = 5m retracement ... daily BOS = weekly retracement), extensions with the daily trend. [TOOL] bias.py: weekly closes (the line chart), the daily BOS, the 4H's last BOS (bias.htf: against the daily it skips a TJR long, D34); a neutral daily (consolidation) is no trade. [KNOW] the retracement ladder.
 - TJR's BOS: a full body close past the most recent swing's wick; wick only = a sweep. [TOOL] ict.breaks.
 - ICT's MSS: after a sweep or an old HTF FVG tap; energetic displacement through the nearest 3-candle swing (the 15-minute swing in noisy ranges); an FVG inside the leg (no FVG, no trade). [TOOL] models.ict2022 (models.swing15_high on consolidation days).
 - CISD (ICT, Werlein): the last run of opposing candles; the open of its first body; a decisive close across; cross-check 1m/5m/15m. [TOOL] ict.cisd; "the CISD holds on the 5-minute chart too" is a Werlein confluence.
@@ -666,7 +673,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 ### 5. PD arrays
 - FVG: bullish C1 high to C3 low; touching or overlapping wicks = no gap; it need not fill completely. [TOOL] ict.fvgs; the limit sits at the gap's edge.
 - ICT's two-FVG rule. [TOOL] the closest gap in discount is taken; the stop under the swept low tolerates a wick into the deeper one.
-- Powell's stacked HTF FVGs: ignore the one nearer the price, wait for the deeper (discount) one. [TOOL] of two stacked bullish FVGs (daily: within a daily ATR; 15-minute: within 4 candles) the upper is ignored and the deeper is the tap zone. [STOCKS] the tool keeps daily and 1-minute bars (15-minute built from them), so Powell's 1H stacks are read on those.
+- Powell's stacked HTF FVGs: ignore the one nearer the price, wait for the deeper (discount) one. [TOOL] of two stacked bullish FVGs (1H and 4H: within that chart's ATR; daily: within a daily ATR; 15-minute: within 4 candles) the upper is ignored and the deeper is the tap zone.
 - Parent vs subordinate: the 15m FVG is the parent, a 5m FVG inside it the refinement. [TOOL] models.parent_fvg (a confluence).
 - The elongated post-news FVG (Ep40): longs only in its discount half. [TOOL] models.post_news: the limit at or under its 50%.
 - Powell's 50% rule. [TOOL] "the limit sits at or under the FVG's 50%" is a confluence.
@@ -694,8 +701,8 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 - 09:45-09:50, the first macro (Werlein). [TOOL] a confluence.
 - 10:00, the 4H open: Powell's model (mark it; the first push manipulates into a PD array with no opposing wick; 2 closes on 1m and the 10:05 5m close back across; a limit or RB entry on the retest); an untouched 10:00 open is a magnet. [TOOL] models.powell10; models.no_wick; untouched 10:00 opens are targets.
 - 10:00-11:00, the London close (FX ~80% off). [N/A] forex.
-- 12:00-13:00 lunch: no new entries unless a fast market retraces straight into a discount FVG (Ep38). [TOOL] `fast_lunch`, `fast_market_atr`.
-- 13:30-16:00 PM: the bullish continuation sweeps the lunch lows (~13:30-14:30) into a discount FVG/OB, then the 15:00 spool (Ep30); on consolidation days the 15:00-16:00 MOC stop run outside the range back to the daily 50% (Ep32). [TOOL] ICT's PM raid window (`pm_raid` 13:00-14:30), the PM variant and the gold standard; the MOC variant targets the 50% of the day's range. [KNOW] the 15:00 spool is when the PM move often expands: after your entry, inside the 2-hour limit; entries stop at 15:30 and you are flat by 15:50, so the last of the MOC run is not traded.
+- 12:00-13:00 lunch: no new entries unless a fast market retraces straight into a discount FVG (Ep38). [TOOL] `fast_lunch`, `fast_market_atr`; an open ICT 2022 trade short of TP1 secures its partial at 12:00 (Ep16, Ep31).
+- 13:30-16:00 PM: the bullish continuation sweeps the lunch lows (~13:30-14:30) into a discount FVG/OB, then the 15:00 spool (Ep30); on consolidation days the 15:00-16:00 MOC stop run outside the range back to the daily 50% (Ep32). [TOOL] ICT's PM raid window (`pm_raid` 13:30-14:30, 20:30-21:30 Cairo), the PM variant and the gold standard; the MOC variant targets the 50% of the day's range. [KNOW] the 15:00 spool is when the PM move often expands: after your entry, inside the 2-hour limit; entries stop at 15:30 and you are flat by 15:50, so the last of the MOC run is not traded.
 - Profiles: daily rebalance (Ep25), Purge and Revert (Ep19), Seek & Destroy, TGIF, overnight exhaustion. [TOOL] bias.three_day; the Purge and Revert and TGIF confluences; Seek & Destroy is no trade (`seek_destroy`); overnight exhaustion skips the AM (all four models).
 - News: Red/Orange/Gray. [TOOL] newsday.py (Forex Factory's USD Red/Orange events, Gray shown, the shipped CPI/PPI/NFP/FOMC dates) and official.py (the Fed's FOMC page, calendar and RSS, the BEA, the Census Bureau: every FOMC decision this year and next, the Chair, GDP, PCE, retail sales, durable goods, housing; the BLS refuses automated readers). TJR's fraction rule (SPX500 is the quote side via the DXY: better-than-forecast USD data = stocks down, worse = up). [TOOL] official.py reads each Red/Orange number against its forecast once it is out (day.py checks once a minute after each release); the Red numbers decide, the Orange ones only before a Red one is out, and numbers that disagree are "mixed" (no push). Bad for USD = a confluence for a long (`news_usd`); good for USD = context against it, or a block with `"news_fraction": "strict"` in `models_settings` (`"off"` ignores the rule). Price action overrides the headline: wait 15-30 minutes; violent wicks = skip the session. [TOOL] `news_wait_min` after each release; models.violent_check (`violent_wick_x`).
 - No-trade days: ahead of CPI/PPI/FOMC/NFP; Powell: the pre-release session and the AM on FOMC PM days; ICT: NFP week ends Wednesday, NFP/FOMC are study only; bank holidays; Friday PM before Monday holidays; No-News Mondays; Rattlesnake chop. [TOOL] newsday.verdict and models.chop_check, all of them.
@@ -717,7 +724,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 - ICT: exact futures sizing with a hard stop, never a mental one. [TOOL] nasdaq-budget sizes whole shares to the ticket's max loss; every ticket is a bracket with its stop. TJR's three tiers (normal 1x, de-risk 0.5x on news and holidays, confident 2x banned for beginners). [TOOL] x0.5 on news and pre-holiday days; never 2x.
 - Risk per trade and day: ICT 0.25-0.5% learning, 1% max, less counter-trend; TJR 1-3% a day, 1/10th counter-bias; Werlein 1-2% learning (10% of a prop drawdown); Powell 3-5 micros on a 50k evaluation. [TOOL] the guide's risk per model ("guide_risk"), `max_daily_loss_usd`; counter-trend longs skipped, or with `counter_trend` "half" ICT at half and TJR at 1/10th (`tjr_counter_size`). [N/A] prop evaluations and micros.
 - Loss protection: ICT's ladder (1% -> 0.5% after a loss until half is recovered -> 0.25% after the second); TJR one trade a day, stop at the daily cap; Werlein two losses a day and 3 minutes of cooling off; Powell 2-3 losses a day. [TOOL] journal.py ladder, the caps, day.py. Powell's Double-Tap: [KNOW] (see 6).
-- Trailing: ICT 50% of the way: the stop 25% closer, 75%: breakeven [TOOL] ICT 2022 tickets (`ladder_models`); TJR breakeven after TP1, out on an opposing 15m BOS or 2+ hours of chop [TOOL]; Werlein breakeven at TP1, trail only behind fresh displacement [TOOL] or internal SMT [KNOW]; Powell trails behind a strong displacement swing, breakeven at the first internal high or an opposing SMT [TOOL] breakeven when the leg's high breaks, then the trail [KNOW] the opposing SMT.
+- Trailing: ICT 50% of the way: the stop 25% closer, 75%: breakeven [TOOL] ICT 2022 tickets (`ladder_models`), and the partial secured at lunch (`lunch_partial_models`); TJR breakeven after TP1, out on an opposing 15m BOS or 2+ hours of chop [TOOL]; Werlein breakeven at TP1, trail only behind fresh displacement [TOOL] or internal SMT [KNOW]; Powell trails behind a strong displacement swing, breakeven at the first internal high or an opposing SMT [TOOL] breakeven when the leg's high breaks, then the trail [KNOW] the opposing SMT.
 - Scaling: ICT pyramids in decreasing sizes only [TOOL] one bracket, no pyramids; TJR 3-4 TPs, 50% at TP1 [TOOL] TP1, TP2, the target; Werlein partials at internal highs, runners to ERL or the SD [TOOL]; Powell one full target at 1:4-1:6, 1:5 for consistency [TOOL] no partials.
 - Holding and frequency: ICT 90 minutes to 2 hours, nothing overnight, 2 AM / 2 PM at most; TJR the first 1.5 hours; Werlein NY AM only, A+ only, log taken AND skipped setups; Powell ~3 trades a week. [TOOL] `max_hold_min` 120, flat by 15:50, the windows, `max_trades_per_week` 3, every setup journaled with its reason. Werlein's A+ only: [CHECK] set `min_grade` "A+" in `models_settings` for it (the default sends every grade, because the other three do not ask for A+ only).
 - Early invalidation: a broken ITH/ITL that rebalanced an FVG (Ep12); repeated swept lows with no expansion piercing a supporting OB (Ep39); a 15m FVG disrespected and regained (Powell); Rattlesnake chop; the bias flip (Ep38). [TOOL] all five.

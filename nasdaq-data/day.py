@@ -569,7 +569,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         ext = S.extended(watch, None if live else a.offline)
         for c in wl:
             sym = c["symbol"]
-            info[sym] = P.in_play_info(c, daily.get(sym), day, ext.get(sym), gaps.get(sym))
+            info[sym] = P.in_play_info(c, daily.get(sym), day, ext.get(sym), gaps.get(sym), hist=intraday.get(sym))
             info[sym]["index_sym"] = S.index_of(sym)
         focus_n = int(st.get("focus") or 0)
         focus_list = P.focus(watch, info, focus_n)

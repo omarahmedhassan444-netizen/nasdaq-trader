@@ -177,7 +177,7 @@ def replay(sym, h, cfg, models, days, now):
         rvol, playing, why_not_play = in_play(sym, h, d, cfg)
         c = M.context(sym, d, bars, dd, step, ext=h["ext"], index=idx, index_sym=S.index_of(sym), news=vm, mkt=mkt,
                       catalyst=("opening-range RVOL %.1fx" % rvol) if rvol else None, bias_=b,
-                      day_map=B.day_map(dd, d, h["ext"], o930))
+                      day_map=B.day_map(dd, d, h["ext"], o930, h.get("five") or h["fine"]))
         fl = M.flat_index(c, st)
         setups = []
         for s in M.scan(c, st, models):

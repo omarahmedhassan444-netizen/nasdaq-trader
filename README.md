@@ -157,7 +157,8 @@ does, in order:
 5. **GET READY** at 16:30 Cairo. At 16:35 Cairo the 20 stocks with the
    highest opening-range volume against their own average (1.5x or more,
    no earnings today, not halted) are in play. Each gets its daily bias, its
-   map (old highs and lows, the opens, gaps, order blocks) and its index. The
+   map (old highs and lows, the opens, gaps, order blocks, and the same read
+   on its 1H and 4H candles) and its index. The
    2 highest with a bullish daily bias and no weekly trend against it are
    today's FOCUS, the only stocks that can get a ticket (TJR: one or two
    charts, never thirty); the others are watched and journaled.
@@ -169,8 +170,9 @@ does, in order:
 7. **The trade is managed the guide's way**, each step an alert on the Mac
    and the phone: place the limit, cancel it if unfilled, half off at the
    first target with the stop to breakeven, half the rest at the second, the
-   stop up at 50% and 75% of the way, out when the setup's premise breaks or
-   after 2 hours, flat by 22:50 Cairo.
+   stop up at 50% and 75% of the way, an ICT 2022 trade short of its first
+   target sells half at the 19:00 Cairo lunch start (LUNCH), out when the
+   setup's premise breaks or after 2 hours, flat by 22:50 Cairo.
 8. **After the close** every setup (taken, skipped and study) is played out
    on the day's bars and journaled per model, with ICT's measures.
 

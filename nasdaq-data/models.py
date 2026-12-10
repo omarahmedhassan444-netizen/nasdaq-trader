@@ -83,14 +83,14 @@ MODELS = ("ict2022", "tjr", "werlein", "powell10")
 NAMES = {"ict2022": "ICT 2022", "tjr": "TJR", "werlein": "Werlein Forever", "powell10": "Powell 10 AM"}
 GRADES = ("A+", "A", "B", "C")
 DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12:00-13:00",
-            "pm_raid": "13:00-14:30", "powell_window": "10:00-11:00", "moc_from": "15:00",
+            "pm_raid": "13:30-14:30", "powell_window": "10:00-11:00", "moc_from": "15:00",
             "no_entries_after": "15:30", "flat_by": "15:50", "fast_lunch": "11:00-13:30",
             "lead_min": 5, "expire_min": 30, "max_hold_min": 120, "partial_pct": 50, "partial2_pct": 50,
             "min_confluences": 3, "buffer_ticks": 2, "tjr_buffer_ticks": 4, "displacement_k": 1.5,
             "counter_trend": "skip", "neutral_bias": "skip", "chop_check": True, "max_poke_atr": 0.1,
             "mss_within_min": 45, "fvg_cascade": [5, 4, 3, 2, 1], "invalid_exit": True, "min_index_corr": 0.5,
             "fee_pct": 0.003, "slippage_pct": 0.05, "max_cost_r": 0.25,
-            "min_grade": "", "focus": 2, "ladder_models": ["ict2022"],
+            "min_grade": "", "focus": 2, "ladder_models": ["ict2022"], "lunch_partial_models": ["ict2022"],
             "dxy_filter": "strict", "no_wick_rule": True, "seek_destroy": "skip", "fast_market_atr": 1.0,
             "violent_wick_x": 3.0, "post_news_min": 30, "tjr_counter_size": 0.1, "news_fraction": "confluence",
             "grade_extras": {"A+": 3, "A": 2, "B": 1},
@@ -106,6 +106,7 @@ def settings(cfg=None):
         s[k] = dict(DEFAULTS[k])
     s["fvg_cascade"] = list(DEFAULTS["fvg_cascade"])
     s["ladder_models"] = list(DEFAULTS["ladder_models"])
+    s["lunch_partial_models"] = list(DEFAULTS["lunch_partial_models"])
     for k, v in ((cfg or {}).get("models_settings") or {}).items():
         if k in DICTS and isinstance(v, dict):
             s[k].update(v)
@@ -276,28 +277,47 @@ def news_0830(c):
     return any((e.get("time") or "") == "08:30" for e in (c.get("news") or {}).get("events") or [])
 
 
+def htf_frames(c):
+    """The day map's 1H and 4H charts (bias.htf), those that were read: [(tf, frame)]."""
+    h = (c.get("map") or {}).get("htf") or {}
+    return [(tf, h[tf]) for tf in ("1H", "4H") if tf in h]
+
+
 def static_below(c):
-    """Sell-side liquidity from the day map, every one a higher-time-frame level: (price, name)."""
+    """Sell-side liquidity from the day map, every one a higher-time-frame level: (price, name). The 1H and
+    4H swing lows and equal lows count too (ICT Ep2: the 1H/15m pools; Werlein: the W/D/4H/1H/15m liquidity)."""
     lv = c["map"]["levels"]
     out = [(lv[k], n) for k, n in MAP_BELOW if k in lv]
     for p, name in c["map"]["draws"]["below"][:3]:
         out.append((p, name))
+    for tf, fr in htf_frames(c):
+        for p, name in [x for x in fr["draws"]["below"] if "FVG" not in x[1]][:2]:
+            out.append((p, name))
     if news_0830(c) and lv.get("DL0830") is not None:
         out.append((lv["DL0830"], "the low of the 08:30 data candle (Powell: on an 8:30 news day)"))
     return out
 
 
-def static_above(c):
-    """Buy-side liquidity and imbalances above from the day map: (price, name)."""
+def static_above(c, surgical=False):
+    """Buy-side liquidity and imbalances above from the day map: (price, name); the 1H and 4H swing highs,
+    equal highs and bearish FVGs included. surgical=True (ICT Ep7, a mid-range day): only the nearby session
+    pools (yesterday's and the pre-market high, the 08:30 data high, the 1H chart's), not the multi-day draws."""
     lv = c["map"]["levels"]
-    out = [(lv[k], n) for k, n in MAP_ABOVE if k in lv]
+    out = [(lv[k], n) for k, n in MAP_ABOVE if k in lv and (not surgical or k in ("PDH", "PMH"))]
+    for tf, fr in htf_frames(c):
+        if surgical and tf != "1H":
+            continue
+        for p, name in fr["draws"]["above"][:2]:
+            out.append((p, name))
+    if news_0830(c) and lv.get("DH0830") is not None:
+        out.append((lv["DH0830"], "the high of the 08:30 data candle (Powell: on an 8:30 news day)"))
+    if surgical:
+        return out
     for p, name in c["map"]["draws"]["above"][:4]:
         out.append((p, name))
     for k in sorted(lv):
         if k.startswith("NWOG") and k.endswith("_CE"):
             out.append((lv[k], "the 50%% of the new-week opening gap %s (Powell, ICT Ep34)" % k[4:-3]))
-    if news_0830(c) and lv.get("DH0830") is not None:
-        out.append((lv["DH0830"], "the high of the 08:30 data candle (Powell: on an 8:30 news day)"))
     return out
 
 
@@ -353,14 +373,14 @@ def open_untouched(p, own_high, after_high, later):
     return all(b["h"] < p for b in later)
 
 
-def targets_above(c, i, entry, model=None, erl=False):
+def targets_above(c, i, entry, model=None, erl=False, surgical=False):
     """Everything above `entry` that price is drawn to, known at bar i. External range liquidity (the runners'
     targets: the map's highs and draws, unfilled gaps, today's high so far, today's relative equal highs, the
     un-wicked midnight (04:00), 08:30, 09:30 and 10:00 opens: Powell, an untouched open is a magnet) and, unless
     erl=True, internal range liquidity too (today's swing highs no one has traded through, the opposing bearish
     FVGs: TP1 and TP2). Nearest first. -> [(price, name)]"""
     bars = c["bars"]
-    out = [(p, n) for p, n in static_above(c) if p > entry]
+    out = [(p, n) for p, n in static_above(c, surgical) if p > entry]
     if not erl:
         for s in intraday_highs(c, model, i):
             if s["known"] <= i and s["price"] > entry and all(b["h"] <= s["price"] for b in
@@ -434,7 +454,7 @@ def pick_targets(c, model, i, entry, stop, st, leg=None, extra=None, final=None,
         return None
     lv = sorted(targets_above(c, i, entry, model) + [(p, n) for p, n in (extra or []) if p > entry],
                 key=lambda x: x[0])
-    ext = lv if model == "tjr" else targets_above(c, i, entry, model, erl=True)
+    ext = lv if model == "tjr" else targets_above(c, i, entry, model, erl=True, surgical=mid_range(c))
     tp1_min = entry + float(st["tp1_min_r"].get(model, 1.0)) * risk
     fin_min = entry + float(st["min_rr"].get(model, 2.0)) * risk
     fin = final if final and final[0] >= fin_min else None
@@ -661,6 +681,12 @@ def common_extras(c, entry):
             n for _, n in anchors)))
     if dxy_state(c) == "falling":
         out.append(("riskon", "the dollar index is falling: risk-on for stocks (ICT Ep20, Ep21)"))
+    for tf, fr in htf_frames(c):
+        z = next((z for z in fr["draws"]["zones_below"] if z["bottom"] <= entry <= z["top"]), None)
+        if z:
+            out.append(("chain", "the limit sits inside the %s: ICT Ep12's chain (the daily draw, the %s array, the "
+                                 "entry inside it)" % (z["name"], tf)))
+            break
     return out
 
 
@@ -756,6 +782,20 @@ def macro_extra(c, i):
     return None
 
 
+def h4_down(c):
+    """TJR D34: the 4H's last break of structure was DOWN (bias.htf), against a bullish daily. -> reason or None"""
+    bos = (((c.get("map") or {}).get("htf") or {}).get("4H") or {}).get("bos")
+    if bos and bos["dir"] == "down":
+        return ("the 4H's last break of structure was DOWN through %.2f (%s): the 4H conflicts with the daily "
+                "(TJR D34: skip it)" % (bos["level"], bos["at"]))
+    return None
+
+
+def mid_range(c):
+    """ICT Ep7: price near 50% of a large daily range (bias.three_day's "mid-range")."""
+    return any(f.get("kind") == "mid-range" for f in ((c.get("map") or {}).get("three_day") or {}).get("flags") or [])
+
+
 def bias_check(c, st, model=None):
     """-> (allowed, size factor, note). TJR D29/D34/D44 trade with the daily bias only (a counter-daily long
     is skipped; with counter_trend "half" ICT Ep7 allows half size and TJR one tenth); with no bias there is no
@@ -769,6 +809,9 @@ def bias_check(c, st, model=None):
             return False, 0.0, "conflicting time frames: a bullish daily inside a falling weekly (TJR D44)"
         if model == "tjr" and (bb.get("daily_bos") or {}).get("dir") == "down":
             return False, 0.0, "the last daily break of structure was DOWN: no TJR long until the daily breaks up (D34)"
+        h4 = h4_down(c)
+        if model == "tjr" and h4:
+            return False, 0.0, h4
         return True, 1.0, None
     if b == "bearish":
         if st["counter_trend"] == "half":
@@ -889,6 +932,15 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     uh = ultra_heavy(c, ci)
     if uh:
         s["context"].append(uh)
+    h4 = h4_down(c) if model != "tjr" and b.get("bias") == "bullish" else None
+    if h4:
+        s["context"].append(h4.replace("(TJR D34: skip it)", "(TJR D34 skips it; for this model it is context)"))
+    if mid_range(c) and model != "tjr":
+        s["context"].append("a mid-range day: the final target is nearby session liquidity, not a multi-day draw "
+                            "(ICT Ep7: surgical strikes)")
+    if c["day"].month == 5:
+        s["context"].append("May: a bearish seasonal tendency for the index futures (ICT Ep21); read it with the "
+                            "dollar")
     fr = news_reading(c, ci)
     if fr["usd"] == "good" and st.get("news_fraction", "confluence") != "off":
         s["context"].append("the released numbers were good for USD (%s): TJR D19's fraction rule says stocks down, "
@@ -965,6 +1017,13 @@ def raids(c, st, upto, taps=False):
         for z in [z for z in dz if id(z) not in stacked][:4]:
             zones.append({"top": z["top"], "bottom": z["bottom"], "name": "the " + z["name"], "htf": True,
                           "known": -1, "age": 0})
+        for tf, fr in htf_frames(c):              # the 1H and 4H bullish PD arrays (ICT Ep12: the 1H order block;
+            hz = [z for z in fr["draws"]["zones_below"] if z["top"] < run_low]       # Powell: stacked 1H FVGs)
+            hf = [z for z in hz if z.get("kind", "fvg") == "fvg"]
+            up = set(id(a) for a, b_ in zip(hf, hf[1:]) if a["bottom"] - b_["top"] <= (fr.get("atr") or atr_d))
+            for z in [z for z in hz if id(z) not in up][:2]:
+                zones.append({"top": z["top"], "bottom": z["bottom"], "name": "the " + z["name"], "htf": True,
+                              "known": -1, "age": 0})
         for k, g in enumerate((c["map"].get("gaps") or {}).get("nwog") or []):
             if g["ce"] < run_low:                  # Powell: the 50% line of a new-week opening gap bounces to the tick
                 zones.append({"top": g["ce"], "bottom": g["bottom"], "htf": True, "known": -1, "age": 0,
@@ -1157,7 +1216,7 @@ def ict2022(c, st, upto):
         # The triggers (checklist 12, Ep24): in the AM a sweep of an old low or relative equal lows, or a tap into
         # an older higher-time-frame bullish PD array, that comes UNDER the midnight or 08:30 open or, from 10:00,
         # the 10:00 open (the Judas swing, Ep9, Ep19; the reference's buying condition); in the PM the sweep of the
-        # lunch low from 13:00 to 14:30 (Ep30, Ep41); from 15:00 on a Consolidation Day the MOC stop run under the
+        # lunch low from 13:30 to 14:30 (checklist 12, Ep30, Ep41); from 15:00 on a Consolidation Day the MOC stop run under the
         # day's range (Ep32). Anything else is not ICT's model.
         under = []
         if t_raid < lunch_a:
@@ -1995,7 +2054,8 @@ def walk(s, bars, st, flat_i=None):
     (out at flat_by), time (out after max_hold_min), open / pending (the day is not over).
     events: [{"kind", "at", "i", "price", "stop", "note"}], "at" = how many bars must have closed before it is
     known (a time event: the bar boundary it rings at). kinds: late, missed, place, cancel-warn, no fill,
-    cancel-corr, fill, tp1, tp2, lad50, lad75, be-corr (Powell's 10 AM red flag), be-move (Powell: the leg's
+    cancel-corr, fill, lunch (ICT Ep16, Ep31: the partial secured before lunch), tp1, tp2, lad50, lad75, be-corr
+    (Powell's 10 AM red flag), be-move (Powell: the leg's
     high broke), trail (Werlein, Powell: behind fresh displacement), invalid (ICT Ep12's intermediate low, Ep39's
     no expansion, TJR's opposing 15-minute BOS), stop, be, target, hold-warn, time, flat-warn, flat. Bars past
     the last one given do not exist yet: a live day gets only the events it can know."""
@@ -2082,6 +2142,10 @@ def walk(s, bars, st, flat_i=None):
     stop_cur, pos, realized, lowest = stop0, 1.0, 0.0, entry
     lad50 = lad75 = False
     use_ladder = s.get("model") in st.get("ladder_models", ["ict2022"])   # ICT Ep41's ladder is ICT's management
+    # ICT Ep16: lunch is passive profit-taking only; Ep31: secure the partial before lunch. A trade still open at
+    # the lunch start that is in profit and has not reached TP1 sells the partial at market and goes to breakeven.
+    lunch_hm = _win(st["lunch"])[0] if s.get("model") in st.get("lunch_partial_models", ["ict2022"]) and tp1 else None
+    lunch_done, mkt_part = False, 0.0
     status, out_px, out_i = None, None, None
     itl, gaps = None, []                             # the rebalanced intermediate low; FVGs since the fill
     why_out = None
@@ -2102,6 +2166,16 @@ def walk(s, bars, st, flat_i=None):
             else:
                 be_limit = entry
                 add("be-corr", k, k, bars[k - 1]["c"], None)
+        if (lunch_hm and k > fill and not lunch_done and not res["tp1_hit"] and hm_of(k) == lunch_hm and
+                bars[k - 1]["c"] > entry):
+            lunch_done = True                              # known at the lunch start: the close before it
+            px_l = bars[k - 1]["c"]
+            realized += part * (px_l - entry) / risk
+            pos -= part
+            mkt_part += part
+            stop_cur = max(stop_cur, entry)
+            res["lunch_partial"] = round(px_l, 4)
+            add("lunch", k, k, px_l, stop_cur)
         if k > fill and b["o"] <= stop_cur:
             status, out_px, out_i = ("loss" if stop_cur < entry else "be"), b["o"], k
             break
@@ -2116,10 +2190,11 @@ def walk(s, bars, st, flat_i=None):
             break
         if tp1 and not res["tp1_hit"] and b["h"] >= tp1:
             res["tp1_hit"] = True
-            realized += part * (tp1 - entry) / risk
-            pos -= part
-            if b["h"] < target and not (tp2 and b["h"] >= tp2):
-                add("tp1", k + 1, k, tp1, max(stop_cur, entry))
+            if not lunch_done:                             # the partial was not already secured at lunch
+                realized += part * (tp1 - entry) / risk
+                pos -= part
+                if b["h"] < target and not (tp2 and b["h"] >= tp2):
+                    add("tp1", k + 1, k, tp1, max(stop_cur, entry))
         if tp2 and res["tp1_hit"] and not res["tp2_hit"] and b["h"] >= tp2:
             res["tp2_hit"] = True
             realized += part2 * (tp2 - entry) / risk
@@ -2197,12 +2272,12 @@ def walk(s, bars, st, flat_i=None):
             break
     if status is None:
         res.update(status="open", reason="still open at the last bar", exit=bars[end]["c"])
-        res["R"] = round(realized + pos * (bars[end]["c"] - entry) / risk - cost_r(entry, risk, st, pos), 3)
+        res["R"] = round(realized + pos * (bars[end]["c"] - entry) / risk - cost_r(entry, risk, st, pos + mkt_part), 3)
         res["mae_r"] = round((entry - lowest) / risk, 2)
         return res, ev
     if status == "be" and res["tp1_hit"]:
         status = "tp1 + be"
-    market = 0.0 if status == "win" else pos
+    market = (0.0 if status == "win" else pos) + mkt_part
     res.update(status=status, exit=round(out_px, 4), exit_i=out_i, exit_hm=hm_of(out_i, close=True))
     res["R"] = round(realized + pos * (out_px - entry) / risk - cost_r(entry, risk, st, market), 3)
     res["mae_r"] = round((entry - lowest) / risk, 2)
@@ -2229,7 +2304,7 @@ def on_grid(x, ref, down=False):
     return round(k * tk, 4)
 
 
-def management(s):
+def management(s, st=None):
     """The model's own trade management beyond the shared ladder, as you read it. -> [text]"""
     out = []
     if s.get("model") == "powell10" and not s.get("tp1"):
@@ -2241,6 +2316,10 @@ def management(s):
         out.append("at breakeven, trail the stop only behind fresh displacement (under its origin)")
     if s.get("exit_15m_bos"):
         out.append("out on an opposing 15-minute break of structure (TJR)")
+    if s.get("model") in (st or DEFAULTS).get("lunch_partial_models", []) and s.get("tp1"):
+        out.append("still open at the %s lunch start, in profit and short of TP1: sell half there and move the stop "
+                   "to breakeven (ICT Ep16, Ep31)" % U.et_clock(_win((st or DEFAULTS)["lunch"])[0],
+                                                             datetime.date.fromisoformat(s["date"])))
     if s.get("support"):
         out.append("out if lows keep being swept with no expansion and a close pierces %s (ICT Ep39)" % s["support"][1])
     if s.get("be_at_i") is not None:
@@ -2273,7 +2352,7 @@ def plan_of(s, st):
             "drivers": s.get("drivers") or [], "context": s.get("context") or [],
             "be_at_price": s.get("be_at_price"), "trail": bool(s.get("trail")),
             "exit_15m_bos": bool(s.get("exit_15m_bos")),
-            "management": management(s),
+            "management": management(s, st),
             "chart": s.get("chart") or U.chart_url(s["symbol"]),   # TradingView 1m candles (+ playbook/guide.pine)
             "note": "A limit order you place yourself from your computer (ICT Ep27: never from a phone) at good_from, "
                     "5 minutes after the setup (the heads-up), never before; if the price came back to the entry before "
@@ -2321,6 +2400,12 @@ def event_text(s, e, qty=None, day=None, st=None):
                 % (sym, px(s["entry"]), px(s["stop"]), px(s["target"]),
                    (" At %s sell half%s and move the stop to %s." % (px(s["tp1"]), half, px(s["entry"])))
                    if s.get("tp1") else ""), True)
+    if k == "lunch":
+        return ("LUNCH %s: sell half" % sym,
+                "Lunch starts at %s and %s has not reached TP1 %s: sell half%s now at about %s and move the stop to "
+                "breakeven %s (ICT Ep16: lunch is passive profit-taking only; Ep31: secure the partial before lunch)."
+                % (clock(_win(st["lunch"])[0]), sym, px(s["tp1"]) if s.get("tp1") else "-", half, px(e["price"]),
+                   px(s["entry"])), True)
     if k == "tp1":
         return ("TP1 %s: sell half" % sym, "%s reached the first target %s (%s): sell half%s now and move the stop to "
                                            "breakeven %s (ICT Ep14)." % (sym, px(s["tp1"]), s.get("tp1_label") or

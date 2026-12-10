@@ -152,10 +152,12 @@ class OneTrade(unittest.TestCase):
                       "the 7 left up to breakeven 373.36 (ICT Ep14)", t)
         self.assertIn("7. Halfway to the target (379.60): move the stop-loss up to 370.83, 25% closer; at 75% (382.73) "
                       "to breakeven 373.36 (ICT Ep41).", t)
-        self.assertIn("8. This model's management: out if lows keep being swept with no expansion and a close "
+        self.assertIn("8. This model's management: still open at the 19:00 Cairo (12:00 ET) lunch start, in profit and "
+                      "short of TP1: sell half there and move the stop to breakeven (ICT Ep16, Ep31).", t)
+        self.assertIn("9. This model's management: out if lows keep being swept with no expansion and a close "
                       "pierces the order block 370.87-373.45 (ICT Ep39).", t)
-        self.assertIn("9. Sell what is left 120 minutes after the fill", t)
-        self.assertIn("10. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open", t)
+        self.assertIn("10. Sell what is left 120 minutes after the fill", t)
+        self.assertIn("11. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open", t)
         self.assertIn('Reply "yes" to take this one trade', t)
         self.assertIn("not financial advice", t)
 
@@ -519,13 +521,13 @@ class Day(unittest.TestCase):
         valid = [(s["symbol"], s["model"], s["ticketed"], s["result"]["status"]) for s in doc["setups"]
                  if not s.get("why_not")]
         self.assertEqual(valid, [("NET", "ict2022", True, "late"), ("NET", "powell10", True, "loss")])
-        self.assertEqual(len(doc["setups"]), 43)
+        self.assertEqual(len(doc["setups"]), 42)      # MOD's 13:0x lunch-low raid is before the 13:30-14:30 PM raid
         w = workdir()
         shutil.copy(self.journal, os.path.join(w, "journal-models.json"))
         code, out = run("nasdaq-timemachine", "timemachine", ["review", "--week", "2026-12-07", "--now",
                                                               "2026-12-12 10:00"], w)
         self.assertEqual(code, 0, out)
-        self.assertIn("43 setups seen, 2 passed the rules, 2 ticketed.", out)
+        self.assertIn("42 setups seen, 2 passed the rules, 2 ticketed.", out)
         self.assertIn("**NET ICT 2022 16:53 Cairo (09:53 ET)** (YOUR TICKET, late)", out)
         self.assertIn("## TJR D46: the seven-part journal (write it in sentences)", out)
 

@@ -68,8 +68,15 @@ pre-market open, the 08:30 or the 10:00 open, no rally straight off the
 04:00 or 10:00 open with no lower wick (Powell's no-wick rule), one of
 Werlein's four reasons a market moves, no Seek & Destroy day, and after a
 release TJR's fraction rule (bad for the dollar is a confluence; good for it
-counts against). Lunch, 19:00-20:00 Cairo (12:00-13:00 ET), has no new
-entries; none after 22:30 Cairo (15:30 ET); flat by 22:50 Cairo (15:50 ET).
+counts against). TJR also skips a long when the 4H's last break of
+structure was down (D34). The 1H and 4H charts (built from 16 sessions of
+5-minute bars) add their swing highs and lows as liquidity and their
+untouched bullish FVGs and order blocks as tap zones (ICT Ep12, Ep40).
+Lunch, 19:00-20:00 Cairo (12:00-13:00 ET), has no new entries, and an open
+ICT 2022 trade still short of TP1 sells half at 19:00 and goes to breakeven
+(ICT Ep16, Ep31); on a mid-range day the final target is nearby session
+liquidity (ICT Ep7); none after 22:30 Cairo (15:30 ET); flat by 22:50 Cairo
+(15:50 ET).
 An hour earlier in the 6-hour weeks: the tool prints the right clock.
 `PLAYBOOK.md` Part 6 lists every rule of the consolidated reference and its
 setting in `models_settings`.

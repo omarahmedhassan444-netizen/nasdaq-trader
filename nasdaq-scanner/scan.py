@@ -300,7 +300,8 @@ def cmd_inplay(a):
     ext = S.extended(watch, a.offline)
     info = {}
     for c in wl:
-        info[c["symbol"]] = P.in_play_info(c, daily.get(c["symbol"]), day, ext.get(c["symbol"]), gaps.get(c["symbol"]))
+        info[c["symbol"]] = P.in_play_info(c, daily.get(c["symbol"]), day, ext.get(c["symbol"]), gaps.get(c["symbol"]),
+                                           hist=intraday.get(c["symbol"]))
     focus_n = int(st.get("focus") or 0)
     focus = P.focus(watch, info, focus_n)
     hits = []

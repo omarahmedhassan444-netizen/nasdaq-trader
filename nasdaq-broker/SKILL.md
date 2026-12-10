@@ -81,9 +81,10 @@ ORDER 1 of 1, PAPER: practice only, do NOT enter it in your broker app
     5. If it has not filled by 17:28 Cairo (10:28 ET), CANCEL it (and its bracket): the setup is over, never chase. nasdaq-alerts warns you 5 minutes before.
     6. TP1 377.57 (the 16:41 Cairo (09:41 ET) swing high): sell 6 of 13 and move the stop-loss of the 7 left up to breakeven 373.36 (ICT Ep14); change the bracket's take-profit to 7 shares.
     7. Halfway to the target (379.60): move the stop-loss up to 370.83, 25% closer; at 75% (382.73) to breakeven 373.36 (ICT Ep41). Skip these once TP1 has put it at breakeven.
-    8. This model's management: out if lows keep being swept with no expansion and a close pierces the order block 370.87-373.45 (ICT Ep39).
-    9. Sell what is left 120 minutes after the fill if it is still open (ICT Ep21: 90 minutes to 2 hours, never more).
-    10. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open (the warning comes 5+ minutes before).
+    8. This model's management: still open at the 19:00 Cairo (12:00 ET) lunch start, in profit and short of TP1: sell half there and move the stop to breakeven (ICT Ep16, Ep31).
+    9. This model's management: out if lows keep being swept with no expansion and a close pierces the order block 370.87-373.45 (ICT Ep39).
+    10. Sell what is left 120 minutes after the fill if it is still open (ICT Ep21: 90 minutes to 2 hours, never more).
+    11. Flat by 22:50 Cairo (15:50 ET): sell whatever is still open (the warning comes 5+ minutes before).
   Reply "yes" to take this one trade, or "no" to skip it. Nothing is sent anywhere:
   record it as a paper trade.
 ```

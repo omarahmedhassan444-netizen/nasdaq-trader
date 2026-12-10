@@ -95,7 +95,8 @@ def run(five, daily, fine, step, ext=None, index=None, cfg=None, models=M.MODELS
         now = E.et_to_utc(datetime.datetime.combine(d, datetime.time(9, 35)))
         cands, _, _ = P.rank(five, daily, d, st_r, None, now)       # rank() reads the bars closed by 09:35
         wl = P.watchlist(cands, watch, min_rvol)
-        info = dict((c["symbol"], P.in_play_info(c, daily.get(c["symbol"]), d, (ext or {}).get(c["symbol"])))
+        info = dict((c["symbol"], P.in_play_info(c, daily.get(c["symbol"]), d, (ext or {}).get(c["symbol"]),
+                                                  hist=five.get(c["symbol"])))
                     for c in wl)
         focus = set(P.focus([c["symbol"] for c in wl], info, int(st.get("focus") or 0)))
         idx = dict((s, M.session_bars(b, d, step)) for s, b in (index or {}).items())

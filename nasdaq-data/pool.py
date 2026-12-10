@@ -253,16 +253,18 @@ def before(daily, day):
     return [b for b in daily or [] if E.et_of_ts(b["t"]).date() < day]
 
 
-def in_play_info(c, daily, day, ext=None, gap=None, whipsaw=None):
+def in_play_info(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None):
     """A stock in play (a watchlist() candidate) graded the guide's way: its daily bias on the 09:30 open
     (bias.py; whipsaw = the FOMC dates whose wicks the range leaves out, ICT Ep40), its map (ext: the
-    extended-hours bars, for the pre-market high, low and open) and the pre-open grade (TJR D44: skip chop,
-    conflicting time frames and counter-daily trades).
+    extended-hours bars, for the pre-market high, low and open; hist: its 5-minute bars of the sessions
+    before, for the 1H and 4H charts) and the pre-open grade (TJR D44: skip chop, conflicting time frames
+    and counter-daily trades; D34: the 4H against the daily).
     -> {"daily", "bias", "map", "grade": (grade, why), "catalyst"}"""
     dd = before(daily, day)
     o930 = (c.get("range") or {}).get("open")
     b = B.bias(dd, o930, whipsaw=N.fomc_days() if whipsaw is None else whipsaw)
-    return {"daily": dd, "bias": b, "map": B.day_map(dd, day, ext, o930), "grade": B.preopen_grade(b),
+    m = B.day_map(dd, day, ext, o930, hist)
+    return {"daily": dd, "bias": b, "map": m, "grade": B.preopen_grade(b, m),
             "catalyst": "opening-range RVOL %.1fx%s" % (
                 c["rvol"], (", a %+.1f%% pre-market gap" % gap) if gap and abs(gap) >= 2 else "")}
 

@@ -38,7 +38,15 @@ def _untouched_below(top, bars_after):
     return all(b["l"] > top for b in bars_after)
 
 
-def draws(daily, price):
+def _stamp(b, tf):
+    """When a bar of the `tf` chart opened: "05-12" on the daily, "05-12 21:30 Cairo (14:30 ET)" on 1H/4H."""
+    t = I.et(b)
+    if tf == "daily":
+        return t.strftime("%m-%d")
+    return "%s %s Cairo (%s ET)" % (t.strftime("%m-%d"), U.cairo_hm(t.strftime("%H:%M"), t.date()), t.strftime("%H:%M"))
+
+
+def draws(daily, price, tf="daily"):
     """The liquidity resting above and below `price` on the daily chart (ICT Ep2): old swing highs
     (buy stops) and lows (sell stops) still untouched, relative equal highs/lows, unfilled daily
     FVGs and unfilled new-week opening gaps (Powell: the strongest draw).
@@ -48,33 +56,35 @@ def draws(daily, price):
     (piercing its edge is enough); the reference: "a tap of an HTF bullish FVG/OB/breaker/daily bullish
     RB/50% NWOG". kind: "fvg", "ob" (the down-close candles before the displacement that left a daily
     FVG), "rb" (a daily bullish rejection block that swept a daily low, Powell), "breaker" (ICT Ep37).
-    zones_above are the unfilled daily bearish FVGs over the price (ICT Ep38's bias flip reads them)."""
+    zones_above are the unfilled daily bearish FVGs over the price (ICT Ep38's bias flip reads them).
+    tf = "1H" or "4H": the same read on those candles (htf()); their names say so, and the new-week gaps
+    (a daily read) are left out."""
     sw = I.swings(daily)
     above, below, zones, zones_up = [], [], [], []
     for s in sw:
         after = daily[s["i"] + 1:]
         if s["side"] == "high" and s["price"] > price and _intact(s["price"], "high", after):
-            above.append((s["price"], "daily swing high %s" % I.et(daily[s["i"]]).strftime("%m-%d")))
+            above.append((s["price"], "%s swing high %s" % (tf, _stamp(daily[s["i"]], tf))))
         if s["side"] == "low" and s["price"] < price and _intact(s["price"], "low", after):
-            below.append((s["price"], "daily swing low %s" % I.et(daily[s["i"]]).strftime("%m-%d")))
+            below.append((s["price"], "%s swing low %s" % (tf, _stamp(daily[s["i"]], tf))))
     tol = max(0.02, price * 0.002)
     for e in I.equal_levels(sw, "high", tol):
         if e["price"] > price:
-            above.append((e["price"], "daily equal highs x%d" % e["count"]))
+            above.append((e["price"], "%s equal highs x%d" % (tf, e["count"])))
     for e in I.equal_levels(sw, "low", tol):
         if e["price"] < price:
-            below.append((e["price"], "daily equal lows x%d" % e["count"]))
+            below.append((e["price"], "%s equal lows x%d" % (tf, e["count"])))
     gaps = I.fvgs(daily)
     for f in gaps:
         life = I.fvg_life(f, daily)
         if life["filled"] is not None or life["inverted"] is not None:
             continue
         if f["side"] == "bear" and f["bottom"] > price:
-            name = "daily bearish FVG %.2f-%.2f" % (f["bottom"], f["top"])
+            name = "%s bearish FVG %.2f-%.2f" % (tf, f["bottom"], f["top"])
             above.append((f["bottom"], name))
             zones_up.append({"top": f["top"], "bottom": f["bottom"], "name": name, "kind": "fvg"})
         if f["side"] == "bull" and f["top"] < price:
-            name = "daily bullish FVG %.2f-%.2f" % (f["bottom"], f["top"])
+            name = "%s bullish FVG %.2f-%.2f" % (tf, f["bottom"], f["top"])
             below.append((f["top"], name))
             zones.append({"top": f["top"], "bottom": f["bottom"], "name": name, "kind": "fvg"})
     # the other bullish PD arrays of the daily chart, untouched since they formed
@@ -84,8 +94,8 @@ def draws(daily, price):
         ob = I.order_block(daily, f["c1"], "bull")
         if ob and ob["high"] < price and _untouched_below(ob["high"], daily[f["i"] + 1:]):
             zones.append({"top": ob["high"], "bottom": ob["low"], "kind": "ob",
-                          "name": "daily bullish order block %.2f-%.2f (%s)" % (
-                              ob["low"], ob["high"], I.et(daily[ob["first"]]).strftime("%m-%d"))})
+                          "name": "%s bullish order block %.2f-%.2f (%s)" % (
+                              tf, ob["low"], ob["high"], _stamp(daily[ob["first"]], tf))})
     for k in range(1, len(daily)):
         rb = I.rejection_block(daily[k], "bull")
         if not rb or rb["top"] >= price or not _untouched_below(rb["top"], daily[k + 1:]):
@@ -93,8 +103,8 @@ def draws(daily, price):
         olds = [s["price"] for s in sw if s["side"] == "low" and s["i"] + 1 < k] + [daily[k - 1]["l"]]
         if any(daily[k]["l"] < p <= daily[k]["c"] for p in olds):     # Powell: valid only when it swept a low
             zones.append({"top": rb["top"], "bottom": rb["bottom"], "kind": "rb",
-                          "name": "daily bullish rejection block %.2f-%.2f (%s, Powell)" % (
-                              rb["bottom"], rb["top"], I.et(daily[k]).strftime("%m-%d"))})
+                          "name": "%s bullish rejection block %.2f-%.2f (%s, Powell)" % (
+                              tf, rb["bottom"], rb["top"], _stamp(daily[k], tf))})
     seen_br = set()
     for i in range(len(daily)):
         br = I.breaker(daily, sw, i, "bull")
@@ -103,10 +113,10 @@ def draws(daily, price):
         seen_br.add(br["i"])
         if br["top"] < price and _untouched_below(br["top"], daily[i + 1:]):
             zones.append({"top": br["top"], "bottom": br["bottom"], "kind": "breaker",
-                          "name": "daily bullish breaker %.2f-%.2f (%s, ICT Ep37)" % (
-                              br["bottom"], br["top"], I.et(daily[br["i"]]).strftime("%m-%d"))})
+                          "name": "%s bullish breaker %.2f-%.2f (%s, ICT Ep37)" % (
+                              tf, br["bottom"], br["top"], _stamp(daily[br["i"]], tf))})
     # unfilled new-week opening gaps (Powell: the strongest draw; ~90% fill the same week)
-    for g in I.opening_gaps(daily)["nwog"]:
+    for g in (I.opening_gaps(daily)["nwog"] if tf == "daily" else []):
         k0 = next((k for k, b in enumerate(daily) if I.et(b).date().isoformat() >= g["date"]), None)
         if k0 is None:
             continue
@@ -231,13 +241,17 @@ def bias(daily, price=None, whipsaw=None):
 
 
 
-def preopen_grade(b):
+def preopen_grade(b, m=None):
     """TJR D44: grade a chart 30 minutes before the open on its daily bias, and skip chop, conflicting
-    time frames and counter-daily trades. -> (grade, why); grade "A", "B" or "skip"."""
+    time frames and counter-daily trades. m = the day_map(): a 4H against the daily lowers an A to a B
+    (TJR D34; his own model skips it: models.bias_check). -> (grade, why); grade "A", "B" or "skip"."""
     b = b or {}
     if b.get("bias") == "bullish":
         if b.get("weekly") == "down":
             return "skip", "conflicting time frames: a bullish daily inside a falling weekly (TJR D44)"
+        h4 = h4_conflict(m)
+        if h4:
+            return "B", "daily bias bullish, but " + h4
         if b.get("weekly") == "up":
             return "A", "daily bias bullish, the weekly rising with it"
         return "B", "daily bias bullish, the weekly in a range"
@@ -305,9 +319,50 @@ def premarket(ext, day):
             "high_after_0830": max(b["h"] for b in after) if after else None}
 
 
-def day_map(daily, day, ext=None, price=None):
-    """The day's liquidity pools and key levels for one stock (daily = bars BEFORE `day`).
-    -> {"levels": {name: price}, "below_names", "above_names", "gaps", "three_day", "pm"}"""
+HTF_FRAMES = (("1H", 60), ("4H", 240))
+
+
+def htf(bars, day, price=None):
+    """The 1H and 4H charts the guide reads above the intraday ones (ICT Ep12: the daily draw, the 1H order
+    block, the entry inside it; Ep40: W, D, 4H, 1H, 15m; TJR D34: the 4H/1H building blocks, skip when the 4H
+    conflicts with the daily; Werlein: the W/D/4H/1H/15m liquidity; Powell: daily/4H/1H/15m, stacked 1H FVGs).
+    Built from the 5-minute regular-session bars of the sessions BEFORE `day` (closed candles only), anchored
+    at the 09:30 open as TradingView draws a stock's 1H and 4H candles.
+    -> {"1H": {...}, "4H": {...}} with, for each: "draws" (draws() on its candles: untouched swing highs and
+    lows, equal highs/lows, unfilled FVGs, untouched bullish order blocks, rejection blocks and breakers),
+    "bos" (its last break of structure: {"dir", "level", "at"} or None), "atr", "n" (candles). {} without bars."""
+    reg = [b for b in bars or [] if I.et(b).date() < day and U.REG_OPEN <= I.et(b).time() < U.REG_CLOSE]
+    out = {}
+    if not reg:
+        return out
+    px = price if price is not None else reg[-1]["c"]
+    for tf, minutes in HTF_FRAMES:
+        hb = I.aggregate(reg, minutes, anchor="09:30")
+        if len(hb) < 6:
+            continue
+        last = None
+        for b in I.breaks(hb):
+            last = b
+        out[tf] = {"draws": draws(hb, px, tf), "atr": I.atr(hb[-14:]), "n": len(hb),
+                   "bos": {"dir": last["dir"], "level": last["level"], "at": _stamp(hb[last["i"]], tf)}
+                   if last else None}
+    return out
+
+
+def h4_conflict(m):
+    """TJR D34: with a bullish daily, a 4H whose last break of structure was DOWN conflicts with it.
+    m = a day_map(). -> the reason, or None"""
+    bos = ((m or {}).get("htf") or {}).get("4H", {}).get("bos")
+    if bos and bos["dir"] == "down":
+        return ("the 4H's last break of structure was DOWN through %.2f (%s): the 4H conflicts with the daily "
+                "(TJR D34: skip it)" % (bos["level"], bos["at"]))
+    return None
+
+
+def day_map(daily, day, ext=None, price=None, hist=None):
+    """The day's liquidity pools and key levels for one stock (daily = bars BEFORE `day`; hist = 5-minute
+    bars of the sessions before it, for the 1H and 4H charts: htf()).
+    -> {"levels": {name: price}, "below_names", "above_names", "gaps", "three_day", "pm", "htf"}"""
     lv = {}
     if daily:
         y = daily[-1]
@@ -335,7 +390,7 @@ def day_map(daily, day, ext=None, price=None):
     dr = draws(daily, px) if daily and px is not None else {"above": [], "below": [], "zones_below": [],
                                                             "zones_above": []}
     return {"levels": dict((k, v) for k, v in lv.items() if v is not None), "draws": dr, "gaps": gaps,
-            "three_day": td, "pm": pm}
+            "three_day": td, "pm": pm, "htf": htf(hist, day, px) if hist else {}}
 
 
 def market(index_daily=None, dxy_daily=None, futures=None, day=None, cfg=None):

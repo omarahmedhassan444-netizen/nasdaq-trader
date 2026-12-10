@@ -147,7 +147,7 @@ def stop_now(plan, events):
     """Where the stop is after the events so far: the plan's, raised by TP1, TP2 and the ladder."""
     stop = float(plan["stop"])
     for e in events:
-        if e["kind"] in ("tp1", "tp2", "lad50", "lad75", "be-corr", "be-move", "trail") and e.get("stop") is not None:
+        if e["kind"] in ("lunch", "tp1", "tp2", "lad50", "lad75", "be-corr", "be-move", "trail") and e.get("stop") is not None:
             stop = max(stop, float(e["stop"]))
     return stop
 
