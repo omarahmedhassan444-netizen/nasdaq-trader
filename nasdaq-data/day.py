@@ -85,6 +85,7 @@ setup. Ctrl + C stops it at any point. Not financial advice.
 import argparse
 import datetime
 import os
+import re
 import subprocess
 import sys
 import time
@@ -112,6 +113,8 @@ LATE_SECONDS = 300    # data this late makes every setup LATE: DATA LATE is push
 SLEEP_GAP = 180       # a gap this long between two clock readings means the computer slept
 FED_EVERY = 10        # minutes between two reads of the Fed's RSS feeds during the session
 NEWS_EVERY = 5        # minutes between two reads of the focus stocks' headlines and SEC filings
+POWER_EVERY = 15      # minutes between two checks of the Mac's charger and lid during the session
+LOW_BATTERY = 20      # % of battery left that makes the power alert urgent
 
 # The guide's risk per trade, in % of your budget: (a model's first real-money trades, its maximum)
 LEARNING_WEEK = JR.LEARNING_WEEK   # ICT: 1 trade a week while learning (the guide's overview; Ep1)
@@ -208,6 +211,7 @@ class Clock(object):
         self.sim = start
         self.prev = None
         self.slept = []
+        self.on_sleep = None        # called (asleep from, awake at) when a sleep gap is found
 
     def now(self):
         t = self.sim if self.sim is not None else E.utc_now()
@@ -215,6 +219,8 @@ class Clock(object):
             self.slept.append((stamp(self.prev), stamp(t)))
             say("%s  the computer was asleep from %s to %s: nothing was checked then." % (stamp(t), stamp(self.prev),
                                                                                        stamp(t)))
+            if self.on_sleep:
+                self.on_sleep(self.prev, t)
         self.prev = t
         return t
 
@@ -282,6 +288,47 @@ def run(args, label, show=True):
     return p.returncode, out
 
 
+def power_state(batt, lid=""):
+    """The Mac's power from `pmset -g batt` and `ioreg -r -k AppleClamshellState -d 4`.
+    -> {"ac": True/False/None, "pct": int or None, "lid_closed": True/False/None}"""
+    batt = batt or ""
+    ac = True if "AC Power" in batt else (False if "Battery Power" in batt else None)
+    m = re.search(r"(\d+)%", batt)
+    lc = re.search(r'"AppleClamshellState"\s*=\s*(Yes|No)', lid or "")
+    return {"ac": ac, "pct": int(m.group(1)) if m else None, "lid_closed": (lc.group(1) == "Yes") if lc else None}
+
+
+def power_warning(ps):
+    """What to do about the Mac's power before and during the session, or None when it is plugged in with the
+    lid open. -> (text, urgent) or None"""
+    if not ps:
+        return None
+    bits = []
+    if ps.get("ac") is False:
+        bits.append("on battery%s: plug the charger in" % (" at %d%%" % ps["pct"] if ps.get("pct") is not None else ""))
+    if ps.get("lid_closed"):
+        bits.append("its lid is closed: open it")
+    if not bits:
+        return None
+    urgent = bool(ps.get("lid_closed")) or (ps.get("pct") is not None and ps["pct"] <= LOW_BATTERY)
+    return ("The Mac is %s. A Mac on battery or with its lid closed goes to sleep, and asleep it reads no prices, "
+            "so no ticket and no alert can come until it wakes." % " and ".join(bits)), urgent
+
+
+def power_now():
+    """The Mac's power right now (macOS only), or None."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        b = subprocess.run(["pmset", "-g", "batt"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           universal_newlines=True, timeout=15).stdout
+        lid = subprocess.run(["ioreg", "-r", "-k", "AppleClamshellState", "-d", "4"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, universal_newlines=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return power_state(b, lid)
+
+
 def keep_awake():
     if sys.platform == "darwin":
         try:
@@ -329,6 +376,7 @@ class Ticket(object):
         self.max_loss = max_loss
         self.rung = set()
         self.res = None
+        self.cool_until = None      # Werlein's 3 minutes after this ticket's trade ends
 
     @property
     def key(self):
@@ -336,6 +384,22 @@ class Ticket(object):
 
     def status(self):
         return (self.res or {}).get("status")
+
+
+def day_counts(tickets, now, real_long=False):
+    """What today's tickets count against the caps. real_long: a real-money long's view: the paper shorts left
+    out, because they are never placed, so they never block one (or halve it). Everything paper: all of them.
+    -> {"pool", "open", "filled", "losses", "am_won", "used", "cooling", "rs"}"""
+    pool = [t for t in tickets if t.s.get("side") != "short"] if real_long else list(tickets)
+    return {"pool": pool,
+            "open": [t for t in pool if t.status() in (None, "open", "pending")],
+            "filled": [t for t in pool if t.res and t.res.get("fill_i") is not None],
+            "losses": [t for t in pool if t.status() == "loss"],
+            "am_won": any((t.res or {}).get("R") is not None and t.res["R"] > 0 and t.s["confirm_hm"] < "12:00"
+                          for t in pool),
+            "used": sum(t.max_loss for t in pool if t.status() not in DEAD),
+            "cooling": any(t.cool_until and now < t.cool_until for t in pool),
+            "rs": [t.res["R"] for t in pool if t.status() in JR.FILLED and t.res.get("R") is not None]}
 
 
 def outage(failed, symbols):
@@ -458,6 +522,32 @@ def short_setups(sym, inf, day, bars, step, index, vm, mkt, st, models):
 def models_day(a, cfg, clock, live, now_text, notify, td):
     """The guide's four models (models.py) on the stocks in play, every minute. See the module's docstring."""
     awake = keep_awake() if live else None
+    power = {"key": None, "at": None, "slept": False}
+
+    def power_check(now, when, remind=False):
+        """Say and push what to do about the Mac's power when it changes, or again (remind) while it is wrong
+        (live on a Mac only)."""
+        if not live:
+            return
+        power["at"] = now
+        ps = power_now()
+        w = power_warning(ps)
+        key = (ps or {}).get("ac") is False, bool((ps or {}).get("lid_closed")), bool(w and w[1])
+        if w and (key != power["key"] or remind):
+            say("%s  POWER  %s" % (stamp(now), w[0]))
+            notify("NASDAQ PLUG IN THE MAC", "%s %s" % (when, w[0]), w[1])
+        elif not w and power["key"] and any(power["key"][:2]):
+            say("%s  power: plugged in with the lid open now." % stamp(now))
+        if ps:
+            power["key"] = key
+
+    def slept(t0, t1):
+        if live and not power["slept"]:
+            power["slept"] = True
+            notify("NASDAQ THE MAC SLEPT", "The Mac was asleep from %s to %s: no prices were read and no alert could "
+                   "come then. Keep it plugged in with the lid open until the session ends." % (stamp(t0), stamp(t1)),
+                   True)
+    clock.on_sleep = slept
     started, stopped = False, False
     log = {"setups": 0, "valid": 0, "tickets": [], "skipped": [], "study": 0}
     summary_bits = []
@@ -508,6 +598,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         real_any = any(real_of(m) for m in models) and not study
         week_cap = int(cfg.get("max_trades_per_week", 3) or 0)
         week_before = JR.week_trades(J, day)
+        week_long = JR.week_trades(J, day, side="long")      # a real-money long's weekly cap: no paper shorts
         say("NASDAQ day.py  %s  %s  %s" % (E.to_cairo(now).strftime("%a %Y-%m-%d"), at(now),
                                           "STUDY DAY: no tickets" if study else
                                           ("REAL MONEY: you place the tickets yourself" if real_any else "PAPER")))
@@ -518,6 +609,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 at(E.et_to_utc(cutoff_et)), at(E.et_to_utc(flat_et)), ", ".join(M.NAMES[m] for m in models),
                 "saved files (replay)" if a.offline else
                 "real-time for US stocks; the NQ/ES futures 10 minutes late"))
+        power_check(now, "Before the open:")
         for ln in N.lines(v, day):
             say("News: " + ln)
         for ln in risk_lines(cfg, lad, v, study, models, J, real_of, a.config):
@@ -584,7 +676,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         started = True
         notify("NASDAQ started", "%s. %d stocks read. The stocks in play come at %s; the models watch them every "
                                  "minute until %s. %s" % (
-                                     "STUDY DAY (%s): no tickets" % "; ".join(v["reasons"])[:120] if study else
+                                     "STUDY DAY (%s): no tickets" % E.clip("; ".join(v["reasons"]), 120) if study else
                                      ("Real-money tickets possible" if real_any else "Paper tickets"),
                                      len(intraday), at(E.et_to_utc(picks_et)), at(E.et_to_utc(cutoff_et)),
                                      "Keep the computer awake." if live else ""))
@@ -605,6 +697,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 for ln in S.market_lines(mkt):
                     say("Market: " + ln)
         clock.until(heads_up)
+        power_check(clock.now(), "GET READY:", remind=True)
         msg = ("At %s the stocks in play are picked and the models start watching them. %s" % (
             at(E.et_to_utc(picks_et)), "Study day: watch and learn, no tickets." if study else
             "A ticket is a BUY LIMIT you place 5 minutes after it comes, from your computer, so open your broker and "
@@ -672,7 +765,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             side, gr = P.side_of(info[sym])
             say("  %-6s RVOL %6.2fx  %-5s range  %-5s  daily bias %-8s %s%s" % (
                 sym, c["rvol"], "green" if c.get("green") else "red", "FOCUS" if sym in focus else "watch",
-                info[sym]["bias"]["bias"], "SHORT (paper) %s: " % gr[0] if side == "short" else "", gr[1][:90]))
+                info[sym]["bias"]["bias"], "SHORT (paper) %s: " % gr[0] if side == "short" else "", E.clip(gr[1], 90)))
         if not watch:
             say("Nothing in play for the models today.")
         elif focus_n:
@@ -708,7 +801,6 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         trades = a.trades or int(cfg.get("trades_per_day") or 1)
         cap = int(cfg.get("max_trades_per_day") or 3)
         daily_risk, daily_why = daily_cap(cfg)
-        cool_until = None
         stopped_day = None
         said = set()
         down_since = None
@@ -762,7 +854,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     down_since = None
                 for s_, ser in r["ok"].items():
                     (idx_bars if s_ in ("QQQ", "SPY") else bars1)[s_] = ser["bars"]
-                late_by = lateness(r["ok"], now)
+                late_by = lateness(r["ok"], min(now, E.et_to_utc(close_et)))   # after the close: no new bars
                 if late_by >= LATE_SECONDS and "late" not in said:
                     said.add("late")
                     msg = ("The prices are %d minutes late, so every setup would reach you after its 5-minute heads-up "
@@ -797,6 +889,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                         if any(r["time"] == t and r.get("actual") is not None for r in rs) or \
                                 late.total_seconds() >= O.WAIT_ACTUAL_MIN * 60:
                             act_done.add(t)
+            if live and (power["at"] is None or (now - power["at"]).total_seconds() >= POWER_EVERY * 60 - 5):
+                power_check(now, "During the session:")
             if live and (fed_at is None or (now - fed_at).total_seconds() >= FED_EVERY * 60 - 5):
                 fed_at = now
                 got, err = fed_update(v, day, fed_seen, wait, close_hm)
@@ -839,7 +933,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     if E.to_et(t).date() == day and "09:30" <= t_hm < close_hm:
                         end = E.to_et(t) + datetime.timedelta(minutes=wait)
                         why = ("its own news at %s: %s; wait %d minutes, price action over the headline (TJR D19)"
-                               % (N._at(day, t_hm), it["title"][:80], wait))
+                               % (N._at(day, t_hm), E.clip(it["title"], 80), wait))
                         for sym_ in it["touches"]:
                             stock_wait[sym_] = (end.strftime("%H:%M"), why)
                         msg += " No new ticket on %s until %s (TJR D19: wait %d minutes)." % (
@@ -909,23 +1003,22 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     s["rr"], s["grade"])
                 if study:
                     log["study"] += 1
-                    say("%s  STUDY  %s. Journaled, no ticket (%s)." % (stamp(now), line, "; ".join(
-                        v["reasons"])[:80] or "study mode"))
+                    say("%s  STUDY  %s. Journaled, no ticket (%s)." % (stamp(now), line, E.clip("; ".join(
+                        v["reasons"]), 80) or "study mode"))
                     continue
                 why = None
-                open_t = [t for t in tickets if t.status() in (None, "open", "pending")]
-                filled = [t for t in tickets if t.res and t.res.get("fill_i") is not None]
-                losses = [t for t in tickets if t.status() == "loss"]
-                am_won = any((t.res or {}).get("R") is not None and t.res["R"] > 0 and t.s["confirm_hm"] < "12:00"
-                             for t in tickets)
                 m = s["model"]
-                week_n = week_before + len(filled)
+                # a real-money long counts only the trades you can place: a paper short never blocks it
+                real_long = real_of(m) and s.get("side") != "short"
+                dc = day_counts(tickets, now, real_long)
+                open_t, filled, losses, am_won, used = dc["open"], dc["filled"], dc["losses"], dc["am_won"], dc["used"]
+                week_n = (week_long if real_long else week_before) + len(filled)
                 learning_cap = LEARNING_WEEK.get(m) if not gates[m]["open"] else None
-                model_week = JR.week_trades(J, day, m) + sum(1 for t in filled if t.s["model"] == m)
-                used = sum(t.max_loss for t in tickets if t.status() not in DEAD)
+                model_week = JR.week_trades(J, day, m, side="long" if real_long else None) + sum(
+                    1 for t in filled if t.s["model"] == m)
                 if not entries_open:
                     why = "past the last entry time"
-                elif stopped_day:
+                elif stopped_day and not real_long:     # a real long: the two losses are counted below, its own
                     why = stopped_day
                 elif open_t:
                     why = "a ticket is still live (%s): one trade at a time" % open_t[0].s["symbol"]
@@ -936,8 +1029,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     # follow the stopped first tap; the two-losses rule still ends the day after it
                     why = "%d trade%s today already (trades_per_day; TJR D21: 1 a day)" % (
                         len(filled), "" if len(filled) == 1 else "s")
-                elif len(tickets) >= cap:
-                    why = "%d tickets today: max_trades_per_day" % len(tickets)
+                elif len(dc["pool"]) >= cap:
+                    why = "%d tickets today: max_trades_per_day" % len(dc["pool"])
                 elif week_cap and week_n >= week_cap:
                     why = ("%d trades this week: max_trades_per_week (Powell trades about 3 a week; TJR D44: the best "
                            "traders take most days off)" % week_n)
@@ -946,7 +1039,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                            % (M.NAMES[m], model_week, "" if model_week == 1 else "s"))
                 elif len(losses) >= 2:
                     why = "two losses today: done for the day (Werlein, Powell)"
-                elif cool_until and now < cool_until:
+                elif dc["cooling"]:
                     why = "the 3-minute cooling-off after a trade (Werlein)"
                 elif not s["focus"]:
                     why = "not one of today's focus stocks (TJR D29: the single-chart rule)"
@@ -967,11 +1060,10 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 s = dict(s, live_i=live_i, notes=list(s.get("notes") or []))
                 s["live_hm"] = (open_et + datetime.timedelta(minutes=step * live_i)).strftime("%H:%M")
                 pm = s["confirm_hm"] >= "12:00"
-                real = real_of(m) and not (pm and am_won) and s.get("side") != "short"
+                real = real_long and not (pm and am_won)
                 s["real"] = bool(real)
                 seen[kk] = s
-                today_rs = [t.res["R"] for t in tickets if t.status() in JR.FILLED and t.res.get("R") is not None]
-                tr = JR.ticket_risk(cfg, m, J, v, day, s["size"], s.get("notes"), today_rs, real)
+                tr = JR.ticket_risk(cfg, m, J, v, day, s["size"], s.get("notes"), dc["rs"], real)
                 factor, max_loss = tr["factor"], tr["max_loss"]
                 how = JR.risk_text(tr)
                 if daily_risk and used + max_loss > daily_risk:
@@ -991,8 +1083,9 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                            float((o.get("plan") or {}).get("max_loss") or max_loss))
                 tickets.append(t)
                 log["tickets"].append("%s %s" % (sym, s["name"]))
-                msg = ticket_text(s, o, st, day, how, JR.stats(JR.record(J, m)),
-                                  (len(tickets), cap, week_n + 1, week_cap))
+                rec = ("paper shorts: " + JR.stats(JR.record(J, m, side="short"))) if s.get("side") == "short" \
+                    else JR.stats(JR.record(J, m))
+                msg = ticket_text(s, o, st, day, how, rec, (len(dc["pool"]) + 1, cap, week_n + 1, week_cap))
                 chart = E.chart_url(sym)
                 say("TICKET  " + msg + ("" if real else " PAPER: do not place it.") +
                     " Chart: %s (guide.pine Ticket box: %s)" % (chart, E.pine_ticket(
@@ -1018,7 +1111,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     notify("NASDAQ %s" % title, body + ("" if t.real else " (paper)"), urgent,
                            click=E.chart_url(t.s["symbol"]))
                     if name in ("stop", "be", "target", "time", "flat", "invalid"):
-                        cool_until = now + datetime.timedelta(minutes=3)
+                        t.cool_until = now + datetime.timedelta(minutes=3)
                 if t.status() == "loss" and sum(1 for x in tickets if x.status() == "loss") >= 2:
                     stopped_day = "two losses today: done for the day (Werlein, Powell)"
             k += 1
@@ -1083,9 +1176,14 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                                   (x.get("result") or {}).get("status") or "-") for x in mine)))
             for m in models:
                 summary_bits.append("%s: %s" % (M.NAMES[m], JR.stats(JR.record(J, m))))
+            sh = JR.shorts_text(J)
+            if sh:
+                summary_bits.append(sh)
             wk = JR.week_trades(J, day + datetime.timedelta(days=1))
-            summary_bits.append("This week: %d filled ticket%s%s" % (wk, "" if wk == 1 else "s",
-                                                                    " of %d" % week_cap if week_cap else ""))
+            wk_short = wk - JR.week_trades(J, day + datetime.timedelta(days=1), side="long")
+            summary_bits.append("This week: %d filled ticket%s%s%s" % (
+                wk, "" if wk == 1 else "s", " of %d" % week_cap if week_cap else "",
+                " (%d a paper short: never counted against a real-money long)" % wk_short if wk_short else ""))
             say("Journaled %d setups (%d new) in %s. The weekly review: python3 nasdaq-data/journal.py week."
                 % (len(rows_j), new, a.models_journal))
         return 0

@@ -938,7 +938,8 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
         (I.et(c["bars"][-1]) + datetime.timedelta(minutes=step * (s["live_i"] - len(c["bars"]) + 1))).strftime("%H:%M")
     s["expire_hm"] = (I.et(c["bars"][0]) + datetime.timedelta(minutes=step * (ex + 1))).strftime("%H:%M")
     s["grade"] = grade_of(len(xs), st)
-    worst = cost_r(entry, risk, st, 1.0)
+    # the costs are paid on the real price: a short's mirror price (P - p) is not what the broker charges on
+    worst = cost_r(c["mirror"] - entry if c.get("mirror") else entry, risk, st, 1.0)
     s["cost_r"] = round(worst, 3)
     # context, never a confluence: the confirming candle (TJR D2) and the day's character
     kind = I.candle_kind(c["bars"][ci])
@@ -2415,7 +2416,7 @@ def walk(s, bars, st, flat_i=None, index=None):
         return _walk_long(s, bars, st, flat_i, index)
     P = s["pivot"]
     ib = mirror_bars(index, 2 * index[0]["o"]) if index else None
-    res, ev = _walk_long(mirror_setup(s), mirror_bars(bars, P), st, flat_i, ib)
+    res, ev = _walk_long(mirror_setup(s), mirror_bars(bars, P), st, flat_i, ib, cost_px=s["entry"])
     px = [b["l"] for b in bars or []] + [b["h"] for b in bars or []] + [s["entry"], s["stop"], s["target"]]
     pad = 0.25 * (max(px) - min(px)) + I.tick(s["entry"])
     band = (P - max(px) - pad, P - min(px) + pad)       # the mirror's prices flip back, never a plain number
@@ -2436,7 +2437,7 @@ def walk(s, bars, st, flat_i=None, index=None):
     return res, ev
 
 
-def _walk_long(s, bars, st, flat_i=None, index=None):
+def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     """A limit setup on the day's bars, managed the guide's way, with every event on the way. Conservative
     where a bar cannot say what came first: a bar that reaches the stop counts the stop; a bar that
     reaches the first target before the limit filled cancels it (never chase).
@@ -2454,9 +2455,11 @@ def _walk_long(s, bars, st, flat_i=None, index=None):
     an intermediate swing high breaks, under the order block that broke it), smt (Powell: breakeven at an opposing
     SMT; Werlein: trail behind the internal SMT; needs `index`, the index's bars), invalid (ICT Ep12's intermediate
     low, Ep39's no expansion, TJR's opposing 15-minute BOS), stop, be, target, hold-warn, time, flat-warn, flat.
-    Bars past the last one given do not exist yet: a live day gets only the events it can know."""
+    Bars past the last one given do not exist yet: a live day gets only the events it can know.
+    cost_px: the price the costs are paid on (a short's real entry; its mirror's entry is not a real price)."""
     step = s.get("step") or 1
     entry, stop0, tp1, tp2, target = s["entry"], s["stop"], s.get("tp1"), s.get("tp2"), s["target"]
+    cpx = cost_px or entry
     if tp2 and not tp1:
         tp2 = None
     risk = entry - stop0
@@ -2727,14 +2730,14 @@ def _walk_long(s, bars, st, flat_i=None, index=None):
             break
     if status is None:
         res.update(status="open", reason="still open at the last bar", exit=bars[end]["c"])
-        res["R"] = round(realized + pos * (bars[end]["c"] - entry) / risk - cost_r(entry, risk, st, pos + mkt_part), 3)
+        res["R"] = round(realized + pos * (bars[end]["c"] - entry) / risk - cost_r(cpx, risk, st, pos + mkt_part), 3)
         res["mae_r"] = round((entry - lowest) / risk, 2)
         return res, ev
     if status == "be" and res["tp1_hit"]:
         status = "tp1 + be"
     market = (0.0 if status == "win" else pos) + mkt_part
     res.update(status=status, exit=round(out_px, 4), exit_i=out_i, exit_hm=hm_of(out_i, close=True))
-    res["R"] = round(realized + pos * (out_px - entry) / risk - cost_r(entry, risk, st, market), 3)
+    res["R"] = round(realized + pos * (out_px - entry) / risk - cost_r(cpx, risk, st, market), 3)
     res["mae_r"] = round((entry - lowest) / risk, 2)
     res["held_min"] = (out_i - fill + 1) * step
     if status == "invalid":

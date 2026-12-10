@@ -375,7 +375,7 @@ def cmd_inplay(a):
     if not v["trade"]:
         print("")
         print("STUDY DAY (%s): no tickets today; watch the FOCUS charts and journal what the models see." %
-              "; ".join(v["reasons"])[:200])
+              E.clip("; ".join(v["reasons"]), 200))
     if not a.no_write:
         print("Wrote %s (mode inplay, %d in play, focus %s)." % (a.out, len(hits), ", ".join(focus) or "none"))
     print("Next: entry.py check %s (the models' setups so far), or day.py runs the whole day. %s Not financial "

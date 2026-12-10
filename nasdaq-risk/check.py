@@ -933,15 +933,16 @@ def guide_rules(orders, cfg, day, journal=None, calendar=None, watchlist=None):
     if isinstance(wl, dict) and wl.get("mode") == "inplay" and wl.get("date") == day.isoformat():
         focus = [str(x).upper() for x in wl.get("focus") or []]
     learning = dict((m, n) for m, n in JR.LEARNING_WEEK.items() if not JR.gate(doc, m)["open"])
-    today = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == day.isoformat()
+    # the orders you place are longs: day.py's paper shorts never count against them
+    today = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == day.isoformat() and JR.on_side(s, "long")
              and (s.get("result") or {}).get("status") in JR.FILLED]
-    week = {"before": JR.week_trades(doc, day), "today": len(today), "cap": int(c.get("max_trades_per_week", 3) or 0),
-            "models": dict((m, JR.week_trades(doc, day, m) + sum(
-                1 for s in doc["setups"] if s.get("ticketed") and s["date"] == day.isoformat() and s["model"] == m
-                and (s.get("result") or {}).get("status") in JR.FILLED)) for m in JR.GUIDE_RISK),
+    week = {"before": JR.week_trades(doc, day, side="long"), "today": len(today),
+            "cap": int(c.get("max_trades_per_week", 3) or 0),
+            "models": dict((m, JR.week_trades(doc, day, m, side="long") + sum(
+                1 for s in today if s["model"] == m)) for m in JR.GUIDE_RISK),
             "learning": learning}
-    return {"verdict": v, "caps": caps, "daily": JR.daily_cap(c), "week": week, "day": JR.day_state(doc, day),
-            "focus": focus}
+    return {"verdict": v, "caps": caps, "daily": JR.daily_cap(c), "week": week,
+            "day": JR.day_state(doc, day, side="long"), "focus": focus}
 
 
 def main(argv=None):

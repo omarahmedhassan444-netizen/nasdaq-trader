@@ -173,6 +173,8 @@ def fetch_live(now_utc=None, http=None):
         try:
             evs = parse_ff(http(url, host="nfs.faireconomy.media"))
         except (U.USDataError, NewsError) as e:
+            if k == 1 and "404" in str(e):
+                continue        # Forex Factory posts next week's file late in the week: not there yet is normal
             errors.append("Forex Factory %s: %s" % ("this week" if k == 0 else "next week", e))
             continue
         events += evs

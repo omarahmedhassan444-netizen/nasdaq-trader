@@ -625,7 +625,7 @@ No-News Mondays [TOOL newsday, "no_news_monday": "skip"]; pre-news London [N/A];
 1. Preserve capital; pay $0. [TOOL] paper by default.
 2. Tape-read on demo without clicking for weeks. [TOOL] study days; paper tickets.
 3. One cheap $25-35 50k eval with 3-5 micros (never 1), passing in 1 month. [N/A]
-4. Scale only after proof. [TOOL] the edge gate.
+4. Scale only after proof. [TOOL] the edge gate (on the long trades you can place; the paper shorts keep a record of their own and never block a real-money long).
 5. Journal emotional reactions on wins and losses. [TOOL] journal.py note --emotion.
 
 ---

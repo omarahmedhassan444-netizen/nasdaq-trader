@@ -99,7 +99,8 @@ and `rate`), and TJR D46's seven-part journal to finish in writing.
 - A dozen sessions of 1-minute bars is a small sample. Most setups end LATE
   or MISSED: the heads-up costs fills, and that is the guide's rule, kept.
 - The edge gate (`nasdaq-data/journal.py gate`) counts only the forward
-  record in the journal, never these replays.
+  record in the journal, never these replays, and only its long trades (the
+  paper shorts have a record of their own).
 
 ## What it never does
 

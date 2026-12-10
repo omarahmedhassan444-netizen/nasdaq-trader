@@ -77,7 +77,7 @@ class Parse(unittest.TestCase):
             raise N.U.USDataError("%s answered HTTP 404" % host)
         src, errs = N.refresh(path, E.et_to_utc(datetime.datetime(2026, 12, 9, 7, 0)), http)
         self.assertEqual(src, "Forex Factory")
-        self.assertEqual(len(errs), 1)
+        self.assertEqual(errs, [])        # next week's file not posted yet: normal, not an error
         doc = N.load(path)
         self.assertEqual(doc["covered"], [("2026-12-07", "2026-12-13")])
         # the live week replaces the shipped events of that week

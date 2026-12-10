@@ -1497,6 +1497,19 @@ def px(x):
     return ("$%.4f" % x) if abs(x) < 1 and x != 0 else ("$%.2f" % x)
 
 
+def clip(text, n):
+    """text in at most n characters: cut at a word, never inside a bracket, with "..." when anything was cut."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= n:
+        return text
+    cut = text[:max(1, n - 3)]
+    if text[len(cut)] != " " and " " in cut:        # never half a word
+        cut = cut.rsplit(" ", 1)[0]
+    while cut.count("(") > cut.count(")"):           # never an open bracket: "(TJR D19 bans FOMC" goes
+        cut = cut[:cut.rfind("(")]
+    return cut.rstrip(" ;,:-") + "..."
+
+
 def session_cairo(day, cal=None):
     """(open, close) of the regular session on Cairo's clock, as "HH:MM" strings, or None."""
     s = session(day, cal)

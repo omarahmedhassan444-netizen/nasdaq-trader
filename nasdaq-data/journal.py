@@ -116,19 +116,25 @@ def row(s, res=None, ticketed=False, study=False, size=None):
 
 # ---------------------------------------------------------------- the ladder and the day's caps
 
-def tickets(doc, before=None):
-    """Ticketed setups with a played-out result, oldest first (before: only earlier dates)."""
-    out = [s for s in doc["setups"] if s.get("ticketed") and (s.get("result") or {}).get("status")]
+def on_side(s, side):
+    """side None: any; "long": not a paper short (the trades you can place); "short": the paper shorts."""
+    return side is None or (s.get("side") == "short") == (side == "short")
+
+
+def tickets(doc, before=None, side=None):
+    """Ticketed setups with a played-out result, oldest first (before: only earlier dates; side: on_side)."""
+    out = [s for s in doc["setups"] if s.get("ticketed") and (s.get("result") or {}).get("status")
+           and on_side(s, side)]
     if before:
         out = [s for s in out if s["date"] < before]
     return sorted(out, key=lambda s: (s["date"], s.get("confirm_hm") or ""))
 
 
-def ladder(doc, day=None, today=()):
+def ladder(doc, day=None, today=(), side=None):
     """The drawdown ladder (ICT Ep41) from your ticketed trades, trade by trade: tickets before `day` (all of
     them without one), then `today`, the R of the day's own filled tickets so far, oldest first.
-    -> {"factor", "why", "streak"}"""
-    rs = [s["result"]["R"] for s in tickets(doc, before=day.isoformat() if day else None)
+    side "long": the paper shorts left out (a real-money ticket's ladder). -> {"factor", "why", "streak"}"""
+    rs = [s["result"]["R"] for s in tickets(doc, before=day.isoformat() if day else None, side=side)
           if s["result"]["status"] in FILLED and s["result"].get("R") is not None]
     rs += [r for r in today if r is not None]
     streak = 0
@@ -156,20 +162,20 @@ def ladder(doc, day=None, today=()):
             "why": "after a loss of %.2fR: half risk until %.2fR is won back (%.2fR so far)" % (rs[last], need, back)}
 
 
-def day_state(doc, day):
-    """Today's tickets so far: count, losses, and whether the AM won (for the PM rule)."""
+def day_state(doc, day, side=None):
+    """Today's tickets so far: count, losses, and whether the AM won (for the PM rule); side: on_side."""
     iso = day.isoformat()
-    t = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == iso]
+    t = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == iso and on_side(s, side)]
     losses = [s for s in t if (s.get("result") or {}).get("status") == "loss"]
     am_won = any((s.get("result") or {}).get("R", 0) > 0 and (s.get("confirm_hm") or "") < "12:00" for s in t)
     return {"tickets": len(t), "losses": len(losses), "am_won": am_won}
 
 
-def week_trades(doc, day, model=None):
+def week_trades(doc, day, model=None, side=None):
     """Filled tickets in `day`'s Monday-to-Friday week before `day` (the weekly cap adds today's own);
-    model: only that model's."""
+    model: only that model's; side "long": the paper shorts left out (a real-money ticket's cap)."""
     mon = (day - datetime.timedelta(days=day.weekday())).isoformat()
-    return sum(1 for s in tickets(doc) if mon <= s["date"] < day.isoformat() and s["result"]["status"] in FILLED
+    return sum(1 for s in tickets(doc, side=side) if mon <= s["date"] < day.isoformat() and s["result"]["status"] in FILLED
                and (model is None or s["model"] == model))
 
 
@@ -225,7 +231,7 @@ def ticket_risk(cfg, model, doc, verdict, day, bias_size=1.0, bias_notes=(), tod
     if real is None:
         real = real_money(cfg, doc, model, day)
     base, how = per_trade(cfg, model, real, doc)
-    lad = ladder(doc, day, today)
+    lad = ladder(doc, day, today, side="long" if real else None)     # a paper short never sizes a real ticket
     news = float(verdict.get("size", 1.0)) if verdict.get("trade", True) else 1.0
     bias = float(bias_size or 1.0)
     f = lad["factor"] * news * bias
@@ -290,21 +296,23 @@ def back_to_paper(doc, day):
             why = "%.1fR lost on real-money tickets in the last 5 sessions" % lost
     if not since:
         return None
-    after = [s for s in t if s["date"] > since and not s.get("real")]
+    after = [s for s in t if s["date"] > since and not s.get("real") and on_side(s, "long")]  # paper longs
     if len(after) >= 5 and sum(s["result"]["R"] for s in after[:5]) > 0:
         return None
-    return ("%s: back to paper (TJR D27: drop straight back to demo after heavy losses) until 5 paper tickets "
-            "add up to more than zero (%d so far)" % (why, len(after)))
+    return ("%s: back to paper (TJR D27: drop straight back to demo after heavy losses) until 5 paper long "
+            "tickets add up to more than zero (%d so far)" % (why, len(after)))
 
 
 # ---------------------------------------------------------------- the per-model gate
 
-def record(doc, model, include_study=True):
-    """A model's played-out trades (valid setups only, ticketed or not, study days included)."""
+def record(doc, model, include_study=True, side="long"):
+    """A model's played-out trades (valid setups only, ticketed or not, study days included). side "long" (the
+    edge gate's: the trades you can place), "short" (the paper shorts, a record of their own) or None (both)."""
     out = []
     for s in doc["setups"]:
         r = s.get("result") or {}
-        if s["model"] != model or s.get("why_not") or r.get("status") not in FILLED or r.get("R") is None:
+        if (model is not None and s["model"] != model) or s.get("why_not") or r.get("status") not in FILLED or \
+                r.get("R") is None or not on_side(s, side):
             continue
         if s.get("study") and not include_study:
             continue
@@ -313,7 +321,8 @@ def record(doc, model, include_study=True):
 
 
 def gate(doc, model):
-    """Paper until 30 filled trades over 10 sessions with mean R - 1 standard error > 0."""
+    """Paper until 30 filled trades over 10 sessions with mean R - 1 standard error > 0. The long trades only:
+    the paper shorts are never placed, so they neither open nor shut it (they have a record of their own)."""
     rs = record(doc, model)
     days = len(set(s["date"] for s in rs))
     n = len(rs)
@@ -328,14 +337,21 @@ def gate(doc, model):
     return {"model": model, "open": ok, "n": n, "days": days, "mean": mean, "se": se, "why": why}
 
 
+def shorts_text(doc, model=None):
+    """The paper shorts' own record (all models, or one): "Paper shorts: ..." or None when there are none."""
+    rs = record(doc, model, side="short")
+    return ("Paper shorts%s: %s (never placed; not in the edge gate)" % (
+        "" if model is None else " (%s)" % model, stats(rs))) if rs else None
+
+
 def stats(rows):
     rs = [s["result"]["R"] for s in rows]
     if not rs:
         return "no filled trades"
     wins = [r for r in rs if r > 0]
     gross_w, gross_l = sum(wins), -sum(r for r in rs if r < 0)
-    return "%d trades, win rate %.0f%%, average %+.2fR, total %+.1fR, profit factor %s" % (
-        len(rs), 100.0 * len(wins) / len(rs), statistics.mean(rs), sum(rs),
+    return "%d trade%s, win rate %.0f%%, average %+.2fR, total %+.1fR, profit factor %s" % (
+        len(rs), "" if len(rs) == 1 else "s", 100.0 * len(wins) / len(rs), statistics.mean(rs), sum(rs),
         ("%.2f" % (gross_w / gross_l)) if gross_l else "-")
 
 
@@ -371,7 +387,7 @@ def line(s):
                                                                       datetime.date.fromisoformat(s["date"])),
         tag, U.px(s["entry"]), U.px(s["stop"]), U.px(s["target"]), s.get("rr") or 0, s.get("grade") or "",
         r.get("status") or "-", ("%+.2fR" % r["R"]) if r.get("R") is not None and r.get("status") in FILLED else
-        (s.get("why_not") or r.get("reason") or "")[:70])
+        U.clip(s.get("why_not") or r.get("reason") or "", 70))
 
 
 def cmd_show(doc, a):
@@ -385,6 +401,9 @@ def cmd_show(doc, a):
     for m in M.MODELS:
         g = gate(doc, m)
         print("%-16s %s. %s" % (M.NAMES[m], stats(record(doc, m)), "REAL allowed" if g["open"] else "PAPER: " + g["why"]))
+    sh = shorts_text(doc)
+    if sh:
+        print(sh + ".")
     return 0
 
 
@@ -399,13 +418,17 @@ def cmd_week(doc, a):
     print("Setups found: %d (%d ticketed, %d on study days, %d failed a rule: %s)" % (
         len(rows), sum(1 for s in rows if s.get("ticketed")), sum(1 for s in rows if s.get("study")),
         sum(1 for s in rows if s.get("why_not")),
-        ", ".join(sorted(set((s.get("why_not") or "")[:30] for s in rows if s.get("why_not"))))[:300] or "-"))
+        U.clip(", ".join(sorted(set(U.clip(s.get("why_not"), 40) for s in rows if s.get("why_not")))), 300) or "-"))
     for m in M.MODELS:
-        mr = [s for s in rows if s["model"] == m and not s.get("why_not") and
+        mr = [s for s in rows if s["model"] == m and not s.get("why_not") and on_side(s, "long") and
               (s.get("result") or {}).get("status") in FILLED]
         print("  %-16s %s" % (M.NAMES[m], stats(mr)))
         for x in ict_measures(mr):
             print("                   " + x)
+    sr = [s for s in rows if not s.get("why_not") and on_side(s, "short") and
+          (s.get("result") or {}).get("status") in FILLED]
+    if sr:
+        print("  %-16s %s (never placed; not in the edge gate)" % ("Paper shorts", stats(sr)))
     t = [s for s in rows if s.get("ticketed")]
     if t:
         print("Your tickets: %s" % stats([s for s in t if (s.get("result") or {}).get("status") in FILLED]))
@@ -424,13 +447,14 @@ def cmd_gate(doc, a):
     for m in M.MODELS:
         g = gate(doc, m)
         print("%-16s %s: %s" % (M.NAMES[m], "OPEN (real tickets allowed)" if g["open"] else "SHUT (paper)", g["why"]))
+    print("The gate counts the long trades only: the paper shorts are never placed.")
     return 0
 
 
 def cmd_ladder(doc, a):
     day = U.to_et(U.utc_now()).date()
-    lad = ladder(doc)
-    st = day_state(doc, day)
+    lad = ladder(doc, side="long")          # the trades you can place: the paper shorts left out
+    st = day_state(doc, day, side="long")
     print("Risk today: x%g of your max loss per trade (%s)." % (lad["factor"], lad["why"]))
     print("Today: %d ticket(s), %d loss(es)%s." % (st["tickets"], st["losses"],
                                                   ", the AM won: the PM is paper only" if st["am_won"] else ""))

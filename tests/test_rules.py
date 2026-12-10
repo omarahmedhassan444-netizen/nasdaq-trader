@@ -366,7 +366,8 @@ class Shorts(unittest.TestCase):
         sh = M.mirror_setup(dict(setup(), pivot=self.AX))
         res, ev = M.walk(sh, bars_from(mirror(Trail.ROWS, self.AX)), self.st, FLAT_I)
         rl, _ = M.walk(setup(), bars_from(Trail.ROWS), self.st, FLAT_I)
-        self.assertEqual((res["status"], res["R"]), (rl["status"], rl["R"]))      # the same rules, the same R
+        self.assertEqual((res["status"], rl["status"]), ("tp1 + be", "tp1 + be"))  # the same rules
+        self.assertEqual((res["R"], rl["R"]), (0.916, 0.919))      # the short pays its costs on $11.00, not $10.00
         self.assertEqual(res["exit"], 10.91)                                      # 21 - 10.09
         tr = [e for e in ev if e["kind"] == "trail-ob"][0]
         self.assertEqual((tr["price"], tr["stop"]), (10.8, 10.91))
@@ -504,3 +505,153 @@ class ObMeanThreshold(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixes(unittest.TestCase):
+    """The review's seven fixes: the Mac's power, the gate on the longs, no DATA LATE after the close, a short's
+    costs on its real price, the paper shorts never blocking a real-money long, text cut at a word, and Forex
+    Factory's next week not posted yet."""
+    st = M.settings()
+    DAY = datetime.date(2026, 12, 10)
+
+    def row(self, side, r, date="2026-12-09", model="tjr", hm="10:00", ticketed=True):
+        return {"date": date, "symbol": "X%s" % hm.replace(":", ""), "model": model, "confirm_hm": hm,
+                "side": side, "ticketed": ticketed, "why_not": None,
+                "result": {"status": "loss" if r < 0 else "win", "R": r}}
+
+    def doc(self):
+        return {"setups": [self.row("long", 2.0, hm="09:40"), self.row("short", -1.0, hm="10:00"),
+                           self.row("short", -1.0, hm="10:20")]}
+
+    def test_1_the_macs_power(self):
+        D_ = load("nasdaq-data", "day")
+        batt = ("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=123)\t13%; discharging; 2:01 remaining "
+                "present: true")
+        ps = D_.power_state(batt, '    | |   "AppleClamshellState" = No\n')
+        self.assertEqual(ps, {"ac": False, "pct": 13, "lid_closed": False})
+        text, urgent = D_.power_warning(ps)
+        self.assertIn("The Mac is on battery at 13%: plug the charger in.", text)
+        self.assertTrue(urgent)                                               # 20% or under
+        self.assertFalse(D_.power_warning(dict(ps, pct=80))[1])
+        ok = D_.power_state("Now drawing from 'AC Power'\n -InternalBattery-0\t100%; charged;",
+                            '"AppleClamshellState" = No')
+        self.assertIsNone(D_.power_warning(ok))
+        shut = D_.power_state("Now drawing from 'AC Power'\n\t90%; charging", '"AppleClamshellState" = Yes')
+        self.assertEqual(D_.power_warning(shut), ("The Mac is its lid is closed: open it. A Mac on battery or with "
+                                                  "its lid closed goes to sleep, and asleep it reads no prices, so no "
+                                                  "ticket and no alert can come until it wakes.", True))
+        self.assertIsNone(D_.power_warning(D_.power_state("", "")))           # not a Mac: nothing to say
+        c = D_.Clock()
+        got = []
+        c.on_sleep = lambda a, b: got.append((a, b))
+        t0 = datetime.datetime(2026, 12, 10, 14, 0)
+        with mock.patch.object(D_.E, "utc_now", side_effect=[t0, t0 + datetime.timedelta(minutes=1),
+                                                             t0 + datetime.timedelta(minutes=30)]), \
+                mock.patch.object(D_, "say"):
+            c.now(), c.now(), c.now()
+        self.assertEqual(got, [(t0 + datetime.timedelta(minutes=1), t0 + datetime.timedelta(minutes=30))])
+
+    def test_2_the_gate_counts_the_longs(self):
+        doc = self.doc()
+        self.assertEqual([s["side"] for s in J.record(doc, "tjr")], ["long"])
+        self.assertEqual(J.gate(doc, "tjr")["n"], 1)
+        self.assertEqual(len(J.record(doc, "tjr", side="short")), 2)
+        self.assertEqual(len(J.record(doc, None, side=None)), 3)
+        self.assertEqual(J.shorts_text(doc), "Paper shorts: 2 trades, win rate 0%, average -1.00R, total -2.0R, "
+                                             "profit factor 0.00 (never placed; not in the edge gate)")
+        self.assertIsNone(J.shorts_text({"setups": [self.row("long", 1.0)]}))
+        old = dict(self.row("long", 1.0), side=None)                         # a row from before the shorts
+        self.assertEqual(len(J.record({"setups": [old]}, "tjr")), 1)
+
+    def test_3_no_data_late_after_the_close(self):
+        D_ = load("nasdaq-data", "day")
+        close = E.et_to_utc(datetime.datetime(2026, 12, 9, 16, 0))
+        last = E.ts_of(close) - 60                                            # the 15:59 bar
+        series = {"QQQ": {"bars": [{"t": last}]}, "SPY": {"bars": [{"t": last}]}}
+        late_now = close + datetime.timedelta(minutes=11)                     # a Mac that woke at 16:11
+        self.assertEqual(D_.lateness(series, late_now), 660)
+        self.assertEqual(D_.lateness(series, min(late_now, close)), 0)
+        with open(os.path.join(ROOT, "nasdaq-data", "day.py")) as f:
+            src = f.read()
+        self.assertIn('lateness(r["ok"], min(now, E.et_to_utc(close_et)))', src)
+
+    def make(self, mirror=None, st=None):
+        tr = load("tests", "test_reference")
+        c = tr.ctx([tr.FLAT] * 400, market={"dxy": {"state": "falling"}})
+        if mirror:
+            c["mirror"] = mirror
+        st = dict(self.st, chop_check=False, **(st or {}))
+        return M.make(c, "tjr", "model 3", 40, 10.0, 9.9, {"target": 10.33}, ["sweep"], [("x", "one")], st,
+                      extra={"drivers": ["hunt liquidity: the sweep of a low"]})
+
+    def test_4_a_shorts_costs_on_its_real_price(self):
+        self.assertEqual(self.make()["cost_r"], 0.056)                        # $10.00: 10 x 0.056% / 0.10
+        self.assertEqual(self.make(30.0)["cost_r"], 0.112)                    # the mirror's 10.00 is $20.00
+        self.assertEqual(self.make(12.0)["cost_r"], 0.011)                    # and here $2.00
+        self.assertIn("a stop too tight for a stock's costs", self.make(30.0, {"max_cost_r": 0.1})["why_not"])
+        self.assertNotIn("costs", self.make(12.0, {"max_cost_r": 0.05})["why_not"] or "")
+        sh = M.mirror_setup(dict(setup(), pivot=21.0))                        # a short at $11.00, its mirror $10.00
+        free = dict(self.st, fee_pct=0, slippage_pct=0)
+        bars = bars_from(mirror(Trail.ROWS, 21.0))
+        r0 = M.walk(sh, bars, free, FLAT_I)[0]["R"]
+        r1 = M.walk(sh, bars, self.st, FLAT_I)[0]["R"]
+        l0 = M.walk(setup(), bars_from(Trail.ROWS), free, FLAT_I)[0]["R"]
+        l1 = M.walk(setup(), bars_from(Trail.ROWS), self.st, FLAT_I)[0]["R"]
+        self.assertEqual(r0, l0)                                              # the same trade before costs
+        self.assertAlmostEqual((r0 - r1) / (l0 - l1), 1.1, places=1)          # $11.00 pays 1.1 x $10.00's costs
+
+    def test_5_a_paper_short_never_blocks_a_real_long(self):
+        D_ = load("nasdaq-data", "day")
+        now = datetime.datetime(2026, 12, 10, 16, 0)
+
+        def tk(side, status, r=None, hm="09:45"):
+            t = D_.Ticket(dict(setup(confirm_hm=hm), side=side), 10, {}, False, 1.0, 50.0)
+            t.res = {"status": status, "R": r, "fill_i": 3}
+            return t
+        tickets = [tk("short", "loss", -1.0), tk("short", "loss", -1.0, "10:05"), tk("short", "open", None, "10:30")]
+        tickets[1].cool_until = now + datetime.timedelta(minutes=2)
+        paper = D_.day_counts(tickets, now)
+        self.assertEqual((len(paper["pool"]), len(paper["open"]), len(paper["filled"]), len(paper["losses"]),
+                          paper["used"], paper["cooling"], paper["rs"]), (3, 1, 3, 2, 150.0, True, [-1.0, -1.0]))
+        real = D_.day_counts(tickets, now, real_long=True)
+        self.assertEqual((real["pool"], real["open"], real["filled"], real["losses"], real["used"], real["cooling"],
+                          real["rs"], real["am_won"]), ([], [], [], [], 0, False, [], False))
+        win = tk("long", "win", 2.0)
+        self.assertTrue(D_.day_counts(tickets + [win], now, True)["am_won"])  # a long still counts for a long
+        doc = self.doc()
+        self.assertEqual(J.week_trades(doc, self.DAY), 3)
+        self.assertEqual(J.week_trades(doc, self.DAY, side="long"), 1)
+        self.assertEqual(J.week_trades(doc, self.DAY, "tjr", side="long"), 1)
+        self.assertEqual(J.ladder(doc, self.DAY)["factor"], 0.25)             # two losses in a row
+        self.assertEqual(J.ladder(doc, self.DAY, side="long")["factor"], 1.0)  # the paper shorts' losses
+        cfg = {"guide_risk": False, "max_loss_per_trade_usd": 50}
+        v = {"trade": True, "size": 1.0}
+        self.assertEqual(J.ticket_risk(cfg, "tjr", doc, v, self.DAY, real=True)["max_loss"], 50.0)
+        self.assertEqual(J.ticket_risk(cfg, "tjr", doc, v, self.DAY, real=False)["max_loss"], 12.5)  # all paper
+        today = {"setups": [self.row("short", -1.0, date="2026-12-10")]}
+        self.assertEqual(J.day_state(today, self.DAY, side="long")["losses"], 0)
+        self.assertEqual(J.day_state(today, self.DAY)["losses"], 1)
+
+    def test_6_text_cut_at_a_word(self):
+        self.assertEqual(E.clip("FOMC day (TJR D19 bans FOMC days and the day after)", 30), "FOMC day...")
+        self.assertEqual(E.clip("a news day; CPI at 08:30 New York, PPI at 08:30", 24), "a news day; CPI at...")
+        self.assertEqual(E.clip("short", 30), "short")
+        self.assertEqual(E.clip(None, 30), "")
+        self.assertLessEqual(len(E.clip("word " * 40, 50)), 50)
+
+    def test_7_next_weeks_forex_factory_file_not_posted_yet(self):
+        N = load("nasdaq-data", "newsday")
+
+        def http(url, host=None):
+            if "nextweek" in url:
+                raise N.U.USDataError("HTTP 404")
+            return "[]"
+        evs, covered, src, errs = N.fetch_live(datetime.datetime(2026, 12, 7, 15, 0), http)
+        self.assertEqual((src, errs, len(covered)), ("Forex Factory", [], 1))
+
+        def down(url, host=None):
+            if "nextweek" in url:
+                raise N.U.USDataError("HTTP 503")
+            return "[]"
+        self.assertEqual(N.fetch_live(datetime.datetime(2026, 12, 7, 15, 0), down)[3],
+                         ["Forex Factory next week: HTTP 503"])

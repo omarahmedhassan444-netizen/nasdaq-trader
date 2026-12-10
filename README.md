@@ -122,7 +122,12 @@ python3 nasdaq-data/day.py
 ```
 
 Start it before 16:30 Cairo (15:30 in the 6-hour weeks) and leave the window
-open (on a Mac, launchd can start it at 15:00 Cairo every weekday). What it
+open (on a Mac, launchd can start it at 15:00 Cairo every weekday). Keep the
+Mac plugged in with its lid open until the session ends: asleep it reads no
+prices, so no ticket and no alert can come. On a Mac day.py checks the
+charger and the lid when it starts, at GET READY and every 15 minutes, and
+rings your phone (POWER) when it is on battery or the lid is closed; the
+first time the Mac was asleep in a session it rings your phone too. What it
 does, in order:
 
 1. **The day's rules.** The news calendar (Red and Orange US events only)
@@ -243,7 +248,15 @@ same four models run on the chart's mirror, so every rule is the same).
   once a week while it is learning), the PM on paper when the AM won.
 - Each model has its own edge gate: its tickets stay PAPER until its own
   record shows 30 filled trades over 10 sessions with an average R after
-  costs above zero by more than one standard error.
+  costs above zero by more than one standard error. The gate counts the long
+  trades only, the ones you can place; the paper shorts keep a record of their
+  own ("Paper shorts: ..." in the summary and in `journal.py show`).
+- A paper short never blocks or shrinks a real-money long: a real-money
+  ticket counts only the trades you can place against the day's and the
+  week's caps, the two-losses rule, the cooling-off, the day's risk and the
+  drawdown ladder. While everything is paper, every ticket counts.
+- A paper short's costs are worked out on its real price (the models find it on
+  the chart's mirror, whose prices are not what a broker charges on).
 
 ```bash
 python3 nasdaq-playbook/playbook.py today       # trade or study day, windows in Cairo time, risk a trade
