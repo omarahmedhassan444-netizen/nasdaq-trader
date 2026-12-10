@@ -218,7 +218,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - Multiple setups: each new displacement breaking a short-term swing makes a fresh 1m FVG while the HTF draw holds. [TOOL] the models look again after a setup expires.
 - Reject 5-candle MT4 fractals. [TOOL] swings are 3-candle.
 - Body-to-body Fib from the fulcrum point (ignore wicks); best when it overlaps an HTF PD array under relative equal lows. [KNOW] [TOOL] ict.fib.
-- PM reversal and Friday short-covering (discount to premium). [KNOW]
+- PM reversal and Friday short-covering (discount to premium). [TOOL] a Friday PM long after the AM took sell-side is the "friday" confluence (models.ict2022), and ICT's TGIF (models.tgif_extra).
 - An old high acts as support only when aligned with a higher draw + an overlapping imbalance. Mitigation blocks. [TOOL] a daily FVG holding a broken old high is a tap zone only while a draw sits above ("fvg+old high"); ict.mitigation_block (a breaker without the stop run: a higher low, then the close through the high) makes untouched daily mitigation blocks tap zones.
 - Decreasing pyramid (5, 3, 2; never 1, 2, 4, 8). [KNOW]
 - Positive first-person backtest notes. [TOOL] journal.py note.
@@ -227,7 +227,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 - EUR/USD: swept relative equal highs + untouched equal lows; cascade 1H, 15m, 5m, 4m. [N/A] forex; the cascade is [KNOW].
 - Bearish: shorts above the 00:00 open inside a 1H imbalance. [TOOL] the paper short: an entry above the 04:00 pre-market open (a stock's midnight open) is its PO3 confluence, a limit inside a 1H bearish FVG or order block ICT Ep12's chain.
 - News after 10 AM (CAD, crude) extends the forex NY window. [N/A] a forex window (7-10 AM NY); the stock AM window stays 09:30-11:00 and [TOOL] the blackout follows each release.
-- Projections activate only after the referenced low breaks. [KNOW]
+- Projections activate only after the referenced low breaks. [TOOL] Werlein's -2.0/-2.5 projections are measured only once the CISD broke its level (models.werlein); ICT's -1 projection only from a leg that made the MSS.
 
 ### Ep18
 - Three-pane layout: daily, 1H, 15m. [TOOL] day.py prints the three TradingView links for each FOCUS chart. [CHECK] lay them out.
@@ -291,7 +291,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 ### Ep29
 - Pre-Fed narrow-range day. [TOOL] the day before an FOMC decision is flagged.
 - NQ prints two lower lows (including below the 10 AM low) while ES refuses: long ES. [TOOL] buy the stronger (the stock holding while its index breaks).
-- A bearish 1m FVG below 50% fails. A close-proximity entry is fine with bias + SMT. [KNOW]
+- A bearish 1m FVG below 50% fails. A close-proximity entry is fine with bias + SMT. [TOOL] a paper short's limit is only at or above the leg's 50% (premium), a long's at or under it; the FVG edge is the close-proximity entry.
 
 ### Ep30
 - Bottom-up 1m to daily. Price stops 1 tick short of the AM high, dumps at 2:00 to sweep lunch equal lows into a 1m/15m discount FVG + OTE, then runs at 3:00 through daily buy-side 12,553.25. [KNOW]
