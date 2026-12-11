@@ -412,13 +412,18 @@ def three_day(daily, atr=None):
     return out
 
 
+PM_MIN_BARS = 5        # a pre-market of fewer bars than this is a few odd prints, not a range
+PM_MIN_VOLUME = 1000   # nor is one of fewer shares
+
+
 def premarket(ext, day):
     """Today's pre-market (04:00-09:30 New York) from extended-hours bars: high, low, the 04:00 open
     (the stock's PO3 anchor, standing in for ICT's midnight open, Ep19), the 08:30 open (the
     news embargo lift, Ep19) and the 08:30 data candle's high and low (Powell reads them on 8:30
-    news days). -> dict or None."""
+    news days). -> dict or None: None too when it barely traded (under PM_MIN_BARS bars or PM_MIN_VOLUME
+    shares: one print of 1 share is not a high, a low and an open), so the rules use the 09:30 open."""
     pre = [b for b in ext or [] if I.et(b).date() == day and I.et(b).time() < U.REG_OPEN]
-    if not pre:
+    if len(pre) < PM_MIN_BARS or sum(b.get("v", 0) or 0 for b in pre) < PM_MIN_VOLUME:
         return None
     k = I.bar_at(pre, "08:30", day)
     data = pre[k] if k is not None else None

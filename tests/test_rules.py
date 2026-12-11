@@ -655,3 +655,52 @@ class ReviewFixes(unittest.TestCase):
             return "[]"
         self.assertEqual(N.fetch_live(datetime.datetime(2026, 12, 7, 15, 0), down)[3],
                          ["Forex Factory next week: HTTP 503"])
+
+
+class QuietStocks(unittest.TestCase):
+    """2026-12-11: GL's pre-market was one print of 1 share (no range: Seek & Destroy fired on nothing); SUN, on
+    AMEX, first traded at 09:33 (no 09:30 minute: the models saw no bars all day) and was asked for on NASDAQ."""
+
+    def ext(self, n, v=500):
+        t0 = datetime.datetime.combine(D, datetime.time(8, 0))
+        return [{"t": E.ts_of(E.et_to_utc(t0 + datetime.timedelta(minutes=5 * k))), "o": 10.0, "h": 10.1 + k / 100.0,
+                 "l": 9.9, "c": 10.0, "v": v} for k in range(n)]
+
+    def test_a_few_odd_prints_are_no_premarket(self):
+        one = [{"t": E.ts_of(E.et_to_utc(datetime.datetime.combine(D, datetime.time(9, 20)))), "o": 149.16,
+                "h": 149.16, "l": 149.16, "c": 149.16, "v": 1}]
+        self.assertIsNone(B.premarket(one, D))
+        self.assertIsNone(B.premarket(self.ext(4), D))                      # under 5 bars
+        self.assertIsNone(B.premarket(self.ext(6, v=100), D))               # under 1,000 shares
+        pm = B.premarket(self.ext(6), D)
+        self.assertEqual((pm["high"], pm["low"], pm["open"]), (10.15, 9.9, 10.0))
+        self.assertNotIn("PMH", B.day_map([], D, one)["levels"])            # the rules fall back to 09:30
+
+    def test_a_quiet_open(self):
+        rows = [(64.3, 64.4, 64.2, 64.35)] * 5
+        late = bars_from(rows, start="09:33")
+        s = M.session_bars(late, D, 1)
+        self.assertEqual(len(s), 8)
+        self.assertEqual([(b["o"], b["c"], b["v"]) for b in s[:3]], [(64.3, 64.3, 0)] * 3)   # flat at its open
+        self.assertEqual(s[3], late[0])
+        self.assertEqual(M.session_bars(bars_from(rows, start="09:45"), D, 1), [])          # too quiet to read
+        self.assertEqual(len(M.session_bars(bars_from(rows), D, 1)), 5)                     # a normal open
+        T = load("nasdaq-timemachine", "timemachine")
+        self.assertEqual(T.sessions(late, E.et_to_utc(datetime.datetime.combine(D, datetime.time(17, 0)))), [D])
+
+    def test_the_exchange_is_kept_and_found(self):
+        E.LISTING.pop("SUN", None)
+        self.assertEqual(E.norm_symbol("AMEX:SUN"), "SUN")
+        self.assertEqual(E.tv_name("SUN"), "AMEX:SUN")
+        E.LISTING.pop("SUN", None)
+        asked = []
+
+        def once(syms, names, interval, n, ext):
+            asked.append(names["SUN"])
+            if names["SUN"] == "AMEX:SUN":
+                return {"SUN": {"bars": [], "delay_seconds": 0, "info": {}}}, {}
+            return {}, {"SUN": "s1 resolve error for %s" % names["SUN"]}
+        with mock.patch.object(E, "_chart_once", side_effect=once):
+            r = E.chart(["SUN"], "1m", 5)
+        self.assertEqual((list(r["ok"]), asked), (["SUN"], ["NASDAQ:SUN", "NYSE:SUN", "AMEX:SUN"]))
+        self.assertEqual(E.LISTING.pop("SUN"), "AMEX")

@@ -117,11 +117,12 @@ def load(sym, interval, offline=None):
 
 
 def sessions(bars, now):
-    """The days with a 09:30 bar whose session has closed by now, oldest first."""
+    """The days with a bar in the regular session whose session has closed by now, oldest first (a quiet stock's
+    first trade can come minutes after 09:30: SUN opened at 09:33 on 2026-12-11)."""
     out = set()
     for b in bars:
         t = E.et_of_ts(b["t"])
-        if t.time() == E.REG_OPEN:
+        if E.REG_OPEN <= t.time() < E.REG_CLOSE:
             out.add(t.date())
     done = []
     for d in sorted(out):

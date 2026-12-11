@@ -2048,9 +2048,14 @@ def powell10(c, st, upto):
     return out
 
 
+OPEN_LATE_MIN = 15      # a first trade this many minutes after 09:30 or later: too quiet to read the day
+
+
 def session_bars(bars, day, step, cal=None):
     """The day's regular-session bars from 09:30, gaps filled flat at the last close, so bar k starts at
-    09:30 + k * step minutes. Stops at the last bar present (a day still running)."""
+    09:30 + k * step minutes. Stops at the last bar present (a day still running). A quiet stock whose first
+    trade comes after 09:30 (inside OPEN_LATE_MIN minutes: its opening print) gets the minutes before it
+    flat at that first trade's open: nothing traded then. A later first trade: no session ([])."""
     sess = U.session(day, cal)
     if not sess:
         return []
@@ -2062,14 +2067,14 @@ def session_bars(bars, day, step, cal=None):
         m = t.hour * 60 + t.minute - 570
         if m % step == 0:
             by[m // step] = b
-    if 0 not in by:
+    if not by or min(by) * step >= OPEN_LATE_MIN:
         return []
     t0 = datetime.datetime.combine(day, U.REG_OPEN)
     out = []
     for k in range(max(by) + 1):
         b = by.get(k)
         if b is None:
-            pc = out[-1]["c"]
+            pc = out[-1]["c"] if out else by[min(by)]["o"]      # before the first trade: flat at its open
             b = {"t": U.ts_of(U.et_to_utc(t0 + datetime.timedelta(minutes=step * k))), "o": pc, "h": pc, "l": pc,
                  "c": pc, "v": 0, "filled": True}
         out.append(b)

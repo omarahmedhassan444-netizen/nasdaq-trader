@@ -523,6 +523,7 @@ def norm_symbol(sym):
     """"aapl", "NASDAQ:AAPL", "brk-b", "BRK/B" -> "AAPL", "BRK.B". A US exchange prefix ("NYSE:IBM")
     is remembered for this run (see tv_name); a foreign one is refused."""
     s = str(sym).strip().upper()
+    ex = None
     if ":" in s:
         ex, s = s.split(":", 1)
         if ex not in US_LISTINGS:
@@ -530,6 +531,8 @@ def norm_symbol(sym):
     s = s.replace("/", ".").replace("-", ".")
     if not re.match(r"^[A-Z][A-Z0-9]{0,5}(\.[A-Z]{1,2})?$", s):
         raise USDataError("%r is not a US ticker (want something like AAPL or BRK.B)" % sym)
+    if ex:
+        LISTING[s] = ex         # "NYSE:SUN": ask TradingView for NYSE:SUN, not NASDAQ's (or Australia's) SUN
     return s
 
 
@@ -745,8 +748,19 @@ def chart(symbols, interval="5m", n_bars=300, extended_hours=False):
     if not syms:
         return {"ok": {}, "errors": errors}
     ok, err = _chart_once(syms, dict((s, tv_name(s)) for s in syms), interval, n_bars, extended_hours)
-    # Not on NASDAQ: ask for the bare ticker once and keep it only if TradingView's answer is a US listing.
+    # Not on NASDAQ: try NYSE, then AMEX, then the bare ticker once, kept only if TradingView's answer is a US
+    # listing (a bare ticker can be a foreign stock: SUN alone is Australia's; Sunoco is AMEX:SUN)
     other = [s for s in syms if s in err and s not in LISTING and "resolve error" in err[s]]
+    for ex in ("NYSE", "AMEX"):
+        if not other:
+            break
+        ok2, _ = _chart_once(other, dict((s, "%s:%s" % (ex, s)) for s in other), interval, n_bars, extended_hours)
+        for s in list(other):
+            if s in ok2:
+                LISTING[s] = ex
+                ok[s] = ok2[s]
+                err.pop(s, None)
+                other.remove(s)
     if other:
         ok2, err2 = _chart_once(other, dict((s, s) for s in other), interval, n_bars, extended_hours)
         for s in other:
