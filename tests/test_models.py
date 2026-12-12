@@ -6,7 +6,7 @@ import json
 import os
 import unittest
 
-from _load import DAY, load, run, workdir
+from _load import DAY, PACK, load, run, workdir
 
 E = load("nasdaq-data", "us_data")
 M = load("nasdaq-data", "models")
@@ -441,6 +441,55 @@ class Playbook(unittest.TestCase):
         self.assertIn("== ", out)
         self.assertIn("Rattlesnake", out)
         self.assertIn("Nothing in the playbook mentions", self.pb("rules", "zzzqqq"))
+
+    def test_why_by_word(self):
+        # UNDERSTANDING.md: the paragraphs about one idea under their headings, a lead-in with its list
+        out = self.pb("why", "adverse")
+        self.assertIn("== 8. Why the risk rules are what they are", out)
+        self.assertIn("lost 9.6R", out)
+        out = self.pb("why", "smt")                  # a heading that matches brings its whole section
+        self.assertIn("=== SMT", out)
+        self.assertIn("the stronger one is being accumulated", out)
+        self.assertNotIn("= Understanding the guide", out)
+        self.assertIn("Nothing in UNDERSTANDING.md mentions", self.pb("why", "zzzqqq"))
+        self.assertIn("## 13. Lessons from this tool's own days", self.pb("why"))
+
+
+class Understanding(unittest.TestCase):
+    """UNDERSTANDING.md quotes the code's own numbers and the backtest: it must not drift from them."""
+
+    def setUp(self):
+        with open(os.path.join(PACK, "nasdaq-playbook", "UNDERSTANDING.md"), encoding="utf-8") as fh:
+            self.text = " ".join(fh.read().split())
+
+    def test_the_numbers_are_the_codes(self):
+        B = load("nasdaq-data", "bias")
+        st = M.DEFAULTS
+        self.assertEqual((B.PM_MIN_BARS, B.PM_MIN_VOLUME), (5, 1000))
+        self.assertIn("needs at least 5 pre-market bars and 1,000 shares", self.text)
+        self.assertEqual(M.OPEN_LATE_MIN, 15)
+        self.assertIn("first 15 minutes", self.text)
+        self.assertEqual(st.get("max_cost_r"), 0.25)
+        self.assertIn("costs may eat at most 0.25R", self.text)
+        self.assertEqual(st.get("min_rr"), {"ict2022": 2.0, "tjr": 1.5, "werlein": 2.0, "powell10": 4.0})
+        self.assertIn("2 for ICT and Werlein, 1.5 for TJR, 4 for Powell", self.text)
+
+    def test_the_backtest_is_the_readmes(self):
+        with open(os.path.join(PACK, "README.md"), encoding="utf-8") as fh:
+            readme = " ".join(fh.read().split())
+        for fact in ("3,036", "1,562", "lost 9.6R", "14 sent"):
+            self.assertIn(fact, readme)
+        for fact in ("3,036 setups", "1,562 of 3,036", "lost 9.6R", "14 tickets", "no evidence of an edge"):
+            self.assertIn(fact, self.text)
+
+    def test_understanding_only_adds_care(self):
+        line = "understanding may only make a decision more careful, never less"
+        self.assertIn(line, self.text.lower())
+        for rel in (("nasdaq-playbook", "SKILL.md"), ("nasdaq-data", "app-skill.md")):
+            with open(os.path.join(PACK, *rel), encoding="utf-8") as fh:
+                doc = " ".join(fh.read().split()).lower()
+            self.assertIn("understanding.md", doc, rel)
+            self.assertIn("more careful, never less", doc, rel)
 
 
 if __name__ == "__main__":

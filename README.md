@@ -216,7 +216,11 @@ taken: the first came back inside the heads-up, the second ran without
 filling. That is the guide's rule working as written: no chase.
 
 The models and the rules behind each line are in
-[`nasdaq-playbook/PLAYBOOK.md`](nasdaq-playbook/PLAYBOOK.md).
+[`nasdaq-playbook/PLAYBOOK.md`](nasdaq-playbook/PLAYBOOK.md). Why each rule
+exists, what changes on a stock, how the methods lose and how to read a day
+as a story are in
+[`nasdaq-playbook/UNDERSTANDING.md`](nasdaq-playbook/UNDERSTANDING.md)
+(`python3 nasdaq-playbook/playbook.py why WORD`).
 
 ```bash
 python3 nasdaq-data/day.py --study           # a study day on purpose: setups, no tickets
@@ -263,6 +267,7 @@ python3 nasdaq-playbook/playbook.py today       # trade or study day, windows in
 python3 nasdaq-playbook/playbook.py checklist   # ICT's 20 items, the tool's answers marked
 python3 nasdaq-playbook/playbook.py gate        # Werlein's 4 questions before a trade
 python3 nasdaq-playbook/playbook.py rules smt   # every rule that mentions a word
+python3 nasdaq-playbook/playbook.py why sweep   # why: what UNDERSTANDING.md says about an idea
 python3 nasdaq-data/newsday.py week             # this week's trade and study days (on a weekend: next week's)
 python3 nasdaq-scanner/scan.py week             # the weekend prep: next week's news and where QQQ/SPY should expand
 python3 nasdaq-data/journal.py ladder           # today's risk: full, half or a quarter
@@ -469,8 +474,9 @@ nasdaq-trader/
                                (the setup journal, the ladder, the gates), modeltest.py (the backtest),
                                rule.py (the stocks in play), calendar.json, econ.json
   nasdaq-journal/              tradelog.py: your closed trades in trader-us/journal.csv
-  nasdaq-playbook/             PLAYBOOK.md (every rule of the study guide), playbook.py and guide.pine (the
-                               rules on TradingView candles)
+  nasdaq-playbook/             PLAYBOOK.md (every rule of the study guide), UNDERSTANDING.md (why the
+                               rules are what they are), playbook.py and guide.pine (the rules on
+                               TradingView candles)
   nasdaq-*/                    one folder per skill: SKILL.md and its tool
   tests/                       unittest suite + offline fixtures
   trader-us/                   your config, plans, orders, journals, state (git-ignored)

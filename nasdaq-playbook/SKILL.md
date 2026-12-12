@@ -6,20 +6,24 @@ description: >-
   rules in Cairo time (New York in brackets): a trade day or a study day
   (FOMC, CPI, PPI, NFP, holidays, early closes), the killzones, the news
   blackouts, the risk for one trade after the drawdown ladder, ICT's 20-item
-  checklist with the tool's answers, Werlein's 4-question gate, and every rule
-  by keyword. guide.pine draws the rules on TradingView candles: the windows,
+  checklist with the tool's answers, Werlein's 4-question gate, every rule
+  by keyword, and why each rule exists (UNDERSTANDING.md, to read a day as
+  a story). guide.pine draws the rules on TradingView candles: the windows,
   the PO3 opens, the levels, the gaps, the news blackouts and the ticket. Use
   when the user asks "can I trade today", "is today a news day", "what are
   the rules", "the checklist", "the ICT model", "what does the guide say
-  about SMT", "how much do I risk", "show the rules on my chart", or before
-  a trade.
-argument-hint: "[today | checklist | gate | rules WORD] [--date YYYY-MM-DD]"
+  about SMT", "how much do I risk", "show the rules on my chart", "why
+  was there no trade", "why does the guide do this", "review my day", or
+  before a trade.
+argument-hint: "[today | checklist | gate | rules WORD | why WORD] [--date YYYY-MM-DD]"
 ---
 
 # nasdaq-playbook
 
 `PLAYBOOK.md` in this folder holds every rule, number and checklist item of
-the study guide, mapped to what the tool does with it. Each rule is tagged:
+the study guide, mapped to what the tool does with it. `UNDERSTANDING.md`
+holds why: read it before you judge a setup, explain a trade or a day with
+no trade, or review a day or a week. Each rule is tagged:
 **[TOOL]** the tool does it every day (the file is named), **[CHECK]** on the
 pre-trade checklist, **[KNOW]** to study, **[STOCKS]** how a futures or forex
 rule is applied to US stocks, **[N/A]** does not apply to stocks, and why.
@@ -33,7 +37,32 @@ python3 "${CLAUDE_SKILL_DIR}/playbook.py" checklist                # ICT's 20 it
 python3 "${CLAUDE_SKILL_DIR}/playbook.py" gate                     # Werlein's 4 questions before a trade
 python3 "${CLAUDE_SKILL_DIR}/playbook.py" rules smt                # every rule that mentions a word
 python3 "${CLAUDE_SKILL_DIR}/playbook.py" rules                    # the whole playbook
+python3 "${CLAUDE_SKILL_DIR}/playbook.py" why sweep                # why: the paragraphs about one idea
+python3 "${CLAUDE_SKILL_DIR}/playbook.py" why                      # the whole of UNDERSTANDING.md
 ```
+
+## Understanding, not just rules
+
+`${CLAUDE_SKILL_DIR}/UNDERSTANDING.md` explains the guide:
+
+- the one idea under all four educators: price moves to where the orders
+  are;
+- every setup as a story in three acts: the draw, the manipulation, the
+  proof and the delivery;
+- why time, news, liquidity and each PD array matter;
+- what really changes on a US stock;
+- why the risk rules are what they are;
+- where the four educators disagree;
+- how these methods lose, and how to judge what no rule covers;
+- how to read a day as a story, and the lessons of this tool's own days.
+
+Read it before you judge a setup, explain why there was or was not a
+trade, review a day or a week, or answer a situation no rule names. One
+rule bounds it: **understanding may only make a decision more careful,
+never less**. A setup that passes every rule can still be skipped when its
+story is wrong (say why; journal it as skipped). A setup that fails a rule
+is never taken because it "looks right". When a review teaches something
+new, add it to section 13 of UNDERSTANDING.md.
 
 The journal, the news days and the backtest live in `nasdaq-data`:
 
@@ -150,7 +179,10 @@ never chase. Every action after the fill gets a 5-minute warning too.
 Run `playbook.py today` before any trading talk, say whether it is a trade
 day or a study day and why, and give the times as the tool prints them
 ("16:30 Cairo (09:30 ET)"). For a rule, run `rules WORD` and quote it with
-its source (episode or day). Before a ticket, walk the user through
+its source (episode or day); for why it exists, `why WORD`. To explain a
+setup or a day, tell it as the story in UNDERSTANDING.md (the draw, the
+manipulation, the proof, the delivery) and name the chapter that was
+missing when there was no trade. Before a ticket, walk the user through
 `checklist` and `gate`: four yes answers, or no trade.
 
 Not financial advice. Every ticket is PAPER until the paper journal shows an

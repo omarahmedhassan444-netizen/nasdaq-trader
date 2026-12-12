@@ -82,6 +82,7 @@ The guides are in this skill's folder, next to this SKILL.md.
 | can I trade today, the guide's rules, the checklist, ICT / TJR / Werlein / Powell | `nasdaq-playbook/GUIDE.md` |
 | the next FOMC, what CPI came in at, the Fed's calendar, the fraction rule | `nasdaq-data/GUIDE.md` (`official.py`) |
 | the rules on my TradingView chart, the indicator, the chart link | `nasdaq-playbook/GUIDE.md` (`guide.pine`) |
+| why a rule exists, why there was no trade, review my day or my week, a situation no rule covers | `nasdaq-playbook/UNDERSTANDING.md` |
 
 A guide that says `/nasdaq-entry NET` means: follow `nasdaq-entry/GUIDE.md`
 for NET. One stock from idea to ticket goes entry, exit, budget, risk,
@@ -103,6 +104,14 @@ the next one: the journal that opens a model's edge gate is the one kept by
 `day.py` on the computer.
 
 ## Rules every answer keeps
+
+- **Understand, then answer.** Before you judge a setup, explain a trade or
+  a day without one, or review a day or a week, read
+  `nasdaq-playbook/UNDERSTANDING.md` (`python3 nasdaq-playbook/playbook.py
+  why WORD` for one idea). Tell the day as its story (the draw, the
+  manipulation, the proof, the delivery) and name what was missing.
+  Understanding may only make a decision more careful, never less: it can
+  skip a setup that passes, never take one that fails.
 
 - **Cairo time first.** Say every market time as the tools print it, like
   "16:35 Cairo (09:35 ET)". Cairo is 7 hours ahead of New York, 6 in the

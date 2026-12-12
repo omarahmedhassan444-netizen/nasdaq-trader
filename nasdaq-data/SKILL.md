@@ -125,6 +125,11 @@ has every rule), long, with a BUY LIMIT the user places by hand:
 7. After the close: every setup played out on the day's bars and journaled
    (`journal.py`), and the summary on the phone.
 
+To explain a day (why a ticket came or none did), read
+`nasdaq-playbook/UNDERSTANDING.md` sections 12-13 first and tell the day as
+its story: the draw, the manipulation, the proof, the delivery, and which
+chapter was missing.
+
 It never places an order. Every line is in Cairo time with New York in
 brackets. The replay of 2026-12-07 with the example config
 (`tests/fixtures/day1m`), shortened:

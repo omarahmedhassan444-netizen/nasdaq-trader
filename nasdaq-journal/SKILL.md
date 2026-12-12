@@ -113,6 +113,10 @@ target|tp|be|stop|time|flat|invalid|manual`, `--cause` (the root cause),
    side: `nasdaq-data/journal.py week` and `/nasdaq-timemachine review`. Two
    or three losing weeks in a row are a losing streak (TJR D41): audit, make
    one small tweak, back to paper until it is fixed (TJR D27).
+7. Grade the decision, not the P&L: `nasdaq-playbook/UNDERSTANDING.md`
+   section 12 (a good decision with a bad outcome is the cost of business; a
+   bad decision with a good outcome is the dangerous one). A lesson the week
+   taught goes into its section 13.
 
 ## Example
 

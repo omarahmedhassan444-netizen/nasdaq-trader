@@ -2,6 +2,9 @@
 
 Every rule, number and checklist item of the study guide ("Complete Master Study Guide: ICT 2022
 Mentorship, TJR Boot Camp, Justin Werlein & Powell Trades"), mapped to what this tool does with it.
+This file says WHAT each rule is; `UNDERSTANDING.md` next to it says WHY (the idea under all four
+educators, what changes on a stock, how the methods lose, how to read and review a day):
+`python3 nasdaq-playbook/playbook.py why WORD`.
 
 Times are Cairo time with New York (ET) in brackets, for the usual 7-hour gap. In the "6-hour weeks"
 (mid-March to late April and late October to early November, when only one of the two cities has

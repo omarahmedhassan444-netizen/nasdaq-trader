@@ -6,6 +6,7 @@
     python3 nasdaq-playbook/playbook.py gate          # Werlein's 4 questions before a trade
     python3 nasdaq-playbook/playbook.py rules smt     # every rule in the playbook that mentions a word
     python3 nasdaq-playbook/playbook.py rules         # the whole playbook (PLAYBOOK.md)
+    python3 nasdaq-playbook/playbook.py why sweep     # why the rules are what they are (UNDERSTANDING.md)
     python3 nasdaq-playbook/playbook.py --date 2026-12-10 today
 
 Nothing here places an order. Not financial advice.
@@ -27,6 +28,7 @@ import journal as JR  # noqa: E402
 import models as M  # noqa: E402
 
 PLAYBOOK = os.path.join(HERE, "PLAYBOOK.md")
+UNDERSTANDING = os.path.join(HERE, "UNDERSTANDING.md")
 
 GATE = ["Conviction: do you believe this setup, or are you hoping?",
         "Have you seen it work again and again (in your journal and the backtest)?",
@@ -171,14 +173,52 @@ def cmd_rules(a):
     return 0
 
 
+def cmd_why(a):
+    """UNDERSTANDING.md, or each paragraph (and table) of it that mentions a word, under its headings; a
+    heading that mentions it brings its whole section. A paragraph that ends in ":" goes with the list or
+    table after it."""
+    text = U.read_text(UNDERSTANDING)
+    if not a.word:
+        print(text)
+        return 0
+    pat = re.compile(re.escape(" ".join(a.word)), re.I)
+    blocks = []
+    for block in re.split(r"\n\s*\n", text.strip()):
+        if blocks and blocks[-1].rstrip().endswith(":") and not blocks[-1].startswith("#"):
+            blocks[-1] += "\n\n" + block
+        else:
+            blocks.append(block)
+    path, printed, hits = [], [], 0
+    for block in blocks:
+        m = re.match(r"(#+) (.*)", block)
+        if m and "\n" not in block.strip():
+            lvl = len(m.group(1))
+            path = [h for h in path if h[0] < lvl] + [(lvl, m.group(2).strip())]
+            continue
+        if not (pat.search(block) or any(h[0] > 1 and pat.search(h[1]) for h in path)):
+            continue
+        for k, h in enumerate(path):
+            if h[0] > 1 and printed[:k + 1] != path[:k + 1]:
+                print("%s %s" % ("=" * h[0], h[1]))
+        printed = list(path)
+        print(block.strip("\n"))
+        print()
+        hits += 1
+    if not hits:
+        print("Nothing in UNDERSTANDING.md mentions %r: try `playbook.py rules %s`." % (" ".join(a.word),
+                                                                                   " ".join(a.word)))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The study guide's rules, your checklist and today's rules.")
-    ap.add_argument("cmd", nargs="?", default="today", choices=["today", "checklist", "gate", "rules"])
+    ap.add_argument("cmd", nargs="?", default="today", choices=["today", "checklist", "gate", "rules", "why"])
     ap.add_argument("word", nargs="*")
     ap.add_argument("--date", help="a New York date, YYYY-MM-DD (default: today)")
     a = ap.parse_args(argv)
     try:
-        return {"today": cmd_today, "checklist": cmd_checklist, "gate": cmd_gate, "rules": cmd_rules}[a.cmd](a)
+        return {"today": cmd_today, "checklist": cmd_checklist, "gate": cmd_gate, "rules": cmd_rules,
+                "why": cmd_why}[a.cmd](a)
     except BrokenPipeError:          # piped into head
         return 0
 
