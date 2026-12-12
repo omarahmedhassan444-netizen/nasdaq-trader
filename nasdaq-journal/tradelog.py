@@ -29,7 +29,11 @@ A row is TJR D46's seven-part journal with ICT Ep4's measures:
   5 plan compliance    --followed yes|no|partly and --compliance, in written sentences
   6 emotions           --emotion and --cause, the root cause (TJR D15: the problem, why, the root
                        emotion, the action that fixes it)
-  7 improvements       --improve: audit a win as strictly as a loss
+  7 improvements       --improve: audit a win as strictly as a loss (on a win the log asks TJR D21's five
+                       questions: the bias aligned, the PD array, the confirmation, the take-profits at
+                       liquidity, the stop to breakeven)
+  Werlein's 2x2        --followed against the result: good process + profit, + loss (variance), bad
+                       process + loss, bad process + profit (the most dangerous trap)
   ICT Ep4              the minutes from the setup (the structure shift) to your fill, the fill's
                        clock time, how long you held, the most it went against you before it paid
                        (--low, in R) and whether it reached the internal liquidity (TP1) and the
@@ -452,6 +456,43 @@ def to_models_journal(row, res, plan, path):
 
 # ---------------------------------------------------------------- the week
 
+def matrix(followed, result):
+    """Werlein's 2x2 (Trade School Ep1): the process (you followed the plan: yes; no or partly: not) against the
+    outcome. -> (key, plain words) or (None, None) when you did not say whether you followed it."""
+    if followed not in ("yes", "no", "partly"):
+        return None, None
+    good = followed == "yes"
+    if result == "win":
+        return ("good+profit", "good process + profit: sustainable success") if good else \
+            ("bad+profit", "bad process + profit: the most dangerous trap, a fairy-dust profit that builds false "
+                           "conviction (a friend of his made $300,000 in a year and lost it all in a week)")
+    if result == "loss":
+        return ("good+loss", "good process + loss: normal variance, another day at the office") if good else \
+            ("bad+loss", "bad process + loss: the expected consequence")
+    return ("good+be", "good process, breakeven: the plan protected you") if good else \
+        ("bad+be", "bad process, breakeven: luck, not a result")
+
+
+def win_audit(row, plan):
+    """TJR D21: audit a win aloud or in writing. -> lines (the five questions, with what the plan says)."""
+    ms = plan.get("model_setup") or {}
+    setup = ms.get("setup") if isinstance(ms.get("setup"), list) else []
+    conf = [x for x in setup if any(w in str(x) for w in ("MSS", "BOS", "break of structure", "CISD", "iFVG",
+                                                           "closes back above", "1-minute closes"))]
+    pd_ = [x for x in setup if any(w in str(x) for w in ("FVG", "order block", "rejection block", "50%",
+                                                          "equilibrium", "OTE", "the 10:00 open"))]
+    return ["TJR D21's win audit (answer each in writing; a win is audited as strictly as a loss):",
+            "  1 weekly, daily and lower time frame bias aligned?  %s" % (row["bias"] or "-"),
+            "  2 price at the EQ, an FVG or an order block?         %s" % ("; ".join(pd_[:1]) or row["setup"] or "-"),
+            "  3 a market structure shift or break confirmed it?    %s" % ("; ".join(conf[:1]) or "-"),
+            "  4 the take-profits anchored to liquidity?            TP1 %s, target %s" % (
+                plan.get("tp1_label") or ms.get("tp1_label") or "-", plan.get("target_label") or
+                ms.get("target_label") or "-"),
+            "  5 the stop moved to breakeven properly?               TP1 %s%s" % (
+                {"yes": "reached", "no": "not reached"}.get(row["irl"], "-"),
+                ("; you said: " + row["compliance"]) if row["compliance"] else "")]
+
+
 def week_of(day):
     mon = day - datetime.timedelta(days=day.weekday())
     return mon, mon + datetime.timedelta(days=6)
@@ -494,7 +535,7 @@ def summarize(rows, day):
     week = in_week(rows, day)
     out = {"week_start": mon.isoformat(), "week_end": sun.isoformat(), "trades": len(week), "wins": 0,
            "win_rate_pct": None, "average_r": None, "total_r": None, "total_usd": "0.00", "largest_loss": None,
-           "models": {}, "followed": None, "broken": [], "ict_ep4": {}, "emotions": {},
+           "models": {}, "followed": None, "broken": [], "ict_ep4": {}, "emotions": {}, "matrix": {},
            "losing_weeks": losing_weeks(rows, day)}
     if not week:
         return out
@@ -545,6 +586,9 @@ def summarize(rows, day):
     for r in week:
         if r.get("emotion"):
             out["emotions"][r["emotion"]] = out["emotions"].get(r["emotion"], 0) + 1
+        key = matrix(r.get("followed"), r.get("result"))[0]
+        if key:
+            out["matrix"][key] = out["matrix"].get(key, 0) + 1
     return out
 
 
@@ -591,6 +635,15 @@ def describe_week(s):
             lines.append("  Reached       %s %d of %d" % (name, e[k]["yes"], e[k]["of"]))
     if s["emotions"]:
         lines.append("  Emotions      %s" % ", ".join("%s %d" % kv for kv in sorted(s["emotions"].items())))
+    mx = s.get("matrix") or {}
+    if mx:
+        order = ("good+profit", "good+loss", "good+be", "bad+loss", "bad+profit", "bad+be")
+        lines.append("  Process       %s (Werlein's 2x2: process against outcome)" % ", ".join(
+            "%s %d" % (k.replace("+", " + "), mx[k]) for k in order if mx.get(k)))
+        if mx.get("bad+profit"):
+            lines.append("  %d profit%s from a broken plan: the most dangerous trap (Werlein). They build false "
+                         "conviction; log them as rule breaks, not as wins." % (
+                             mx["bad+profit"], "" if mx["bad+profit"] == 1 else "s"))
     n = s["losing_weeks"]
     if n >= 2:
         lines.append("  %d losing weeks in a row: that IS a losing streak (TJR D41). Never abandon a proven model; "
@@ -635,6 +688,12 @@ def cmd_log(a):
              ("7 improve", row["improve"] or "-  (audit a win as strictly as a loss)")]
     for k, v in seven:
         print("  %-14s %s" % (k, v))
+    quad = matrix(row["followed"], row["result"])[1]
+    if quad:
+        print("  Werlein's 2x2  " + quad)
+    if row["result"] == "win":
+        for line in win_audit(row, plan):
+            print("  " + line)
     ep4 = []
     if row["fill_time"]:
         ep4.append("filled %s" % E.et_clock(row["fill_time"], day))

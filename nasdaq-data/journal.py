@@ -36,7 +36,8 @@ max_loss_per_trade_usd but never more than the guide allows for its model (ICT 1
 TJR 3%, Werlein 2%, Powell 1%; a model's first 30 real trades less: ICT 0.5%, TJR 1%, Werlein 0.5%,
 Powell 0.5%), and a day risks at most 3% of the budget (TJR D13) and your max_daily_loss_usd.
 The edge gate: a model's tickets stay PAPER until its own record has 30 filled trades over 10
-sessions and its average R after costs is positive by more than one standard error.
+sessions and its average R after costs is positive by more than one standard error; ICT's also needs 6
+profitable paper months in a row (Ep13) and TJR's 3 in a row averaging over +10R a month (D27).
 Not financial advice.
 """
 
@@ -112,7 +113,8 @@ def row(s, res=None, ticketed=False, study=False, size=None):
         out["size"] = size
     if res:
         out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "tp2_hit", "mae_r", "wait_min",
-                                                        "held_min", "reason", "fill_hm", "exit_hm", "exit", "breakaway"))
+                                                        "held_min", "reason", "fill_hm", "exit_hm", "exit", "breakaway",
+                                                        "hindsight_r"))
     return out
 
 
@@ -214,13 +216,66 @@ def per_trade(cfg, model, real, doc):
                                       "; a model's first %d real trades" % LEARN_TRADES if first else "")
 
 
+BIG_WIN_X = 2.0     # ICT Ep11: a big win is at least twice the model's own minimum reward-to-risk
+WEEK_GOAL_R = 5.0   # ICT Ep13: 20% a month at 1% a trade is about +5R a week, the weekly objective
+
+
+def edge_rest(doc, day, min_rr=None, big_x=BIG_WIN_X, goal=WEEK_GOAL_R, cal=None):
+    """ICT's "don't push your edge, you'll dull it": once this week's real-money tickets reach the weekly objective
+    (goal R, Ep13) the rest of the week is paper; after a big real-money win in the last session (big_x times the
+    model's minimum reward-to-risk, Ep11) this morning is paper. min_rr: {model: R} (models.DEFAULTS'). 0 turns a
+    rule off. -> (reason, "week" | "am") or (None, None)"""
+    real = [s for s in tickets(doc, before=day.isoformat(), side="long") if s.get("real") and
+            s["result"]["status"] in FILLED and s["result"].get("R") is not None]
+    mon = (day - datetime.timedelta(days=day.weekday())).isoformat()
+    week = sum(s["result"]["R"] for s in real if s["date"] >= mon)
+    if goal and week >= goal:
+        return ("this week's real-money tickets made %+.1fR, past the weekly objective (%+gR: ICT Ep13's 20%% a month "
+                "at 1%% a trade): the rest of the week is paper (Ep13: once the week's objective is hit, demo)" % (
+                    week, goal)), "week"
+    prev = U.prev_trading_day(day, cal).isoformat()
+    for s in real:
+        need = big_x * float((min_rr or {}).get(s["model"], 2.0))
+        if big_x and s["date"] == prev and s["result"]["R"] >= need:
+            return ("a big real-money win last session (%s %+.1fR, %g times the model's minimum): this morning is paper "
+                    "(ICT Ep11: don't push your edge, you'll dull it; the demo satisfies the urge to click)" % (
+                        s["symbol"], s["result"]["R"], big_x)), "am"
+    return None, None
+
+
+MECHANICAL = ("powell10", "10 AM open")    # Powell's mechanical entry: the limit on the 10:00 open's retest
+
+
+def mechanism_ok(doc, day, weeks=2):
+    """Powell (October 2026): keep the strategy, adapt the entry mechanism. His mechanical 10 AM open limit went
+    through variance after September 2026; trust it again only after 1-2 weeks in a row of clean setups. Here: each
+    of the last `weeks` (2) whole weeks before `day` played out at least one of them (taken or not) and they made
+    money. Until then its tickets are paper (his 5-minute rejection blocks are not affected). -> (ok, why)"""
+    model, variant = MECHANICAL
+    rows = [s for s in record(doc, model) if s.get("variant") == variant]
+    mon = day - datetime.timedelta(days=day.weekday())
+    got = []
+    for w in range(1, weeks + 1):
+        a, b = (mon - datetime.timedelta(days=7 * w)).isoformat(), (mon - datetime.timedelta(days=7 * (w - 1))).isoformat()
+        rs = [s["result"]["R"] for s in rows if a <= s["date"] < b]
+        got.append((a, len(rs), sum(rs)))
+    ok = all(n and r > 0 for _, n, r in got)
+    why = "Powell's mechanical 10 AM open limit %s (October 2026: %d clean weeks in a row before trusting a " \
+          "mechanical entry again; %s)" % ("trusted" if ok else "stays paper", weeks, "; ".join(
+              "the week of %s: %s" % (a, ("%d played, %+.1fR" % (n, r)) if n else "none played") for a, n, r in got))
+    return ok, why
+
+
 def real_money(cfg, doc, model, day):
     """Whether a ticket of `model` is real money on `day`, the way day.py decides it: "paper": false, the model's
     own paper record proven (the edge gate; "require_paper_edge": false skips it), and not sent back to paper
-    (TJR D27). day.py also keeps the PM on paper when the AM won (Caleb, ICT Ep39)."""
+    (TJR D27), and not resting after the week's objective (ICT Ep13). day.py also keeps the PM on paper when the AM
+    won (Caleb, ICT Ep5, Ep39) and the AM after a big win (ICT Ep11: edge_rest)."""
     if cfg.get("paper", True):
         return False
-    if cfg.get("require_paper_edge", True) and not gate(doc, model)["open"]:
+    if cfg.get("require_paper_edge", True) and not gate(doc, model, day)["open"]:
+        return False
+    if edge_rest(doc, day, goal=float(cfg.get("weekly_goal_r", WEEK_GOAL_R) or 0))[1] == "week":
         return False
     return not back_to_paper(doc, day)
 
@@ -353,21 +408,72 @@ def record(doc, model, include_study=True, side="long"):
     return out
 
 
-def gate(doc, model):
-    """Paper until 30 filled trades over 10 sessions with mean R - 1 standard error > 0. The long trades only:
-    the paper shorts are never placed, so they neither open nor shut it (they have a record of their own)."""
+# the educators' own proof before real money, on top of the edge: (months in a row, R a month on average, why)
+MONTH_GATE = {"ict2022": (6, 0.0, "ICT Ep13: 6 profitable paper months in a row before real money"),
+              "tjr": (3, 10.0, "TJR D27: 3 profitable paper months in a row averaging over +10R a month (10% a "
+                               "month at 1% a trade, 1 trade a day)")}
+
+
+def month_rule(doc, model, day=None):
+    """ICT Ep13 and TJR D27: real money only after profitable paper months in a row, counted back from the last
+    whole month before `day` (the journal's last day when None); a month with no filled trade is not a profitable
+    one. -> None for a model with no such rule, else {"need", "streak", "avg", "ok", "why"}"""
+    rule = MONTH_GATE.get(model)
+    if not rule:
+        return None
+    need, avg, src = rule
+    tot, cnt = collections.defaultdict(float), collections.Counter()
+    for s in record(doc, model):
+        tot[s["date"][:7]] += s["result"]["R"]
+        cnt[s["date"][:7]] += 1
+    if day is None:
+        dates = [s["date"] for s in doc.get("setups") or []]
+        day = datetime.date.fromisoformat(max(dates)) if dates else datetime.date.today()
+    y, m = day.year, day.month
+    got = []
+    while len(got) < need:
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+        key = "%04d-%02d" % (y, m)
+        if not cnt[key] or tot[key] <= 0:
+            break
+        got.append(tot[key])
+    mean = sum(got) / len(got) if got else 0.0
+    ok = len(got) >= need and mean > avg
+    if ok:
+        why = "%s: done (%+.1fR a month)" % (src, mean)
+    elif len(got) >= need:
+        why = "%s: %+.1fR a month on average, not over %+gR" % (src, mean, avg)
+    else:
+        why = "%s: %d of %d so far" % (src, len(got), need)
+    return {"need": need, "streak": len(got), "avg": round(mean, 2), "ok": ok, "why": why}
+
+
+def gate(doc, model, day=None):
+    """Paper until 30 filled trades over 10 sessions with mean R - 1 standard error > 0 ("edge"), and for ICT and
+    TJR their own months of paper profit (month_rule). The long trades only: the paper shorts are never placed, so
+    they neither open nor shut it (they have a record of their own)."""
     rs = record(doc, model)
     days = len(set(s["date"] for s in rs))
     n = len(rs)
     mean = statistics.mean([s["result"]["R"] for s in rs]) if rs else None
     se = (statistics.stdev([s["result"]["R"] for s in rs]) / math.sqrt(n)) if n >= 2 else None
     if n < MIN_TRADES or days < MIN_DAYS:
+        ok = False
         why = "%d filled trades over %d sessions (needs %d over %d)" % (n, days, MIN_TRADES, MIN_DAYS)
-        return {"model": model, "open": False, "n": n, "days": days, "mean": mean, "se": se, "why": why}
-    ok = mean - se > 0
-    why = "average %+.3fR, standard error %.3fR over %d trades: %s" % (
-        mean, se, n, "an edge after costs" if ok else "no edge yet after costs")
-    return {"model": model, "open": ok, "n": n, "days": days, "mean": mean, "se": se, "why": why}
+    else:
+        ok = mean - se > 0
+        why = "average %+.3fR, standard error %.3fR over %d trades: %s" % (
+            mean, se, n, "an edge after costs" if ok else "no edge yet after costs")
+    mr = month_rule(doc, model, day)
+    out = {"model": model, "open": ok, "edge": ok, "n": n, "days": days, "mean": mean, "se": se, "why": why,
+           "months": mr}
+    if mr and not mr["ok"]:
+        out["open"] = False
+        out["why"] = why + "; " + mr["why"]
+    if out["open"] and model == "tjr":
+        out["why"] += ("; TJR D27's next stage: 3 months on a small live account (his $100 at 1%%: $1 a trade); the "
+                       "tool's first %d real TJR tickets risk 1%% of your budget" % LEARN_TRADES)
+    return out
 
 
 def shorts_text(doc, model=None):
@@ -499,7 +605,7 @@ def pace(n, sessions, need=MIN_TRADES):
 
 def ict_measures(rows):
     """ICT Ep4's journal: structure shift to fill, entry clock time, duration, drawdown before the
-    expansion, internal and external liquidity exits."""
+    expansion, the range available in hindsight, internal and external liquidity exits."""
     f = [s for s in rows if (s.get("result") or {}).get("status") in FILLED]
     if not f:
         return []
@@ -513,6 +619,11 @@ def ict_measures(rows):
         out.append("entry to exit: median %d minutes" % statistics.median(h))
     if m:
         out.append("most it went against you before paying: median %.2fR" % statistics.median(m))
+    hs = [s["result"]["hindsight_r"] for s in f if s["result"].get("hindsight_r") is not None]
+    if hs:
+        out.append("the range in hindsight (fill to flat by, Ep4): median %.2fR, against %.2fR taken" % (
+            statistics.median(hs), statistics.median([s["result"]["R"] for s in f if s["result"].get("hindsight_r")
+                                                      is not None])))
     out.append("reached TP1 (internal liquidity) %d of %d; the target (external) %d of %d" % (
         sum(1 for s in f if s["result"].get("tp1_hit")), len(f),
         sum(1 for s in f if s["result"]["status"] == "win"), len(f)))

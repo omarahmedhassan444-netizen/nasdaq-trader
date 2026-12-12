@@ -78,7 +78,7 @@ def parse_now(text):
 
 def load(sym, interval, offline=None):
     """-> {"fine": bars at the step, "five": 5m bars (the RVOL), "daily", "ext", "index": {QQQ, SPY at the step},
-    "step", "source"}"""
+    "monthly" (the all-time high, bias.all_time; [] when unknown), "step", "source"}"""
     step = 1 if interval == "1m" else 5
     if offline:
         if not os.path.isdir(offline):
@@ -98,9 +98,10 @@ def load(sym, interval, offline=None):
                 ib = S.read_bars(pi)[0]
                 if len(ib) > 1 and ib[1]["t"] - ib[0]["t"] == 60 * step:
                     index[s] = ib
+        pm = S.find_file(offline, "1mo", sym)
         return {"fine": fine, "five": five, "daily": S.read_bars(pd)[0] if pd else [],
                 "ext": S.read_bars(px)[0] if px else None, "index": index, "step": step,
-                "source": "saved files (%s)" % offline}
+                "monthly": S.read_bars(pm)[0] if pm else [], "source": "saved files (%s)" % offline}
     r = E.chart_many([sym] + [s for s in S.INDEXES if s != sym], interval, E.MAX_BARS)
     if sym not in r["ok"]:
         raise TMError("%s: %s" % (sym, r["errors"].get(sym) or "no bars from TradingView"))
@@ -112,8 +113,12 @@ def load(sym, interval, offline=None):
         ext = E.chart_one(sym, "5m", E.MAX_BARS, extended_hours=True)["bars"]
     except E.USDataError:
         ext = None
+    try:
+        monthly = E.chart_one(sym, "1mo", 600)["bars"]
+    except E.USDataError:
+        monthly = []
     return {"fine": fine, "five": five, "daily": daily, "ext": ext, "index": index, "step": step,
-            "source": "TradingView"}
+            "monthly": monthly, "source": "TradingView"}
 
 
 def sessions(bars, now):
@@ -176,9 +181,10 @@ def replay(sym, h, cfg, models, days, now):
         if corr is not None:
             mkt["index_corr_10"] = corr
         rvol, playing, why_not_play = in_play(sym, h, d, cfg)
+        ath, atl = B.all_time(h.get("monthly"), h["daily"], d) if h.get("monthly") else (None, None)
         c = M.context(sym, d, bars, dd, step, ext=h["ext"], index=idx, index_sym=S.index_of(sym), news=vm, mkt=mkt,
                       catalyst=("opening-range RVOL %.1fx" % rvol) if rvol else None, bias_=b,
-                      day_map=B.day_map(dd, d, h["ext"], o930, h.get("five") or h["fine"]))
+                      day_map=S.with_ath(B.day_map(dd, d, h["ext"], o930, h.get("five") or h["fine"]), ath))
         fl = M.flat_index(c, st)
         setups = []
         for s in M.scan(c, st, models):
@@ -192,8 +198,8 @@ def replay(sym, h, cfg, models, days, now):
             md = M.mirror_bars(M.trim_for(dd, pv), pv)
             bs = B.bias(md, pv - o930, whipsaw=fomc)
             hist = h.get("five") or h["fine"]
-            ms = B.day_map(md, d, M.mirror_bars(M.trim_for(h["ext"], pv), pv) if h["ext"] else None, pv - o930,
-                           M.mirror_bars(M.trim_for(hist, pv), pv))
+            ms = S.with_ath(B.day_map(md, d, M.mirror_bars(M.trim_for(h["ext"], pv), pv) if h["ext"] else None,
+                                      pv - o930, M.mirror_bars(M.trim_for(hist, pv), pv)), pv - atl if atl else None)
             gs = B.preopen_grade(bs, ms)
             cs = M.context_short(sym, d, bars, dd, step, pv, index=idx, index_sym=S.index_of(sym), news=vm, mkt=mkt,
                                  catalyst=c.get("catalyst"), bias_=bs, day_map=ms)

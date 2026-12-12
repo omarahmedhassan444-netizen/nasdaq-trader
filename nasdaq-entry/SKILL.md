@@ -36,7 +36,8 @@ python3 "${CLAUDE_SKILL_DIR}/entry.py" watchlist                  # every stock 
 
 Other flags: `--interval 1m|5m` (1m), `--no-market` (skip the index and
 futures context), `--json`, `--offline PATH` (a saved folder with 5m/, 1d/,
-1m/, ext/ and index/), `--now "2026-12-07 09:54"` (New York) or
+1m/, ext/ and index/; 1mo/ adds the all-time high, which a live reading
+takes from TradingView's monthly candles), `--now "2026-12-07 09:54"` (New York) or
 `--now "2026-12-07 16:54 Cairo"` to replay a day.
 
 ## The four models (nasdaq-data/models.py, the code day.py runs)

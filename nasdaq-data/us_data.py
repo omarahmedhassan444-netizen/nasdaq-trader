@@ -70,7 +70,8 @@ MAX_BARS = 5000          # TradingView's limit per request
 BATCH = 25               # tickers per connection
 
 INTERVALS = {"1m": ("1", 60), "5m": ("5", 300), "15m": ("15", 900), "30m": ("30", 1800),
-             "60m": ("60", 3600), "1d": ("1D", 86400), "1wk": ("1W", 604800)}
+             "60m": ("60", 3600), "1d": ("1D", 86400), "1wk": ("1W", 604800),
+             "1mo": ("1M", 2592000)}
 INTRADAY = ("1m", "5m", "15m", "30m", "60m")
 
 MARKET = "US"

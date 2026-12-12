@@ -507,6 +507,18 @@ def h4_conflict(m):
     return None
 
 
+def all_time(monthly, daily, day):
+    """The all-time high and low before `day`: the monthly candles of the months before day's month (TradingView
+    stamps each on its first session), then the daily candles of day's month before day. -> (high, low) or
+    (None, None)"""
+    m0 = day.replace(day=1)
+    bars = [b for b in monthly or [] if I.et(b).date() < m0] + \
+           [b for b in daily or [] if m0 <= I.et(b).date() < day]
+    if not bars:
+        return None, None
+    return max(b["h"] for b in bars), min(b["l"] for b in bars)
+
+
 def day_map(daily, day, ext=None, price=None, hist=None):
     """The day's liquidity pools and key levels for one stock (daily = bars BEFORE `day`; hist = 5-minute
     bars of the sessions before it, for the 1H and 4H charts: htf()).
@@ -515,6 +527,9 @@ def day_map(daily, day, ext=None, price=None, hist=None):
     if daily:
         y = daily[-1]
         lv.update({"PDH": y["h"], "PDL": y["l"], "PDC": y["c"]})
+        for k in (2, 3):                    # ICT Ep18: each of the prior 3 days' highs and lows, attacked all day
+            if len(daily) >= k:
+                lv.update({"D%dH" % k: daily[-k]["h"], "D%dL" % k: daily[-k]["l"]})
         wk = I.weekly(daily)
         if wk and I.et(wk[-1]).date() >= day - datetime.timedelta(days=day.weekday()):
             wk = wk[:-1]                                    # this week is still forming

@@ -54,7 +54,8 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      a clean chart) becomes a ticket when your caps allow it: trades_per_day filled trades (1: TJR
      D21, D29), max_trades_per_day tickets, max_trades_per_week filled trades (3: Powell trades
      about 3 a week; ICT's model 1 a week while it is learning, Ep1), one at a time, two losses end
-     the day, 3 minutes after a trade (Werlein), the PM is paper when the AM won (ICT Ep39). The best
+     the day, 3 minutes after a trade (Werlein), the PM is paper when the AM won (ICT Ep5, Ep39), the AM
+     after a big real win and the rest of a week that made its objective are paper (ICT Ep11, Ep13). The best
      grade goes first. The ticket is a BUY LIMIT bracket (a paper short: a SELL SHORT LIMIT, sized
      here at the same risk; "shorts": "off" leaves them out) you place 5 minutes later (the heads-up),
      unless the price came back to it in those 5 minutes (then it is skipped, never chased). Then it
@@ -723,13 +724,19 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         vm = dict(v, am=True, pm=True) if study else v      # a study day: the models see a normal day
         J = JR.load(a.models_journal)
         lad = JR.ladder(J, day)            # trade by trade: today's own results join it below (ICT Ep41)
-        gates = dict((m, JR.gate(J, m)) for m in models)
+        gates = dict((m, JR.gate(J, m, day)) for m in models)
         paper_cfg = cfg.get("paper", True)
         need_edge = cfg.get("require_paper_edge", True)
         btp = JR.back_to_paper(J, day) if not paper_cfg else None
+        # ICT Ep11 and Ep13: don't push your edge (the AM after a big win, the week after its objective)
+        rest, rest_kind = JR.edge_rest(J, day, st["min_rr"], float(cfg.get("big_win_x", JR.BIG_WIN_X) or 0),
+                                       float(cfg.get("weekly_goal_r", JR.WEEK_GOAL_R) or 0)) \
+            if not paper_cfg else (None, None)
+
+        mech_ok, mech_why = JR.mechanism_ok(J, day)       # Powell, October 2026: the mechanical 10 AM limit
 
         def real_of(m):
-            return (not paper_cfg) and (gates[m]["open"] or not need_edge) and not btp
+            return (not paper_cfg) and (gates[m]["open"] or not need_edge) and not btp and rest_kind != "week"
 
         real_any = any(real_of(m) for m in models) and not study
         week_cap = int(cfg.get("max_trades_per_week", 3) or 0)
@@ -755,6 +762,10 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             say("Edge gate %s: %s." % (M.NAMES[m], ("open" if g["open"] else "shut, PAPER") + ": " + g["why"]))
         if btp:
             say("BACK TO PAPER: %s." % btp)
+        if rest:
+            say("DON'T PUSH YOUR EDGE: %s." % rest)
+        if real_of(JR.MECHANICAL[0]) and JR.MECHANICAL[0] in models and not mech_ok:
+            say("%s." % mech_why)
         say("This week: %d filled ticket%s before today%s." % (
             week_before, "" if week_before == 1 else "s", (" of %d (max_trades_per_week; Powell trades about 3 a "
                                                           "week)" % week_cap) if week_cap else ""))
@@ -883,13 +894,16 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         watch = [c["symbol"] for c in wl]
         info = {}
         ext = S.extended(watch, None if live else a.offline)
+        xt = S.extremes(watch, day, daily, None if live else a.offline)   # the all-time high and low
         for c in wl:
             sym = c["symbol"]
-            info[sym] = P.in_play_info(c, daily.get(sym), day, ext.get(sym), gaps.get(sym), hist=intraday.get(sym))
+            hi_lo = xt.get(sym) or (None, None)
+            info[sym] = P.in_play_info(c, daily.get(sym), day, ext.get(sym), gaps.get(sym), hist=intraday.get(sym),
+                                       ath=hi_lo[0])
             info[sym]["index_sym"] = S.index_of(sym)
             if st.get("shorts", "paper") != "off":         # the paper short: the models on the stock's mirror
                 info[sym]["short"] = P.in_play_info_short(c, daily.get(sym), day, ext.get(sym), gaps.get(sym),
-                                                          hist=intraday.get(sym))
+                                                          hist=intraday.get(sym), atl=hi_lo[1])
         focus_n = int(st.get("focus") or 0)
         focus_list = P.focus(watch, info, focus_n)
         focus = set(focus_list)
@@ -1201,7 +1215,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 s = dict(s, live_i=live_i, notes=list(s.get("notes") or []))
                 s["live_hm"] = (open_et + datetime.timedelta(minutes=step * live_i)).strftime("%H:%M")
                 pm = s["confirm_hm"] >= "12:00"
-                real = real_long and not (pm and am_won)
+                real = real_long and not (pm and am_won) and not (rest_kind == "am" and not pm) and not (
+                    (m, s.get("variant")) == JR.MECHANICAL and not mech_ok)
                 s["real"] = bool(real)
                 seen[kk] = s
                 tr = JR.ticket_risk(cfg, m, J, v, day, s["size"], s.get("notes"), dc["rs"], real)

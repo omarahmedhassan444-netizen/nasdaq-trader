@@ -148,7 +148,7 @@ def stop_now(plan, events):
     stop = float(plan["stop"])
     for e in events:
         if e["kind"] in ("lunch", "tp1", "tp2", "lad50", "lad75", "be-corr", "be-move", "trail", "trail-ob",
-                         "smt") and e.get("stop") is not None:
+                         "smt", "smt-trim") and e.get("stop") is not None:
             stop = max(stop, float(e["stop"]))
     return stop
 

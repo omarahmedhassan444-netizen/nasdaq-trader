@@ -225,7 +225,9 @@ class Journal(unittest.TestCase):
                      "confirm_hm": "10:%02d" % k, "result": {"status": "win" if k % 3 else "loss",
                                                              "R": 1.5 if k % 3 else -1.0}} for k in range(30)]
         g = JR.gate({"setups": rows(10)}, "tjr")
-        self.assertTrue(g["open"], g["why"])
+        self.assertTrue(g["edge"], g["why"])
+        self.assertFalse(g["open"])                     # TJR D27: 3 profitable paper months in a row first
+        self.assertIn("TJR D27: 3 profitable paper months in a row averaging over +10R a month", g["why"])
         self.assertEqual((g["n"], g["days"]), (30, 10))
         g = JR.gate({"setups": rows(9)}, "tjr")
         self.assertFalse(g["open"])

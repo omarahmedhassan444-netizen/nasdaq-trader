@@ -94,13 +94,15 @@ DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12
             "fee_pct": 0.003, "slippage_pct": 0.05, "max_cost_r": 0.25, "commission_per_share": 0.0,
             "commission_per_order": 0.0,
             "min_grade": "", "focus": 1, "ladder_models": ["ict2022"], "lunch_partial_models": ["ict2022"],
-            "ob_trail_models": ["ict2022"], "shorts": "paper", "dxy_filter": "strict", "no_wick_rule": True,
-            "seek_destroy": "skip", "fast_market_atr": 1.0,
+            "ob_trail_models": ["ict2022"], "numbers_blind_models": ["ict2022"], "shorts": "paper", "dxy_filter": "strict", "no_wick_rule": True,
+            "seek_destroy": "skip", "fast_market_atr": 1.0, "powell_1m_entries": False,
+            "werlein_smt_tf": 5, "fvg_exit_models": ["werlein"],
             "violent_wick_x": 3.0, "post_news_min": 30, "tjr_counter_size": 0.1, "news_fraction": "confluence",
             "grade_extras": {"A+": 3, "A": 2, "B": 1},
             "min_rr": {"ict2022": 2.0, "tjr": 1.5, "werlein": 2.0, "powell10": 4.0},
-            "tp1_min_r": {"ict2022": 0.8, "tjr": 1.0, "werlein": 2.0, "powell10": 1.0}}
-DICTS = ("min_rr", "tp1_min_r", "grade_extras")
+            "tp1_min_r": {"ict2022": 0.8, "tjr": 1.0, "werlein": 2.0, "powell10": 1.0},
+            "last_entry": {"ict2022": "10:45"}}
+DICTS = ("min_rr", "tp1_min_r", "grade_extras", "last_entry")
 
 
 COST_KEYS = ("fee_pct", "slippage_pct", "commission_per_share", "commission_per_order")
@@ -120,6 +122,8 @@ def settings(cfg=None):
     s["ladder_models"] = list(DEFAULTS["ladder_models"])
     s["lunch_partial_models"] = list(DEFAULTS["lunch_partial_models"])
     s["ob_trail_models"] = list(DEFAULTS["ob_trail_models"])
+    s["numbers_blind_models"] = list(DEFAULTS["numbers_blind_models"])
+    s["fvg_exit_models"] = list(DEFAULTS["fvg_exit_models"])
     for k, v in ((cfg or {}).get("models_settings") or {}).items():
         if k in DICTS and isinstance(v, dict):
             s[k].update(v)
@@ -280,9 +284,23 @@ def violent_check(c, ci, st):
 # ---------------------------------------------------------------- the day's pools
 
 MAP_BELOW = (("PDL", "yesterday's low"), ("PML", "the pre-market low"), ("PWL", "last week's low"),
-             ("3DL", "the 3-day low"))
+             ("3DL", "the 3-day low"), ("D2L", "the low 2 sessions back (ICT Ep18)"),
+             ("D3L", "the low 3 sessions back (ICT Ep18)"))
 MAP_ABOVE = (("PDH", "yesterday's high"), ("PMH", "the pre-market high"), ("PWH", "last week's high"),
-             ("3DH", "the 3-day high"))
+             ("3DH", "the 3-day high"), ("D2H", "the high 2 sessions back (ICT Ep18)"),
+             ("D3H", "the high 3 sessions back (ICT Ep18)"),
+             ("ATH", "the all-time high (the last buy stops to the left; Powell: a target)"))
+PRIOR_DAYS = ("D2L", "D3L", "D2H", "D3H")
+
+
+def map_levels(lv, names):
+    """The day map's levels of MAP_BELOW or MAP_ABOVE that are there: (price, name). ICT Ep18's prior days count
+    once: one that is yesterday's level or the 3-day extreme already is left out."""
+    out = []
+    for k, n in names:
+        if k in lv and not (k in PRIOR_DAYS and any(p == lv[k] for p, _ in out)):
+            out.append((lv[k], n))
+    return out
 
 
 def news_0830(c):
@@ -300,7 +318,7 @@ def static_below(c):
     """Sell-side liquidity from the day map, every one a higher-time-frame level: (price, name). The 1H and
     4H swing lows and equal lows count too (ICT Ep2: the 1H/15m pools; Werlein: the W/D/4H/1H/15m liquidity)."""
     lv = c["map"]["levels"]
-    out = [(lv[k], n) for k, n in MAP_BELOW if k in lv]
+    out = map_levels(lv, MAP_BELOW)
     for p, name in c["map"]["draws"]["below"][:3]:
         out.append((p, name))
     for tf, fr in htf_frames(c):
@@ -316,7 +334,8 @@ def static_above(c, surgical=False):
     equal highs and bearish FVGs included. surgical=True (ICT Ep7, a mid-range day): only the nearby session
     pools (yesterday's and the pre-market high, the 08:30 data high, the 1H chart's), not the multi-day draws."""
     lv = c["map"]["levels"]
-    out = [(lv[k], n) for k, n in MAP_ABOVE if k in lv and (not surgical or k in ("PDH", "PMH"))]
+    out = [(p, n) for p, n in map_levels(lv, MAP_ABOVE)
+           if not surgical or n in ("yesterday's high", "the pre-market high")]
     for tf, fr in htf_frames(c):
         if surgical and tf != "1H":
             continue
@@ -564,6 +583,26 @@ def manipulation(c, extreme, i):
     if o10 is not None and i >= i10 and extreme < o10:
         out.append("the %s open" % cl(c, "10:00"))
     return out
+
+
+def opening_range(c, low, i):
+    """ICT Ep10's opening range on a bullish day: the distance from the open down to the Judas swing low, added
+    above the open. Every valid entry forms inside it; once price leaves it without you, chasing is forbidden. The
+    Judas swing low is the session's lowest price so far (the raid's own low when it is the lowest; a later raid
+    of a higher low keeps the earlier Judas low). The open: the 08:30 open when the low came under it (ICT Ep11:
+    the 08:30 open frames the morning session), else the midnight open (a stock's 04:00 pre-market open; the 09:30
+    open when neither is known), else from 10:00 the 10:00 open.
+    -> (top, open, name, judas low), or None when the low came under none of them"""
+    lv = c["map"]["levels"]
+    judas = min([low] + [b["l"] for b in c["bars"][:i + 1]])
+    o10, i10 = open_10(c)
+    opens = [(lv.get("O0830"), "the %s open" % cl(c, "08:30"))] + \
+        [x for x in po3_anchors(c) if x[0] != lv.get("O0830")] + \
+        ([(o10, "the %s open" % cl(c, "10:00"))] if o10 is not None and i >= i10 else [])
+    for p, name in opens:
+        if p and judas < p:
+            return round(p + (p - judas), 4), p, name, judas
+    return None
 
 
 def no_manipulation(c):
@@ -848,6 +887,31 @@ def bias_check(c, st, model=None):
     return False, 0.0, "no daily bias (neutral): no trade (ICT Ep40; Werlein: I don't know = risk-off)"
 
 
+def exhaustion(c, ci, n=3):
+    """ICT Ep26: price went under yesterday's low n (3) separate times today and no 5-minute candle closed under it
+    (no downward follow-through): sell-side is exhausted, and a counter-trend long toward intraday buy-side liquidity
+    is justified even against a bearish daily (once retail sells every bearish FVG, institutions run through them).
+    A push is a run of 5-minute candles trading under the low; one closing under it ends the pattern. -> text or None"""
+    pdl = (c.get("map") or {}).get("levels", {}).get("PDL")
+    if pdl is None:
+        return None
+    b5, _ = bars5(c, ci)
+    pushes, under = 0, False
+    for b in b5:
+        if b["l"] < pdl:
+            if b["c"] < pdl:
+                return None                              # a close under it: the sell-side followed through
+            if not under:
+                pushes += 1
+            under = True
+        else:
+            under = False
+    if pushes < n:
+        return None
+    return ("%d pushes under yesterday's low %.2f today and no 5-minute close under it: the sell-side is exhausted "
+            "(ICT Ep26)" % (pushes, pdl))
+
+
 def chop_check(c, ci, st):
     """ICT Ep19's Rattlesnake Rule on the last 30 minutes; Powell: 15-minute FVGs disrespected and regained
     today = close the laptop."""
@@ -887,6 +951,53 @@ def smt_with_index(c, i0, i1, i2, use="wick", side="low"):
     r["stronger"] = {"a": "stock", "b": "index"}.get(r["stronger"])
     r["stock_took"], r["index_took"] = r["a_took"], r["b_took"]
     return r
+
+
+def tf_smt(c, li, upto, minutes):
+    """Werlein: SMT read on the 5- or 15-minute chart (1-minute SMTs fake traders out). The stock's and the index's
+    bars through `upto` are cut into `minutes` candles; the candle holding the stock's low at bar li (and the next
+    one, as far as it is known) is tested against the three candles before it. -> "wicks", "bodies" (a hidden SMT)
+    or None (no split on that chart, the stock stronger)."""
+    idx = (c.get("index") or {}).get(c.get("index_sym"))
+    if not idx or minutes <= c["step"]:
+        return None
+    a, b = I.align(c["bars"][:upto + 1], idx)
+    if not a:
+        return None
+    ta, tb = I.aggregate(a, minutes), I.aggregate(b, minutes)
+    t_li = c["bars"][li]["t"]
+    q = max([j for j, x in enumerate(ta) if x["t"] <= t_li] or [-1])
+    if q < 3 or len(ta) != len(tb):
+        return None
+    end = min(q + 1, len(ta) - 1)
+    for use in ("wick", "body"):
+        r = I.smt(ta, tb, q - 3, q - 1, end, "low", use)
+        if r["diverged"] and r["stronger"] == "a":
+            return "wicks" if use == "wick" else "bodies"
+    return None
+
+
+def crt_daily(c, upto):
+    """Werlein's Candle Range Theory on the daily chart: candle 1, then candle 2 (yesterday) swept candle 1's low and
+    closed back inside its range; today is candle 3+, the distribution to candle 1's 50% and then its high. Today may
+    dip into candle 2's wick (its 50%, the CE, is a PD array of its own) but not under its low. -> {"high", "mid",
+    "ce", "color", "text"} or None"""
+    d = c.get("daily") or []
+    if len(d) < 2:
+        return None
+    c1, c2 = d[-2], d[-1]
+    if not (c2["l"] < c1["l"] and c1["l"] < c2["c"] < c1["h"]):
+        return None
+    if min(b["l"] for b in c["bars"][:upto + 1]) < c2["l"]:
+        return None                                       # today went under the sweep: the range failed
+    mid = (c1["h"] + c1["l"]) / 2.0
+    ce = (c2["l"] + I.body_bot(c2)) / 2.0
+    flip = I.up(c2) and not I.up(c1)
+    return {"high": c1["h"], "mid": mid, "ce": ce, "color": flip,
+            "text": "a daily Candle Range Theory: yesterday swept the low %.2f of the day before and closed back inside "
+                    "its range%s; today draws to its 50%% %.2f, then its high %.2f (Werlein; yesterday's wick CE %.2f)"
+                    % (c1["l"], " with the color flipped (the higher-probability one)" if flip else "", mid, c1["h"],
+                       ce)}
 
 
 def smt_extra(c, r_i, upto):
@@ -942,6 +1053,10 @@ RULES = [
     ("pre7", "a big run before 07:00 New York (ICT Ep35)", r"before 07:00 New York"),
     ("rb_sweep", "a rejection block that swept nothing (Powell)", r"rejection block swept no liquidity"),
     ("bias_flip", "the bias flipped (ICT Ep38)", r"bias flipped"),
+    ("last_entry", "after ICT's last entry time (Ep17)", r"'s last entry at"),
+    ("opening_range", "above ICT's opening range: chasing (Ep10)", r"ICT's opening range"),
+    ("smt_tf", "an SMT on the 1-minute chart only (Werlein)", r"SMTs fake traders out"),
+    ("ath", "a draw past the all-time extreme, nothing to the left (Werlein)", r"no left-side reference"),
 ]
 _RULES_RE = [(k, lab, re.compile(pat, re.I)) for k, lab, pat in RULES]
 RULE_LABEL = dict((k, lab) for k, lab, _ in RULES)
@@ -969,7 +1084,8 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     lead = max(1, int(round(float(st["lead_min"]) / step)))
     ex = expire_index(c, model, ci, st)
     seen, xs = set(), []
-    for x in list(extras) + news_extra(c, ci, st):
+    blind = model in (st.get("numbers_blind_models") or ())      # ICT Ep17: the release's time, never its numbers
+    for x in list(extras) + ([] if blind else news_extra(c, ci, st)):
         if x and x[0] not in seen:
             seen.add(x[0])
             xs.append(x)
@@ -994,6 +1110,7 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
         s["rr" if k == "target" else "rr_" + k] = round((p - entry) / risk, 2) if p else None
     s.update(extra or {})
     pre_why = s.pop("pre_why", None)
+    more_why = [w for w in s.pop("more_why", None) or [] if w]
     s["drivers"] = [d for d in s.get("drivers") or [] if d]
     s["live_hm"] = start_hm(c, s["live_i"]) if s["live_i"] < len(c["bars"]) else \
         (I.et(c["bars"][-1]) + datetime.timedelta(minutes=step * (s["live_i"] - len(c["bars"]) + 1))).strftime("%H:%M")
@@ -1018,7 +1135,14 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     if c["day"].month == 5:
         s["context"].append(fact(c, "May: a bearish seasonal tendency for the index futures (ICT Ep21)%s; read it "
                                     "with the dollar" % (", with this short" if c.get("mirror") else "")))
+    if c["day"].month in (7, 8):
+        s["context"].append(fact(c, "%s: ICT finds the index hit-or-miss in July and August, cleaner the rest of the "
+                                    "year (Ep5); the messy-chart check skips the summer chop" % c["day"].strftime("%B")))
     fr = news_reading(c, ci)
+    if blind and fr["usd"] in ("good", "bad") and st.get("news_fraction", "confluence") != "off":
+        s["context"].append("the released numbers (%s): ICT ignores them, only the release's time matters to him "
+                            "(Ep17); TJR's fraction rule is not part of this model" % fr["short"])
+        fr = dict(fr, usd=None)
     if fr["usd"] == "good" and st.get("news_fraction", "confluence") != "off":
         s["context"].append(fact(c, "the released numbers were %s for USD (%s): TJR D19's fraction rule says stocks "
                                     "%s, against this %s; price action overrides the headline" % (
@@ -1030,7 +1154,8 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
         s["be_at_i"] = index_at(c, "10:00")
     # every rule, in order: the first one broken is the setup's reason (why_not); all the broken ones are kept
     # (fails) so the journal can tell what each rule alone stopped and what those trades would have done
-    before = [pre_why,
+    le = (st.get("last_entry") or {}).get(model)
+    before = [pre_why] + more_why + [
               ("%d confluences, under %d (Powell)" % (len(conf), int(st["min_confluences"])))
               if len(conf) < int(st["min_confluences"]) else None,
               ("reward-to-risk 1:%.1f under 1:%g" % (s["rr"], float(st["min_rr"].get(model, 2))))
@@ -1040,8 +1165,15 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
               if st.get("max_cost_r") and worst > float(st["max_cost_r"]) else None,
               confirm_ok(c, model, ci, st),
               ("no time: the limit would go live at %s, when its window or the last entry time has passed or a "
-               "news blackout has started" % cl(c, s["live_hm"])) if s["expire_i"] < s["live_i"] else None]
+               "news blackout has started" % cl(c, s["live_hm"])) if s["expire_i"] < s["live_i"] else None,
+              ("past %s's last entry at %s: the limit would go live at %s (ICT Ep17: on the index a new trade goes on "
+               "by 10:40-10:45; an unfilled limit is still cancelled by the window's end)" % (
+                  NAMES[model], cl(c, le), cl(c, s["live_hm"])))
+              if le and window_for(c, model, ci, st) == st["am_window"] and s["live_hm"] > le else None]
     ok, f, note = bias_check(c, st, model)
+    if not ok and s.get("exhaustion") and b.get("bias") == "bearish":
+        ok, f, note = True, 0.5, ("counter-trend: the daily bias is bearish, but %s: a long toward intraday buy-side "
+                                  "liquidity at half size (ICT Ep26; half size: Ep7)" % s["exhaustion"])
     if not ok and not any(before):
         pass                                           # the bias is the reason: no note, no size
     elif note:
@@ -1338,6 +1470,7 @@ def ict2022(c, st, upto):
             if not gaps:
                 break                                     # no FVG in the displacement leg: no trade (Ep6)
             li = min(range(r["i"], j + 1), key=lambda k: bars[k]["l"])
+            orng = opening_range(c, low, r["i"]) if session == "AM" else None
             best = None
             for f in gaps:
                 ci_f = max(j, f["known"])
@@ -1359,14 +1492,20 @@ def ict2022(c, st, upto):
                     entry_f = min(entry_f, f["ce"])       # ICT Ep40: a post-news FVG, its discount half only
                 if any(bars[k]["l"] <= entry_f for k in range(f["known"] + 1, ci_f + 1)):
                     continue                              # it was back at the entry before the setup was complete
-                cand = (-ci_f, -f["pos"], f["top"], f, ci_f, hi_f, eq_f, entry_f, two, pn)
-                if best is None or cand[:3] > best[:3]:
-                    # the first bar a gap in discount is there (what you would act on live), the cascade's
-                    # highest time frame then, and of its gaps the closest (Ep3, Ep21: two FVGs)
+                inside = not orng or entry_f <= orng[0]
+                cand = (inside, -ci_f, -f["pos"], f["top"], f, ci_f, hi_f, eq_f, entry_f, two, pn)
+                if best is None or cand[:4] > best[:4]:
+                    # a gap inside ICT's opening range first (Ep10: never chase outside it), then the first bar a
+                    # gap in discount is there (what you would act on live), the cascade's highest time frame then,
+                    # and of its gaps the closest (Ep3, Ep21: two FVGs)
                     best = cand
             if best is None:
                 break                                     # every gap is in premium: no entry above 50%
-            _, _, _, f, ci, hi, eq, entry, two, pn = best
+            inside, _, _, _, f, ci, hi, eq, entry, two, pn = best
+            chase = None if inside else (
+                "the entry %.2f sits above ICT's opening range (up to %.2f: %s %.2f plus its distance down to the "
+                "Judas low %.2f): the move left the range without you, no chasing (ICT Ep10)" % (
+                    entry, orng[0], orng[2], orng[1], orng[3]))
             tf = f["tf"]
             tick = I.tick(entry)
             stop = low - st["buffer_ticks"] * tick
@@ -1374,6 +1513,10 @@ def ict2022(c, st, upto):
             if session == "MOC":
                 mid = (max(b["h"] for b in bars[:ci + 1]) + low) / 2.0
                 final = (mid, "the 50% of the day's range into the close (ICT Ep32: the MOC profile)")
+            exh = exhaustion(c, ci) if (c.get("bias") or {}).get("bias") == "bearish" else None
+            if exh and final is None:                     # counter-trend: only as far as today's buy-side (Ep26)
+                final = (max(b["h"] for b in bars[:ci + 1]), "today's high so far: intraday buy-side liquidity (ICT "
+                                                             "Ep26: a counter-trend long's target)")
             tps = pick_targets(c, "ict2022", ci, entry, stop, st, leg=proj_leg(c, r["i"], ci), final=final,
                                tp1_floor=eq)
             if not tps:
@@ -1450,7 +1593,9 @@ def ict2022(c, st, upto):
                 variant += ", working through lunch in a fast market (Ep38)"
             s = make(c, "ict2022", variant, ci, entry, stop, tps, setup, extras, st,
                      {"leg": (low, hi), "raid_i": r["i"], "mss_i": j, "fvg": (f["bottom"], f["top"]), "fvg_tf": tf,
-                      "session": session, "support": support, "pre_why": deeper_draw(c, r),
+                      "session": session, "support": support, "pre_why": deeper_draw(c, r), "more_why": [chase],
+                      "exhaustion": exh,
+                      "opening_range": orng[0] if orng else None,
                       "drivers": drivers_of(r, "the %d-minute FVG %.2f-%.2f" % (tf, f["bottom"], f["top"]), eq, entry,
                                             bool(drives))})
             if s:
@@ -1684,6 +1829,28 @@ def werlein(c, st, upto):
         tick = I.tick(entry)
         entry = entry + tick
         stop = low - st["buffer_ticks"] * tick
+        # Werlein: SMT is read on the 5- or 15-minute chart; a split that only the 1-minute chart shows fakes out
+        tf_min = int(st.get("werlein_smt_tf") or 0)
+        tf_read, tf_why = None, None
+        if tf_min > c["step"]:
+            tfs = [m_ for m_ in (5, 15) if m_ >= tf_min] or [tf_min]
+            for m_ in tfs:
+                u = tf_smt(c, li, ci, m_)
+                if u:
+                    tf_read = (m_, u)
+                    break
+            if not tf_read:
+                tf_why = ("the SMT shows only on the 1-minute chart: on the %s chart the stock and %s did not split "
+                          "(Werlein: 1-minute SMTs fake traders out; he reads SMT on the 5- and 15-minute charts)" % (
+                              " and ".join("%d-minute" % m_ for m_ in tfs), c.get("index_sym")))
+        # Werlein's Candle Range Theory on the daily: its first candle's 50% is a partial, its high the draw
+        crt = crt_daily(c, ci)
+        crt = crt if crt and entry < crt["high"] else None
+        if crt:
+            pb_x = [(crt["mid"], "the 50%% of the Candle Range Theory's first candle %.2f (Werlein: the default "
+                                 "partial)" % crt["mid"])]
+        else:
+            pb_x = []
         # the propulsion block: the big impulsive candle of the shift; its high is the first partial (Werlein)
         prop = [x for x in range(li + 1, ci + 1) if I.up(bars[x]) and I.displaced(bars, x, st["displacement_k"])]
         pb = None
@@ -1694,17 +1861,18 @@ def werlein(c, st, upto):
                     c, start_hm(c, x)))
         sd2 = I.fib(low, cis["level"], -2.0)            # the -2.0 standard deviation of the manipulation leg
         sd25 = I.fib(low, cis["level"], -2.5)           # Werlein: -2.0 to -2.5 is the primary terminus
-        tps = pick_targets(c, "werlein", ci, entry, stop, st, leg=(low, cis["level"]), extra=[pb] if pb else None)
+        xs_ = ([pb] if pb else []) + pb_x
+        tps = pick_targets(c, "werlein", ci, entry, stop, st, leg=(low, cis["level"]), extra=xs_ or None)
         if tps and tps["target"] > sd2 >= entry + float(st["min_rr"]["werlein"]) * (entry - stop):
             sd_name = "the -%s standard deviation of the manipulation leg (Werlein: exit at the deviation; expect " \
                       "a reversion to at least the leg's 50%%)"
             band = tps["target"] > sd25
-            tps = pick_targets(c, "werlein", ci, entry, stop, st, leg=(low, cis["level"]), extra=[pb] if pb else None,
+            tps = pick_targets(c, "werlein", ci, entry, stop, st, leg=(low, cis["level"]), extra=xs_ or None,
                                final=(sd25, sd_name % "2.5") if band else (sd2, sd_name % "2.0"),
                                tp2_force=(sd2, sd_name % "2.0") if band else None)
             if tps and band and tps["tp2"] is None:     # no TP1 to scale from: the -2.0 is the exit (the band's start)
                 tps = pick_targets(c, "werlein", ci, entry, stop, st, leg=(low, cis["level"]),
-                                   extra=[pb] if pb else None, final=(sd2, sd_name % "2.0"))
+                                   extra=xs_ or None, final=(sd2, sd_name % "2.0"))
         if not tps:
             k = ci + 1
             continue
@@ -1721,6 +1889,9 @@ def werlein(c, st, upto):
         under = manipulation(c, low, li)
         setup = [("pillar 1: a sweep of %s" % ", ".join(n for _, n in r0["levels"])) if r0["kind"] == "sweep" else
                  ("pillar 1: the rejection of %s" % r0["levels"][0][1]),
+                 ("SMT on the %d-minute chart: the stock held its low while %s took its own (%s; buy the stronger)" % (
+                     tf_read[0], c.get("index_sym"), "hidden SMT on bodies" if tf_read[1] == "bodies" else "wicks"))
+                 if tf_read else
                  "SMT: the stock held its low while %s took its own (%s; buy the stronger)" % (
                      c.get("index_sym"), "hidden SMT on bodies" if hid else "wicks"),
                  ("CISD: a displacement close above %.2f, the open of the down run (Werlein)" % cis["level"])
@@ -1741,13 +1912,24 @@ def werlein(c, st, upto):
         extras.append(macro_extra(c, li))
         extras.append(index_smt_extra(c, li, upto))
         extras.append(purge_extra(c, r0))
+        if crt:
+            extras.append(("crt", crt["text"]))
+        if "equal highs" in (tps.get("target_label") or ""):
+            extras.append(("dol", "the draw is relative equal highs: the strongest draw on liquidity (Werlein's ranking: "
+                                  "equal highs, then trendline liquidity, then session highs)"))
         extras += common_extras(c, entry)
         drv = drivers_of(r0, generated=bool(drives))
         if kind == "iFVG":
             drv.append("rebalance an inefficiency: the inverted bearish FVG at %.2f" % lvl)
+        # Werlein avoids the all-time high: past it there is no left-side reference for the draw
+        ath = c["map"]["levels"].get("ATH")
+        ath_why = ("the target %.2f is past the all-time high %.2f: no left-side reference to draw on (Werlein "
+                   "avoids setups at all-time highs)" % (tps["target"], ath)) \
+            if ath and tps["target"] > ath + I.tick(ath) else None
         s = make(c, "werlein", kind, ci, entry, stop, tps, setup, extras, st,
                  {"leg": (low, cis["level"]), "raid_i": li, "mss_i": ci, "trail": True,
-                  "pre_why": (None if under else no_manipulation(c)) or deeper_draw(c, r0), "drivers": drv})
+                  "pre_why": (None if under else no_manipulation(c)) or deeper_draw(c, r0), "drivers": drv,
+                  "more_why": [tf_why, ath_why]})
         if s:
             out.append(s)
             busy_until = s["expire_i"] if not s["why_not"] else ci
@@ -1915,6 +2097,36 @@ def powell_pullback(c, st, upto, li, k, o10, lowest, pd, htf):
     return out
 
 
+def rb15_extra(c, li, k):
+    """Powell: a 15-minute bullish rejection block at the same low, closed by bar k: a 15-minute and a 5-minute block
+    printing together (with the OTE and SMT) is his A+ reversal."""
+    k15 = max(1, 15 // c["step"])
+    j = li // k15
+    if (j + 1) * k15 - 1 > k or (j + 1) * k15 > len(c["bars"]):
+        return None
+    c15 = I.aggregate(c["bars"][j * k15:(j + 1) * k15], 15)[0] if k15 > 1 else c["bars"][j]
+    if I.rejection_block(c15, "bull") and c15["l"] <= c["bars"][li]["l"]:
+        return ("rb15", "a 15-minute rejection block at the same low (Powell: a 15-minute and a 5-minute block "
+                        "together, with the OTE and SMT, is his A+ reversal)")
+    return None
+
+
+def equal_taken(c, i, low):
+    """Engineered liquidity (Powell): relative equal lows, today's or the map's, that the push to `low` at bar i
+    took, untouched before it. -> (key, text) or None"""
+    bars = c["bars"]
+    tol = max(2 * I.tick(low), 0.0005 * low)
+    known = [s for s in c["swings"] if s["side"] == "low" and s["i"] + 1 < i]
+    for e in I.equal_levels(known, "low", tol):
+        if low < e["price"] and all(b["l"] >= e["price"] for b in bars[max(e["i"]) + 2:i]):
+            return ("equal", "the push swept relative equal lows near %.2f: engineered liquidity (Powell: the biggest "
+                             "upgrade from a mediocre setup to an A+ one)" % e["price"])
+    for p, n in static_below(c):
+        if "equal" in n and low < p:
+            return ("equal", "the push swept %s: engineered liquidity (Powell)" % n)
+    return None
+
+
 def powell10(c, st, upto):
     bars = c["bars"]
     o10, i10 = open_10(c)
@@ -1950,24 +2162,37 @@ def powell10(c, st, upto):
             high_before_low = max(x["h"] for x in bars[i10:k + 1])
             got1m = got5m = None                      # a new low: the closes back above must come again
         high_since = max(x["h"] for x in bars[i10:k + 1])
-        # the no-wick rule: a fall straight from 10:00 with no upper wick returns to the untouched open
-        if (not fade_done and high_since - o10 <= tick and o10 - lowest >= 4 * min_push and
-                b["l"] <= lowest + tick):
-            rb = I.rejection_block(b, "bull")
+        # the no-wick rule: a fall straight from 10:00 with no upper wick returns to the untouched open. Its
+        # rejection block on the 5-minute chart: Powell (October 2026) takes developing traders off the 1-minute
+        # chart for entries ("powell_1m_entries": true brings the 1-minute block back)
+        fb = None
+        if not fade_done and high_since - o10 <= tick and o10 - lowest >= 4 * min_push:
+            if st.get("powell_1m_entries") or k5 == 1:
+                fb = b
+            elif (k + 1) % k5 == 0 and k + 1 - k5 >= i10:
+                fb = I.aggregate(bars[k + 1 - k5:k + 1], 5)[0]
+            if fb is not None and fb["l"] > lowest + tick:
+                fb = None
+        if fb is not None:
+            rb = I.rejection_block(fb, "bull")
             if rb and rb["stop_at"] - st["buffer_ticks"] * tick < rb["entry"] < o10:
                 fade_done = True
                 entry, stop = rb["entry"], rb["stop_at"] - st["buffer_ticks"] * tick
-                swept = sell_side_under(c, k, b["l"], b["c"])
+                swept = sell_side_under(c, k, fb["l"], fb["c"])
+                tfw = "1-minute" if fb is b and k5 > 1 else "5-minute"
                 setup = ["a fall straight from the %s open %.2f with no upper wick: 90-95%% return to it" % (
                              cl(c, "10:00"), o10),
-                         "a bullish rejection block at the low %.2f (Powell; stop beyond the full wick)" % lowest,
+                         "a %s bullish rejection block at the low %.2f (Powell; stop beyond the full wick)" % (
+                             tfw, lowest),
                          "the target is the untouched 10 AM open"]
                 if swept:
                     setup.append("the block swept %s (Powell: an RB is valid only when it sweeps liquidity)" %
                                  ", ".join(swept))
                 extras = []
-                if any(n for p, n in static_below(c) if b["l"] < p <= b["c"]):
+                if any(n for p, n in static_below(c) if fb["l"] < p <= fb["c"]):
                     extras.append(("htf", "the block swept a higher-time-frame level (Powell: high conviction)"))
+                extras.append(rb15_extra(c, li, k))
+                extras.append(equal_taken(c, li, lowest))
                 extras += common_extras(c, entry)
                 s = make(c, "powell10", "no-wick 10 AM open", k, entry, stop,
                          {"target": o10, "target_label": "the untouched %s open (Powell's no-wick rule)" % cl(c, "10:00")},
@@ -1989,12 +2214,12 @@ def powell10(c, st, upto):
             got5m = k                                 # a 5-minute close back above it (the 10:05 candle first)
         # the rejection-block entry: a 1m or 5m bullish RB at the low of the push, a limit at its opening edge
         rbs = []
-        if k == li and I.rejection_block(b, "bull"):
+        if k5 > 1 and st.get("powell_1m_entries") and k == li and I.rejection_block(b, "bull"):
             rbs.append((I.rejection_block(b, "bull"), "1-minute", li))
-        if k5 > 1 and (k + 1) % k5 == 0 and k // k5 == li // k5:
-            c5 = I.aggregate(bars[k + 1 - k5:k + 1], 5)
-            if c5 and I.rejection_block(c5[0], "bull") and c5[0]["l"] <= lowest:
-                rbs.append((I.rejection_block(c5[0], "bull"), "5-minute", k + 1 - k5))
+        if (k + 1) % k5 == 0 and k // k5 == li // k5:
+            c5 = I.aggregate(bars[k + 1 - k5:k + 1], 5)[0] if k5 > 1 else b
+            if I.rejection_block(c5, "bull") and c5["l"] <= lowest:
+                rbs.append((I.rejection_block(c5, "bull"), "5-minute", k + 1 - k5))
         for rb, tf, at in rbs:
             if (li, tf) in rb_done or not rb["entry"] < o10:
                 continue
@@ -2019,6 +2244,8 @@ def powell10(c, st, upto):
                 extras.append(("htf", "the push tapped a higher-time-frame level (Powell: high conviction)"))
             if tf == "5-minute":
                 extras.append(("rb5", "a 5-minute rejection block (Powell: stronger than a 1-minute one)"))
+            extras.append(rb15_extra(c, li, k))
+            extras.append(equal_taken(c, li, lowest))
             extras.append(smt_extra(c, li, upto))
             extras.append(index_smt_extra(c, li, upto))
             extras += common_extras(c, entry)
@@ -2079,6 +2306,8 @@ def powell10(c, st, upto):
         b5, kk5 = bars5(c, ci)
         if kk5 > 1 and li // kk5 < len(b5) and I.rejection_block(b5[li // kk5], "bull"):
             extras.append(("rb5", "a 5-minute rejection block at the low (Powell: stronger than a 1-minute one)"))
+        extras.append(rb15_extra(c, li, ci))
+        extras.append(equal_taken(c, li, lowest))
         if rt >= 0.62:
             extras.append(("ote", "the 10 AM open sits in the OTE of the leg (%.0f%%; Powell: 0.62 is where the OTE "
                                   "starts)" % (rt * 100)))
@@ -2280,7 +2509,8 @@ _SWAP = {"high": "low", "highs": "lows", "higher": "lower", "highest": "lowest",
          "up": "down", "rising": "falling", "rises": "falls", "rise": "fall", "rallies": "drops", "rally": "drop",
          "support": "resistance", "supporting": "resisting", "discount": "premium", "stronger": "weaker",
          "strongest": "weakest", "top": "bottom", "tops": "bottoms", "risk-on": "risk-off", "PDH": "PDL",
-         "PWH": "PWL", "PMH": "PML", "3DH": "3DL", "DH0830": "DL0830", "above": "under"}
+         "PWH": "PWL", "PMH": "PML", "3DH": "3DL", "D2H": "D2L", "D3H": "D3L", "DH0830": "DL0830",
+         "above": "under"}
 _SWAP.update(dict((v, k) for k, v in list(_SWAP.items())))
 _SWAP.update({"below": "above", "over": "under", "long": "short", "longs": "shorts"})
 _REL = ("above", "under", "below", "over")
@@ -2508,7 +2738,8 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     reaches the first target before the limit filled cancels it (never chase).
     -> (result, events)
     result: {"status", "R", "fill_i", "exit_i", "exit", "tp1_hit", "tp2_hit", "mae_r", "wait_min", "held_min",
-             "reason", "fill_hm", "exit_hm"}
+             "reason", "fill_hm", "exit_hm", "hindsight_r" (ICT Ep4: the most the trade could have made, to flat by),
+             "lunch_partial" / "smt_trim" (the price a partial was sold at market, when it was)}
     status: late (touched during the heads-up), missed (ran to the target first), no fill (expired),
     win, loss, be (stopped at breakeven or better), tp1 + be, invalid (out early: the premise broke), flat
     (out at flat_by), time (out after max_hold_min), open / pending (the day is not over).
@@ -2517,9 +2748,12 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     cancel-corr, fill, lunch (ICT Ep16, Ep31: the partial secured before lunch), tp1, tp2, lad50, lad75, be-corr
     (Powell's 10 AM red flag), be-move (Powell: the leg's
     high broke), trail (Werlein, Powell: behind fresh displacement), trail-ob (ICT Ep10, Ep13: at breakeven, once
-    an intermediate swing high breaks, under the order block that broke it), smt (Powell: breakeven at an opposing
-    SMT; Werlein: trail behind the internal SMT; needs `index`, the index's bars), invalid (ICT Ep12's intermediate
-    low, Ep39's no expansion, TJR's opposing 15-minute BOS), stop, be, target, hold-warn, time, flat-warn, flat.
+    an intermediate swing high breaks, under the order block that broke it), smt (an opposing SMT at a new swing
+    high, the stock's or the index's: Powell's breakeven; Werlein's trail under the lows between the highs; the
+    note says who led; needs `index`, the index's bars), smt-trim (Werlein: before TP1, the partial off at market at
+    a conflicting SMT, the stop to breakeven), invalid (ICT Ep12's intermediate low, Ep39's no expansion, TJR's
+    opposing 15-minute BOS, Werlein's disrespected FVG, Powell's opposing SMT near the take-profit), stop, be,
+    target, hold-warn, time, flat-warn, flat.
     Bars past the last one given do not exist yet: a live day gets only the events it can know.
     cost_px: the price the costs are paid on (a short's real entry; its mirror's entry is not a real price)."""
     step = s.get("step") or 1
@@ -2616,6 +2850,8 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     res["fill_i"] = fill
     res["fill_hm"] = hm_of(fill)
     res["wait_min"] = (fill - s["confirm_i"]) * step
+    # ICT Ep4's fourth backtest field: the whole range the trade had in hindsight, from the fill to flat by
+    res["hindsight_r"] = round((max(b["h"] for b in bars[fill:min(flat_i, end) + 1]) - entry) / risk, 2)
     add("fill", fill + 1, fill, entry, stop0)
     part = float(st["partial_pct"]) / 100.0 if tp1 else 0.0
     part2 = (1.0 - part) * float(st.get("partial2_pct", 50)) / 100.0 if tp2 else 0.0
@@ -2639,14 +2875,20 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     # ICT Ep10/Ep13: trail behind supporting order blocks, only once an intermediate-term swing breaks
     ob_trail = s.get("model") in st.get("ob_trail_models", ["ict2022"])
     highs, it_highs, broken = [], [], set()
-    # Powell: breakeven at an opposing SMT; Werlein: trail behind the internal SMT (the stock's new high that its
-    # index does not confirm)
-    smt_mode = {"powell10": "be", "werlein": "trail"}.get(s.get("model")) if index else None
+    # an opposing (bearish) SMT at the stock's new swing high: the stock's higher high the index does not confirm, or
+    # the index taking its high while the stock makes a lower one. Powell: breakeven, or out on the spot near the
+    # take-profit; Werlein: the one exception to hands-off management, the partial off at once (stop to breakeven),
+    # then trail under the lows between the highs
+    smt_mode = {"powell10": "be", "werlein": "trim"}.get(s.get("model")) if index else None
     ix = {}
     if smt_mode:
         at = dict((x["t"], x) for x in index)
         ix = dict((k, at[b["t"]]) for k, b in enumerate(bars) if b["t"] in at)
-    smt_done = False
+    smt_done, trimmed = False, False
+    # Werlein: a bullish FVG that formed after the fill and a 5-minute body closes under it: disrespected, the draw
+    # flips lower; out at once, not at the stop (a wick through it does the damage, the body tells the story)
+    fvg_exit = s.get("model") in (st.get("fvg_exit_models") or ())
+    k5 = max(1, 5 // step)
     for k in range(fill, end + 1):
         b = bars[k]
         lowest = min(lowest, b["l"])
@@ -2658,8 +2900,8 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
             else:
                 be_limit = entry
                 add("be-corr", k, k, bars[k - 1]["c"], None)
-        if (lunch_hm and k > fill and not lunch_done and not res["tp1_hit"] and hm_of(k) == lunch_hm and
-                bars[k - 1]["c"] > entry):
+        if (lunch_hm and k > fill and not lunch_done and not trimmed and not res["tp1_hit"] and hm_of(k) == lunch_hm
+                and bars[k - 1]["c"] > entry):
             lunch_done = True                              # known at the lunch start: the close before it
             px_l = bars[k - 1]["c"]
             realized += part * (px_l - entry) / risk
@@ -2682,7 +2924,7 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
             break
         if tp1 and not res["tp1_hit"] and b["h"] >= tp1:
             res["tp1_hit"] = True
-            if not lunch_done:                             # the partial was not already secured at lunch
+            if not lunch_done and not trimmed:            # the partial was not already taken (lunch, an SMT)
                 realized += part * (tp1 - entry) / risk
                 pos -= part
                 if b["h"] < target and not (tp2 and b["h"] >= tp2):
@@ -2732,18 +2974,33 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
                     it_highs.append(mid)                   # an intermediate high: lower highs on both sides
             if smt_mode and not smt_done and len(highs) >= 2 and bars[m - 1]["c"] > entry:
                 p, q = highs[-2], highs[-1]
-                if bars[q]["h"] > bars[p]["h"] and p in ix and q in ix and \
-                        max(ix[x]["h"] for x in range(q - 1, q + 2) if x in ix) <= \
-                        max(ix[x]["h"] for x in range(p - 1, p + 2) if x in ix):
-                    smt_done = True                        # a higher high the index does not make: bearish SMT
+                ip = max([ix[x]["h"] for x in range(p - 1, p + 2) if x in ix] or [None]) if p in ix else None
+                iq = max([ix[x]["h"] for x in range(q - 1, q + 2) if x in ix] or [None]) if q in ix else None
+                if ip is not None and iq is not None and (bars[q]["h"] > bars[p]["h"]) != (iq > ip):
+                    smt_done = True                        # one made the higher high, the other did not: bearish SMT
+                    led = "stock" if bars[q]["h"] > bars[p]["h"] else "index"
+                    lows_between = [bars[x]["l"] for x in range(p, q + 1)]
+                    near = target > entry and (bars[q]["h"] - entry) / (target - entry) >= 0.75
+                    if smt_mode == "be" and near and b["c"] > entry:
+                        status, out_px, out_i = "invalid", b["c"], k
+                        why_out = ("an opposing SMT with %s near the take-profit: closed on the spot (Powell: never risk "
+                                   "the reversal over the last points)" % (s.get("index_sym") or "the index"))
+                        break
                     if smt_mode == "be":
                         new = entry
                     else:
-                        lows_between = [bars[x]["l"] for x in range(p, q + 1)]
                         new = on_grid(min(lows_between) - I.tick(entry), entry, down=True)
-                    if stop_cur < new < b["c"]:
+                    if smt_mode == "trim" and part and not res["tp1_hit"] and not lunch_done and b["c"] > entry:
+                        trimmed = True                     # Werlein: the partial off now, the stop to breakeven
+                        realized += part * (b["c"] - entry) / risk
+                        pos -= part
+                        mkt_part += part
+                        res["smt_trim"] = round(b["c"], 4)
+                        stop_cur = max(stop_cur, entry, new if new < b["c"] else stop_cur)
+                        add("smt-trim", k + 1, k, b["c"], stop_cur, led)
+                    elif stop_cur < new < b["c"]:
                         stop_cur = new
-                        add("smt", k + 1, k, bars[q]["h"], new)
+                        add("smt", k + 1, k, bars[q]["h"], new, led)
         if ob_trail and stop_cur >= entry:
             for h in it_highs:
                 if h not in broken and b["c"] > bars[h]["h"]:
@@ -2770,6 +3027,14 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
                 status, out_px, out_i = "invalid", b["c"], k
                 why_out = ("an opposing 15-minute break of structure: a 15-minute body close under the 15-minute low "
                            "%s (TJR: exit)" % U.px(lows15[-1]["price"]))
+                break
+        if fvg_exit and k > fill and (k + 1) % k5 == 0:
+            g5 = fvg_disrespected(bars, k, fill, k5)
+            if g5:
+                status, out_px, out_i = "invalid", b["c"], k
+                why_out = ("a 5-minute candle closed under the bullish FVG %s-%s that formed after the fill: it was "
+                           "disrespected, the draw flips lower (Werlein: out now, not at the stop)" % (
+                               U.px(g5[0]), U.px(g5[1])))
                 break
         if st.get("invalid_exit", True) and k - fill >= 2:
             if bars[k - 2]["h"] < b["l"] and k - 2 >= fill:
@@ -2811,6 +3076,18 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
          "invalid": "invalid"}[status], out_i + 1, out_i, out_px, itl if status == "invalid" else None,
         why_out if status == "invalid" else None)
     return res, ev
+
+
+def fvg_disrespected(bars, k, fill, k5):
+    """Werlein's disrespect: the 5-minute candle that closes at bar k closes under a bullish 5-minute FVG that formed
+    after the fill (bars of `k5` per 5 minutes, from a 5-minute boundary). -> (bottom, top) of that gap or None"""
+    n5 = (k + 1) // k5
+    b5 = I.aggregate(bars[:n5 * k5], 5) if k5 > 1 else bars[:n5]
+    f5 = fill // k5
+    for j in range(len(b5) - 2, f5 + 1, -1):
+        if b5[j - 2]["h"] < b5[j]["l"] and b5[-1]["c"] < b5[j - 2]["h"]:
+            return b5[j - 2]["h"], b5[j]["l"]
+    return None
 
 
 def simulate(s, bars, st, flat_i=None, index=None):
@@ -2900,10 +3177,11 @@ def plan_of(s, st):
 
 LONG_WORDS = {"LIMIT": "BUY LIMIT", "sell": "sell", "Sell": "Sell", "SELL": "SELL", "sell1": "sell", "sells": "sells",
               "hold": "hold", "up": "up", "under": "under", "over": "over", "high": "high", "low": "low",
-              "higher": "higher", "supporting": "supporting", "stop_does": "sells it", "paper": ""}
+              "higher": "higher", "lower": "lower", "supporting": "supporting", "stop_does": "sells it", "paper": ""}
 SHORT_WORDS = {"LIMIT": "SELL SHORT LIMIT", "sell": "buy back", "Sell": "Buy back", "SELL": "COVER",
                "sell1": "buy", "sells": "buys back", "hold": "are short", "up": "down", "under": "above",
-               "over": "under", "high": "low", "low": "high", "higher": "lower", "supporting": "resisting",
+               "over": "under", "high": "low", "low": "high", "higher": "lower", "lower": "higher",
+               "supporting": "resisting",
                "stop_does": "buys it back", "paper": " A paper short: a cash account cannot short; practise it in "
                                                      "TradingView's paper trading."}
 
@@ -3010,17 +3288,27 @@ def event_text(s, e, qty=None, day=None, st=None):
                                            "an intermediate swing breaks)." % (
                                                sym, w["over"], w["high"], px(e["price"]), w["up"], px(e["stop"]),
                                                w["under"], w["supporting"]), True)
+    ix_ = s.get("index_sym") or "the index"
+
+    def smt_what(price=None):
+        at_ = (" %s" % px(price)) if price is not None else ""
+        if e.get("note") == "index":                   # the index took its high first; the stock made a lower one
+            return "%s took its %s while %s made a %s %s%s" % (ix_, w["high"], sym, w["lower"], w["high"], at_)
+        return "%s made a %s %s%s that %s did not confirm" % (sym, w["higher"], w["high"], at_, ix_)
     if k == "smt":
         if s.get("model") == "powell10":
             return ("%s opposing SMT: stop to breakeven" % sym,
-                    "%s made a %s %s %s that %s did not confirm (an opposing SMT): move the stop to breakeven "
-                    "%s (Powell)." % (sym, w["higher"], w["high"], px(e["price"]), s.get("index_sym") or "the index",
-                                      px(e["stop"])), True)
-        return ("%s internal SMT: trail the stop" % sym,
-                "%s made a %s %s %s that %s did not confirm (an internal SMT): move the stop %s to %s, %s "
-                "the %s before it (Werlein: trail behind displacement or internal SMT)." % (
-                    sym, w["higher"], w["high"], px(e["price"]), s.get("index_sym") or "the index", w["up"],
-                    px(e["stop"]), w["under"], w["low"]), True)
+                    "%s (an opposing SMT): move the stop to breakeven %s (Powell)." % (
+                        smt_what(e["price"]), px(e["stop"])), True)
+        return ("%s conflicting SMT: trail the stop" % sym,
+                "%s (an SMT against the trade): move the stop %s to %s, %s the %ss between the two %ss (Werlein: trail "
+                "behind displacement or SMT; Powell: trail aggressively)." % (
+                    smt_what(e["price"]), w["up"], px(e["stop"]), w["under"], w["low"], w["high"]), True)
+    if k == "smt-trim":
+        return ("%s conflicting SMT: %s half" % (sym, w["sell"]),
+                "%s before TP1 (a conflicting SMT): %s half%s now at about %s and move the stop to %s, breakeven or "
+                "better (Werlein: the one exception to hands-off management is a conflicting SMT: trim or close)." % (
+                    smt_what(), w["sell"], half, px(e["price"]), px(e["stop"])), True)
     if k == "stop":
         return ("STOP %s" % sym, "%s hit the stop %s: you are out (the bracket's stop %s). Log it calmly: "
                                  "losses are part of it (ICT Ep24)." % (sym, px(e["price"]), w["stop_does"]), True)

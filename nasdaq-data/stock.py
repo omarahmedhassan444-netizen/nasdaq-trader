@@ -108,6 +108,33 @@ def extended(symbols, offline=None):
     return dict((s, ser["bars"]) for s, ser in r["ok"].items())
 
 
+def extremes(symbols, day, daily=None, offline=None):
+    """Each symbol's all-time high and low before `day` (Werlein sets up nothing that draws past the all-time high:
+    no left-side reference; Powell and ICT: the last buy stops, a target). TradingView's monthly candles, or a saved
+    folder's 1mo/ files. -> {SYMBOL: (high, low)}; a symbol without them is left out."""
+    symbols = list(symbols or [])
+    if not symbols:
+        return {}
+    mo = {}
+    if offline:
+        for sym in symbols:
+            p = find_file(offline, "1mo", sym) if os.path.isdir(offline) else None
+            if p:
+                mo[sym] = read_bars(p)[0]
+    else:
+        try:
+            r = E.chart_many(symbols, "1mo", 600)
+            mo = dict((s, ser["bars"]) for s, ser in r["ok"].items())
+        except E.USDataError:
+            mo = {}
+    out = {}
+    for sym, bars in mo.items():
+        hi, lo = B.all_time(bars, (daily or {}).get(sym), day)
+        if hi is not None:
+            out[sym] = (hi, lo)
+    return out
+
+
 # ---------------------------------------------------------------- the market's context
 
 def market_context(day, cfg=None, live=True):
@@ -215,8 +242,12 @@ def load(sym, now_utc, offline=None, interval="1m", market=True, cfg=None):
             if err:
                 notes.append(err)
         src = "TradingView, real-time for US stocks"
+    ath = atl = None                             # the all-time extremes: live, or a saved folder's 1mo/ file
+    if not offline or os.path.isdir(offline):
+        ath, atl = extremes([sym], day, {sym: daily}, offline).get(sym) or (None, None)
     return {"symbol": sym, "day": day, "now": now_utc, "step": step, "bars": bars, "daily": daily, "ext": ext,
-            "index": index, "market": mkt, "notes": notes, "source": src, "delay": delay, "hist": hist}
+            "index": index, "market": mkt, "notes": notes, "source": src, "delay": delay, "hist": hist,
+            "ath": ath, "atl": atl}
 
 
 
@@ -246,6 +277,14 @@ def closed(bars, now_utc, step):
     return [b for b in bars or [] if b["t"] + 60 * step <= cut]
 
 
+def with_ath(day_map, ath):
+    """A day map with the all-time high (all_time(); a short's mirror gets its all-time low, flipped) among its
+    levels: a target above (MAP_ABOVE), and Werlein's line (nothing past it to draw on)."""
+    if ath:
+        day_map["levels"]["ATH"] = ath
+    return day_map
+
+
 def context(d, cfg=None, upto_now=True, verdict=None):
     """The models' context for a loaded day (load()). Only bars closed by d["now"] (upto_now).
     -> {"c": models.context, "cs": the short side's (models.context_short, None with "shorts": "off"), "st": the
@@ -267,7 +306,7 @@ def context(d, cfg=None, upto_now=True, verdict=None):
     ext = d.get("ext")
     c = M.context(sym, day, bars, daily, step, ext=ext, index=index, index_sym=index_of(sym), news=vm, mkt=mkt,
                   bias_=B.bias(daily, o930, whipsaw=N.fomc_days()),
-                  day_map=B.day_map(daily, day, ext, o930, d.get("hist") or d["bars"])) \
+                  day_map=with_ath(B.day_map(daily, day, ext, o930, d.get("hist") or d["bars"]), d.get("ath"))) \
         if bars else None
     cs = None
     if c is not None and st.get("shorts", "paper") != "off":
@@ -277,8 +316,9 @@ def context(d, cfg=None, upto_now=True, verdict=None):
         hist = d.get("hist") or d["bars"]
         cs = M.context_short(sym, day, bars, daily, step, pv, ext=ext, index=index, index_sym=index_of(sym), news=vm,
                              mkt=mkt, bias_=B.bias(md, pv - o930, whipsaw=N.fomc_days()),
-                             day_map=B.day_map(md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext else None,
-                                               pv - o930, M.mirror_bars(M.trim_for(hist, pv), pv)))
+                             day_map=with_ath(B.day_map(md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext
+                                                        else None, pv - o930, M.mirror_bars(M.trim_for(hist, pv), pv)),
+                                              pv - d["atl"] if d.get("atl") else None))
     return {"c": c, "cs": cs, "st": st, "verdict": v, "study": not v["trade"], "bars": bars, "daily": daily}
 
 
@@ -293,7 +333,8 @@ def bias_lines(b, day_map=None):
     out.append("Pre-open grade (TJR D44): %s: %s." % (g, why))
     if day_map:
         lv = day_map.get("levels") or {}
-        names = [k for k in ("PDH", "PDL", "PDC", "PWH", "PWL", "3DH", "3DL", "PMH", "PML", "PMO", "O0830")
+        names = [k for k in ("PDH", "PDL", "PDC", "PWH", "PWL", "3DH", "3DL", "D2H", "D2L", "D3H", "D3L", "PMH", "PML",
+                             "PMO", "O0830")
                  if lv.get(k) is not None] + sorted(k for k in lv if k.startswith("NWOG"))
         if names:
             out.append("The map: %s." % ", ".join("%s %s" % (k, E.px(lv[k])) for k in names))

@@ -253,25 +253,28 @@ def before(daily, day):
     return [b for b in daily or [] if E.et_of_ts(b["t"]).date() < day]
 
 
-def in_play_info(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None):
+def in_play_info(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None, ath=None):
     """A stock in play (a watchlist() candidate) graded the guide's way: its daily bias on the 09:30 open
     (bias.py; whipsaw = the FOMC dates whose wicks the range leaves out, ICT Ep40), its map (ext: the
     extended-hours bars, for the pre-market high, low and open; hist: its 5-minute bars of the sessions
-    before, for the 1H and 4H charts) and the pre-open grade (TJR D44: skip chop, conflicting time frames
-    and counter-daily trades; D34: the 4H against the daily).
+    before, for the 1H and 4H charts; ath: its all-time high, stock.extremes) and the pre-open grade (TJR D44: skip
+    chop, conflicting time frames and counter-daily trades; D34: the 4H against the daily).
     -> {"daily", "bias", "map", "grade": (grade, why), "catalyst"}"""
     dd = before(daily, day)
     o930 = (c.get("range") or {}).get("open")
     b = B.bias(dd, o930, whipsaw=N.fomc_days() if whipsaw is None else whipsaw)
     m = B.day_map(dd, day, ext, o930, hist)
+    if ath:
+        m["levels"]["ATH"] = ath
     return {"daily": dd, "bias": b, "map": m, "grade": B.preopen_grade(b, m),
             "catalyst": "opening-range RVOL %.1fx%s" % (
                 c["rvol"], (", a %+.1f%% pre-market gap" % gap) if gap and abs(gap) >= 2 else "")}
 
 
-def in_play_info_short(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None):
+def in_play_info_short(c, daily, day, ext=None, gap=None, whipsaw=None, hist=None, atl=None):
     """The short side of a stock in play (paper only): in_play_info() on the stock's mirror around the pivot of its
-    09:30 open (models.context_short), so a bearish daily grades A or B the way a bullish one does for a long.
+    09:30 open (models.context_short), so a bearish daily grades A or B the way a bullish one does for a long
+    (atl: the all-time low, the mirror's all-time high).
     -> {"pivot", "daily" (the real bars), "bias", "map", "grade", "catalyst"} (bias and map are the mirror's)"""
     import models as M
     o930 = (c.get("range") or {}).get("open")
@@ -282,7 +285,7 @@ def in_play_info_short(c, daily, day, ext=None, gap=None, whipsaw=None, hist=Non
     md = M.mirror_bars(M.trim_for(dd, pv), pv)
     mc = dict(c, range=dict(c.get("range") or {}, open=pv - o930))
     out = in_play_info(mc, md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext else None, gap, whipsaw,
-                       M.mirror_bars(M.trim_for(hist, pv), pv) if hist else None)
+                       M.mirror_bars(M.trim_for(hist, pv), pv) if hist else None, pv - atl if atl else None)
     lo = min([b["l"] for b in md] or [0])
     hi = max([b["h"] for b in md] or [pv])
     out["grade"] = (out["grade"][0], M.translate(out["grade"][1], pv, (lo - 0.25 * (hi - lo), hi + 0.25 * (hi - lo))))

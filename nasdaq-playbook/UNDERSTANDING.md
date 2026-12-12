@@ -135,6 +135,18 @@ a guess.
   clears the night's orders and the obvious stops first. That is why the
   tool waits for a raid instead of trading the open (Ep21: the 09:30 open is
   "purely an opening volatility event, never an automatic trigger").
+- **The opening range: how far the setup can run without you** (ICT Ep10).
+  The Judas swing's depth under the open measures the day's manipulation.
+  The open plus that same distance marks how far the delivery can go
+  before the cheap part of it is over.
+  - Every valid entry forms inside that range.
+  - Above it, a limit buys the delivery, not the discount, with a stop far
+    below. That is chasing.
+  - The Judas low is the session's lowest point so far. A later raid of a
+    higher low happens inside a move that is already measured.
+  - Example: NET on 2026-12-07. The 09:34 low of 365.26 came under the 08:30
+    open of 370.90, so the range reaches 376.54. The 09:53 gap at 373.36
+    sits inside it.
 
 ### Act 3: the proof, then the delivery
 
@@ -176,6 +188,31 @@ a guess.
   - TP1 sits at the nearest internal level because the story can fail
     halfway. Half off with the stop to breakeven turns a good read into a
     trade that cannot lose much.
+- **Not every high is an equal draw.** Werlein ranks them:
+  1. relative equal highs: everyone who sold the "double top" keeps a stop
+     just above it;
+  2. trendline liquidity;
+  3. session highs.
+- **An all-time high has nothing to its left.** No old buyers wait there to
+  sell, and no stops of earlier shorts sit above it.
+  - A target past it is a guess, so Werlein avoids those setups.
+  - The all-time high itself is still a draw: the last buy stops sit just
+    above it. Powell aims there only when nothing nearer pays.
+- **The three prior days** (ICT Ep18). Yesterday's high and low are the
+  obvious liquidity. The two days before still hold the stops of traders who
+  entered then.
+- **Candle Range Theory** (Werlein). Yesterday swept the low of the day
+  before and closed back inside its range. That traps the sellers who sold
+  the break.
+  - The next day tends to draw to the swept candle's 50%, then its high.
+  - A color flip (a down day, then an up day) is the stronger version:
+    buyers closed the day.
+- **When the story breaks mid-trade** (Werlein). The bullish gaps that form
+  after your fill show buyers defending their price.
+  - A 5-minute candle closing under one says the defense failed, and the
+    draw has flipped lower.
+  - Get out at that close, not at the stop. The stop is the worst case, not
+    the plan.
 
 ## 3. Time: why when matters as much as where
 
@@ -208,6 +245,14 @@ protected, not stretched.
 **Hold time is part of time.** 90 minutes to 2 hours at most, nothing held
 overnight (Ep21). A trade that has not worked by then is no longer the trade
 that was planned: its time window has passed.
+
+**The last entry** (ICT Ep17). On the index, the morning's trade goes on by
+10:40-10:45. After that most of the AM move has been delivered, and the
+lunch lull is close: a new entry would only buy the leftovers. No ICT limit
+goes live after 10:45.
+
+**Summer** (Ep5). July and August are hit or miss: desks are on holiday, so
+moves fade and chop more. Each setup in those months says so.
 
 ## 4. News: why some days are study days
 
@@ -249,6 +294,18 @@ a long, and "good for it" against.
 **Price overrides the headline** (TJR D35). The number is context; the
 candles decide.
 
+**ICT reads only the clock** (Ep17). For him a release is a time event.
+- It injects volatility at its minute, and the algorithm uses that to run
+  the liquidity it was already drawing to.
+- The number does not choose the direction; the draw does.
+- So the fraction rule applies to TJR, Werlein and Powell, never to ICT.
+
+**The Fed Chair's days** (TJR D25). A Chair's speech or testimony can
+reverse the day at any minute.
+- Winning on one is luck, and luck teaches bad habits. No trading.
+- The Vice Chair and the governors move the market around their minute
+  only: a blackout.
+
 ### The dollar (DXY)
 
 - a rising dollar means risk off, and index futures are pressed down;
@@ -268,6 +325,12 @@ The tool requires the dollar not rising; flat needs the indexes risk-on.
   stops become the fuel.
 - **Three Drives and Werlein's three-tap sweep:** each test of a level adds
   stops beyond it.
+- **Exhaustion** (ICT Ep26). Three pushes under yesterday's low, and no
+  5-minute candle closes under it. The sellers had three chances and could
+  not hold price down.
+  - On a bearish day this allows a counter-trend long.
+  - It goes at half size, and only as far as today's buy-side, because the
+    daily still points down.
 - **Ep36's double sweep of the 9:30 bottom-pickers:** price sweeps the low,
   bounces a little, then flushes the early longs again with no bearish FVG.
   Then the real move starts.
@@ -301,6 +364,21 @@ So for a stock, SMT against its index is **one confluence, never the
 trade** (ICT Ep7: never trade SMT alone). Powell's red flag is the same idea
 from the other side: when QQQ and SPY themselves disagree into 10:00, the
 market has no single story, and the tool takes no new AM trade from 10:00.
+
+**The time frame of the split** (Werlein).
+- On a 1-minute chart a stock and its index split all the time: it is one
+  candle's noise.
+- A split that also shows on the 5- or 15-minute chart is a real
+  disagreement between large orders.
+- Werlein reads SMT there, and the tool asks for that on his setups.
+
+**SMT inside a trade.** Suppose the stock makes a higher high its index does
+not make, or the index takes its high while the stock fails. The move has
+lost its partner.
+- Werlein's one exception to hands-off management: trim half, with the stop
+  to breakeven.
+- Powell: near the target, close the whole trade; earlier, move the stop to
+  breakeven.
 
 ## 6. The PD arrays: what each one is, and why price respects it
 
@@ -545,6 +623,30 @@ US stocks, with this tool's execution and this user's fills?**
 
 A model's tickets stay paper until it has 30 filled trades over 10 sessions
 and an average R minus its standard error above zero (`journal.py gate`).
+
+**The month rules say the same thing in calendar time.**
+- ICT Ep13: six profitable demo months in a row, and a written plan, before
+  live money.
+- TJR D27: three demo months over +10% a month, at one trade a day.
+- Why: one good month can be luck. Six in a row, or three over a bar,
+  rarely are.
+- So ICT 2022 stays on paper until 6 paper months in a row made money, and
+  TJR until 3 in a row averaged over +10R.
+
+**Don't push your edge** (ICT Ep11) and **the weekly objective** (Ep13).
+- A big win invites the next click: the feeling of being right is the
+  danger.
+- After a big real win, the next morning is paper.
+- Once the week has made its +5R objective, the rest of the week is paper.
+
+**Strategy against mechanism** (Powell, October 2026).
+- The idea is stable: a raid, displacement, then an entry in discount.
+- An exact trigger can go through a bad patch when the market's behavior
+  shifts. Powell keeps the strategy and changes the trigger: his 10 AM open
+  limit waits for 2 clean weeks, while his 5-minute rejection blocks keep
+  trading.
+- 1-minute entries are too noisy for a developing trader, so his
+  confirmations read the 5-minute candle.
 Only longs count; paper shorts are kept apart. The backtest so far sent 14
 tickets in 13 sessions and none filled, so there is **no evidence of an
 edge** yet, only a careful method waiting for data.
@@ -723,6 +825,18 @@ Then write the journal the TJR way (D46):
 - one improvement.
 
 Audit wins as strictly as losses. Log skipped setups too (D45; Werlein).
+
+The trade log does part of this for you:
+- It labels each logged trade with the table above (Werlein's 2x2) and
+  counts the four boxes each week.
+- A profit from a broken plan is called out as the most dangerous trap.
+  Werlein's example: a friend made $300,000 in a year and lost it all in a
+  week.
+- Every logged win gets TJR D21's five questions: bias, PD array, the
+  shift, targets at liquidity, the stop to breakeven.
+- Each trade also keeps its hindsight range (ICT Ep4): the most it could
+  have made from the fill to the close. Set against the R taken, it shows
+  whether the exits leave too much behind or protect the right amount.
 
 ## 13. Lessons from this tool's own days
 

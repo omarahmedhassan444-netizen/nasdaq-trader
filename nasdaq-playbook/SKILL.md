@@ -99,7 +99,12 @@ pre-market open, the 08:30 or the 10:00 open, no rally straight off the
 Werlein's four reasons a market moves, no Seek & Destroy day, and after a
 release TJR's fraction rule (bad for the dollar is a confluence; good for it
 counts against). TJR also skips a long when the 4H's last break of
-structure was down (D34). The 1H and 4H charts (built from 16 sessions of
+structure was down (D34). ICT 2022's entry must sit inside its opening range
+(Ep10: the open plus its distance to the Judas low), its limit goes live by
+17:45 Cairo (10:45 ET, Ep17), and it ignores the released numbers (Ep17).
+Werlein's SMT must show on the 5- or 15-minute chart too, and his target
+must not be past the all-time high. Powell's confirmations read the
+5-minute candle (October 2026). The 1H and 4H charts (built from 16 sessions of
 5-minute bars) add their swing highs and lows as liquidity and their
 untouched bullish FVGs and order blocks as tap zones (ICT Ep12, Ep40).
 Lunch, 19:00-20:00 Cairo (12:00-13:00 ET), has no new entries, and an open
@@ -108,13 +113,15 @@ ICT 2022 trade still short of TP1 sells half at 19:00 and goes to breakeven
 liquidity (ICT Ep7); none after 22:30 Cairo (15:30 ET); flat by 22:50 Cairo
 (15:50 ET).
 An hour earlier in the 6-hour weeks: the tool prints the right clock.
-`PLAYBOOK.md` Part 6 lists every rule of the consolidated reference and its
-setting in `models_settings`.
+`PLAYBOOK.md` Parts 6 and 7 list every rule of the consolidated reference and
+of the episode-by-episode inspection, with its setting in `models_settings`.
 
 ## Trade days and study days
 
 - FOMC, CPI, PPI and NFP days are STUDY days: the tool finds and journals the
   setups but prints no ticket (TJR D19, ICT Ep23 and Ep37, Powell).
+- The Fed Chair's speech and testimony days are STUDY days too (TJR D25);
+  the Vice Chair and the governors are a blackout around their minute.
 - NFP week: Monday to Wednesday only; never the day before the jobs report.
 - Other Red/Orange releases: no new entry from 5 minutes before to 30 after,
   at half size. Yellow is ignored; Gray is shown with no rule of its own.

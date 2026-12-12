@@ -131,10 +131,11 @@ first time the Mac was asleep in a session it rings your phone too. What it
 does, in order:
 
 1. **The day's rules.** The news calendar (Red and Orange US events only)
-   decides a trade day or a study day: CPI, PPI, NFP and FOMC days, the day
-   before CPI, PPI and NFP, NFP week after Wednesday, US bank holidays, the
-   Friday before a Monday holiday and days with no Red or Orange news are
-   STUDY days (the setups are found and journaled, no ticket). Other releases
+   decides a trade day or a study day: CPI, PPI, NFP and FOMC days, the Fed
+   Chair's speech and testimony days (TJR D25), the day before CPI, PPI and
+   NFP, NFP week after Wednesday, US bank holidays, the Friday before a
+   Monday holiday and days with no Red or Orange news are STUDY days (the
+   setups are found and journaled, no ticket). Other releases
    block entries from 5 minutes before to 30 after, at half size, and a
    resting limit is cancelled before the blackout starts. Besides Forex
    Factory it reads the official calendars themselves: the Federal Reserve
@@ -268,7 +269,13 @@ same four models run on the chart's mirror, so every rule is the same).
   once a week while it is learning), the PM on paper when the AM won.
 - Each model has its own edge gate: its tickets stay PAPER until its own
   record shows 30 filled trades over 10 sessions with an average R after
-  costs above zero by more than one standard error. The gate counts the long
+  costs above zero by more than one standard error. ICT 2022 also needs 6
+  profitable paper months in a row (ICT Ep13), and TJR 3 in a row averaging
+  over +10R a month (TJR D27). After a big real-money win the next morning is
+  paper, and so is the rest of a week that already made +5R (ICT Ep11, Ep13:
+  `big_win_x`, `weekly_goal_r`). Powell's mechanical 10 AM open entry stays
+  paper until each of the last 2 weeks had a clean, profitable one (his
+  October 2026 update). The gate counts the long
   trades only, the ones you can place; the paper shorts keep a record of their
   own ("Paper shorts: ..." in the summary and in `journal.py show`).
 - A paper short never blocks or shrinks a real-money long: a real-money
@@ -393,6 +400,21 @@ Every ticket, plan and alert carries the stock's chart link
 (`https://www.tradingview.com/chart/?symbol=NYSE%3ANET&interval=1`, on the
 stock's own exchange); on your phone a tap on the alert opens it. The tool
 still decides: the indicator shows the rules, it does not trade.
+
+**The screen the guide uses** (set it up once; nothing here changes what the
+tools do):
+
+- **Three panes (ICT Ep18)**: the layout button at the top right, the
+  three-chart layout with one tall chart on the right. Daily upper left, 1 hour
+  lower left, 15 minutes on the right (drop the right one to 5 or 1 minute to
+  enter). Click the link icon in each pane's top bar and link the symbol, so one
+  ticker drives all three. Hold Shift while you drag a level to snap it to a
+  candle's high, low, open or close.
+- **No green and red (Werlein)**: right click the chart, Settings, Symbol. Up
+  candles all white (body, border and wick); down candles black with the body
+  off and gray borders and wicks. Settings, Canvas: background solid
+  `#0A0A0A`. The colors take the emotion out of a candle; the indicator's own
+  lines keep their colors.
 
 ## Do the models work? The backtest
 

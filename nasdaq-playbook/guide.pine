@@ -49,7 +49,7 @@ newsWait = input.int(30, "Wait when a time has no /minutes", minval = 0, maxval 
 
 G_LVL = "Levels"
 showOpens = input.bool(true, "The 04:00, 08:30, 09:30 and 10:00 opens", group = G_LVL)
-showPrev = input.bool(true, "Yesterday's high, low and close; the 3-day high and low", group = G_LVL)
+showPrev = input.bool(true, "Yesterday's high, low and close; the 3-day high and low; each prior day's (ICT Ep18)", group = G_LVL)
 showWeek = input.bool(true, "Last week's high and low", group = G_LVL)
 showPre = input.bool(true, "The pre-market high and low", group = G_LVL)
 showLunch = input.bool(true, "The lunch low (from 13:00)", group = G_LVL)
@@ -268,6 +268,10 @@ var Lvl lvPDL = Lvl.new()
 var Lvl lvPDC = Lvl.new()
 var Lvl lv3H = Lvl.new()
 var Lvl lv3L = Lvl.new()
+var Lvl lvD2H = Lvl.new()           // ICT Ep18: each of the prior 3 days' highs and lows
+var Lvl lvD2L = Lvl.new()
+var Lvl lvD3H = Lvl.new()
+var Lvl lvD3L = Lvl.new()
 var Lvl lvPWH = Lvl.new()
 var Lvl lvPWL = Lvl.new()
 var Lvl lvPMH = Lvl.new()
@@ -353,6 +357,10 @@ if newDay
     lvlReset(lvPDC)
     lvlReset(lv3H)
     lvlReset(lv3L)
+    lvlReset(lvD2H)
+    lvlReset(lvD2L)
+    lvlReset(lvD3H)
+    lvlReset(lvD3L)
     lvlReset(lvPWH)
     lvlReset(lvPWL)
     lvlReset(lvPMH)
@@ -409,6 +417,10 @@ openTrack(o10)
 
 h3 = array.size(hi3) == 3 ? array.max(hi3) : na
 l3 = array.size(lo3) == 3 ? array.min(lo3) : na
+d2h = array.size(hi3) == 3 ? array.get(hi3, 1) : na
+d2l = array.size(lo3) == 3 ? array.get(lo3, 1) : na
+d3h = array.size(hi3) == 3 ? array.get(hi3, 0) : na
+d3l = array.size(lo3) == 3 ? array.get(lo3, 0) : na
 regTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 [pwh0, pwl0] = request.security(regTicker, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 // a new week's weekly bar starts at its first 09:30: before that the request can still hold the week before last
@@ -534,6 +546,10 @@ if intra
         lvl(lvPDC, pdc, dayT0, color.new(color.gray, 0), line.style_dashed, "yesterday's close " + px(pdc))
         lvl(lv3H, h3, dayT0, color.new(color.orange, 40), line.style_dotted, "3-day high " + px(h3))
         lvl(lv3L, l3, dayT0, color.new(color.teal, 40), line.style_dotted, "3-day low " + px(l3))
+        lvl(lvD2H, d2h == h3 ? na : d2h, dayT0, color.new(color.orange, 65), line.style_dotted, "the high 2 sessions back " + px(d2h) + " (ICT Ep18)")
+        lvl(lvD2L, d2l == l3 ? na : d2l, dayT0, color.new(color.teal, 65), line.style_dotted, "the low 2 sessions back " + px(d2l) + " (ICT Ep18)")
+        lvl(lvD3H, d3h == h3 ? na : d3h, dayT0, color.new(color.orange, 65), line.style_dotted, "the high 3 sessions back " + px(d3h) + " (ICT Ep18)")
+        lvl(lvD3L, d3l == l3 ? na : d3l, dayT0, color.new(color.teal, 65), line.style_dotted, "the low 3 sessions back " + px(d3l) + " (ICT Ep18)")
     if showWeek
         lvl(lvPWH, pwh, dayT0, color.new(color.orange, 20), line.style_dashed, "last week's high " + px(pwh))
         lvl(lvPWL, pwl, dayT0, color.new(color.teal, 20), line.style_dashed, "last week's low " + px(pwl))

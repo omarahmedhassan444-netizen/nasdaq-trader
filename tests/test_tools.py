@@ -542,14 +542,16 @@ class Day(unittest.TestCase):
         # GDDY's bearish day: two paper shorts passed the rules (not the focus: NET's B long wins the tie)
         self.assertEqual(valid, [("GDDY", "ict2022", False, "missed"), ("GDDY", "tjr", False, "invalid"),
                                  ("NET", "ict2022", True, "late"), ("NET", "powell10", True, "loss")])
-        self.assertEqual(len(doc["setups"]), 100)     # 42 longs (MOD's 13:0x lunch-low raid is before the PM raid)
-        self.assertEqual(sum(1 for s in doc["setups"] if s.get("side") == "short"), 58)
+        # 42 longs (MOD's 13:0x lunch-low raid is before the PM raid); MOD's Powell short at 10:02 was a 1-minute
+        # rejection block: Powell's confirmations read the 5-minute candle now (October 2026), so it never forms
+        self.assertEqual(len(doc["setups"]), 99)
+        self.assertEqual(sum(1 for s in doc["setups"] if s.get("side") == "short"), 57)
         w = workdir()
         shutil.copy(self.journal, os.path.join(w, "journal-models.json"))
         code, out = run("nasdaq-timemachine", "timemachine", ["review", "--week", "2026-12-07", "--now",
                                                               "2026-12-12 10:00"], w)
         self.assertEqual(code, 0, out)
-        self.assertIn("100 setups seen, 4 passed the rules, 2 ticketed.", out)
+        self.assertIn("99 setups seen, 4 passed the rules, 2 ticketed.", out)
         self.assertIn("**NET ICT 2022 16:53 Cairo (09:53 ET)** (YOUR TICKET, late)", out)
         self.assertIn("## TJR D46: the seven-part journal (write it in sentences)", out)
 

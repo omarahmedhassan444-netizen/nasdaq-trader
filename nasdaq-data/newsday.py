@@ -21,6 +21,8 @@ The rules, each named where it comes from:
     ICT Ep23 never trades FOMC live while learning and Ep37 makes NFP Friday a study day;
     Powell skips the AM session on FOMC days. These days are STUDY days: the tool still finds
     and journals the setups (TJR D48: mock-trade banned days), it prints no ticket.
+  - The Fed Chair's speech and testimony days: no trading, a study day (TJR D25: winning on a Chair speech by
+    luck is worse than losing). The Vice Chair and the governors are only a blackout at their minute.
   - NFP week: trade Monday to Wednesday only (ICT Ep36, Ep37: finish by Wednesday); never the day
     before the jobs report, CPI or PPI (Powell's third no-trade red flag: pre-CPI/PPI/NFP).
   - Other Red/Orange releases during the session: no new entry from 5 minutes before to
@@ -41,6 +43,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -94,6 +97,17 @@ def classify(title):
             "average hourly earnings" in t):
         return "NFP"
     return "other"
+
+
+CHAIR = re.compile(r"\bfed chair(man|woman)?\b")
+
+
+def chair_talks(e):
+    """The Fed Chair speaking or testifying (Forex Factory's "Fed Chair Powell Speaks", the Fed's own "Fed Chair
+    Warsh testifies"); never the Vice Chair, a governor or the FOMC press conference (an FOMC day already)."""
+    t = " " + str(e.get("title") or "").lower() + " "
+    return (e.get("kind") == "other" and "vice chair" not in t and bool(CHAIR.search(t)) and
+            any(w in t for w in SPEECH))
 
 
 def _et_of_iso(text):
@@ -385,6 +399,12 @@ def verdict(day, cal_doc=None, cfg=None, cal=None):
                    "FOMC": "TJR D19 bans FOMC days; ICT Ep23: never trade FOMC live while learning; Powell: no AM "
                            "session on FOMC days"}[k]
             no("%s at %s: no trading (%s)" % (WORDS[k], _at(day, e["time"] or "08:30"), why))
+    talk = [e for e in todays if chair_talks(e)]
+    if talk:
+        e = talk[0]
+        no("%s%s: no trading (TJR D25 bans the Fed Chair's speech and testimony days: winning on one by luck is worse "
+           "than losing, because it breaks your risk discipline)" % (e["title"], " at %s" % _at(day, e["time"])
+                                                                      if e.get("time") else ""))
     if "FOMC" in kinds:
         v["notes"].append("ICT Ep23 on FOMC: knee-jerk, whipsaw, repricing about 14:30 ET into a discount FVG, "
                           "then the real expansion; anchor Fibs wick to wick on FOMC/NFP (body to body normally).")

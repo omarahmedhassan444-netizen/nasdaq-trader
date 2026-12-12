@@ -63,11 +63,19 @@ plan file keeps New York times.
   an intermediate swing high (lower highs on both sides) moves the stop a tick
   under the order block that broke it (TRAIL).
 - **The opposing SMT**: the stock makes a higher high that its index does not
-  make, while in profit: Powell moves the stop to breakeven; Werlein trails it
-  under the lowest low between the two highs (once a trade). It needs the
-  index's bars (`manage` reads them).
+  make, or the index takes its high while the stock makes a lower one, while
+  in profit. Powell moves the stop to breakeven, and closes the trade at once
+  when it comes 75% or more of the way to the target (never risk the
+  reversal over the last points). Werlein's one exception to hands-off
+  management: before TP1 he sells half at the close and moves the stop to
+  breakeven or better ("conflicting SMT"); after TP1 he trails it under the
+  lowest low between the two highs (once a trade). It needs the index's bars
+  (`manage` reads them).
 - **Premise broken**: a close under an intermediate low that formed by
-  rebalancing a bullish FVG: sell the rest (ICT Ep12, Ep39).
+  rebalancing a bullish FVG: sell the rest (ICT Ep12, Ep39). On Werlein's
+  trades also a 5-minute close under a bullish 5-minute FVG that formed
+  after the fill: the draw flipped lower, out at that close, not at the
+  stop (`fvg_exit_models`).
 - **Time**: out after 2 hours in the trade (ICT Ep21) and flat by 22:50 Cairo
   (15:50 ET; 19:50 Cairo on a 13:00 early close): nothing overnight.
 

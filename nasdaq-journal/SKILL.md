@@ -92,6 +92,16 @@ target|tp|be|stop|time|flat|invalid|manual`, `--cause` (the root cause),
   it is learning. The log prints the next ticket's ladder.
 - **The week** runs Monday to Sunday (New York dates), picked by `--date` or
   today.
+- **Process against outcome** (Werlein's 2x2). Each logged trade is labeled
+  from `--followed` and its result: good process + profit (sustainable),
+  good process + loss (normal variance), bad process + loss (the expected
+  consequence), bad process + profit (the most dangerous trap: a profit
+  that builds false conviction). The week counts the four and calls out
+  any profit from a broken plan.
+- **The win audit** (TJR D21). Every logged win prints five questions to
+  answer in writing: was the bias aligned, did price reach the PD array,
+  was there a real shift (MSS/BOS), were the targets at liquidity, did the
+  stop go to breakeven properly.
 
 ## Steps
 

@@ -113,6 +113,10 @@ class Log(unittest.TestCase):
         # your $50 is over the guide's 1% of a $2,000 budget for ICT
         self.assertIn("Rule: $43.81 at the stop, over the guide's $20.00 for ICT 2022", out)
         self.assertIn("Setup journal: added to the setup journal as a ticket of ICT 2022", out)
+        self.assertIn("Werlein's 2x2  good process + profit: sustainable success", out)
+        self.assertIn("TJR D21's win audit (answer each in writing; a win is audited as strictly as a loss):", out)
+        self.assertIn("5 the stop moved to breakeven properly?               TP1 reached; you said: I placed the "
+                      "limit at 09:58 and moved the stop to breakeven at TP1", out)
 
     def test_a_loss_by_hand_moves_the_ladder(self):
         out = self.out2
@@ -121,6 +125,8 @@ class Log(unittest.TestCase):
         self.assertIn("Rule: -1.21R: worse than -1R", out)
         self.assertIn("Rule: you did not follow the plan", out)
         self.assertIn("Your next ticket: x0.5 of the guide's risk: after a loss of -1.21R: half risk", out)
+        self.assertIn("Werlein's 2x2  bad process + loss: the expected consequence", out)
+        self.assertNotIn("win audit", out)
 
     def test_the_same_trade_twice_is_refused(self):
         code, out = run("nasdaq-journal", "tradelog", [
@@ -162,13 +168,25 @@ class Log(unittest.TestCase):
                                         "why": ["worse than -1R", "plan not followed"]}])
         self.assertEqual((s["followed"], s["losing_weeks"]), ({"yes": 1, "of": 2}, 1))
         self.assertEqual(s["ict_ep4"]["irl"], {"yes": 1, "of": 1})
+        self.assertEqual(s["matrix"], {"good+profit": 1, "bad+loss": 1})
         code, out = run("nasdaq-journal", "tradelog", ["week", "--date", "2026-12-08", "--journal",
                                                        os.path.join(self.w, "journal.csv")], self.w)
         self.assertIn("Win rate      50.0% (1 of 2; breakeven is not a win)", out)
         self.assertIn("A losing week. One is not a streak (TJR D41", out)
+        self.assertIn("Process       good + profit 1, bad + loss 1 (Werlein's 2x2: process against outcome)", out)
         code, out = run("nasdaq-journal", "tradelog", ["show", "--journal", os.path.join(self.w, "journal.csv")],
                         self.w)
         self.assertEqual(len(out.strip().splitlines()), 2)
+
+    def test_werleins_process_and_outcome(self):
+        self.assertEqual(TL.matrix("no", "win")[0], "bad+profit")
+        self.assertIn("the most dangerous trap", TL.matrix("partly", "win")[1])
+        self.assertEqual(TL.matrix("yes", "loss")[1], "good process + loss: normal variance, another day at the office")
+        self.assertEqual(TL.matrix("", "win"), (None, None))                     # you did not say
+        lines = TL.describe_week(dict(TL.summarize([], D), trades=1, wins=1, win_rate_pct=100.0, average_r=1.0,
+                                      total_r=1.0, total_usd="10", matrix={"bad+profit": 1}))
+        self.assertIn("  1 profit from a broken plan: the most dangerous trap (Werlein). They build false conviction; "
+                      "log them as rule breaks, not as wins.", lines)
 
     def test_losing_weeks(self):
         rows = [{"date": d, "pnl_r": r} for d, r in (("2026-11-23", "-1"), ("2026-11-30", "-0.5"), ("2026-12-07", "-1"),
@@ -198,11 +216,14 @@ class GuideRisk(unittest.TestCase):
         self.assertEqual(JR.daily_cap(dict(cfg, max_daily_loss_usd=40))[0], 40.0)         # yours when smaller
 
     def test_real_money_starts_at_the_learning_size(self):
-        gate_open = [dict(ticket("2026-11-%02d" % (1 + k % 10), 1.5 if k % 3 else -1.0, model="tjr", sym="S%d" % k),
-                          ticketed=False) for k in range(30)]
+        # TJR D27: three profitable paper months in a row (September to November), over +10R a month on average
+        gate_open = [dict(ticket("2026-%02d-%02d" % (9 + k // 10, 1 + k % 10), 2.5 if k % 3 else -1.0, model="tjr",
+                                 sym="S%d" % k), ticketed=False) for k in range(30)]
         doc = {"setups": gate_open}
         cfg = dict(self.CFG, paper=False, max_loss_per_trade_usd=1000)
         self.assertTrue(JR.real_money(cfg, doc, "tjr", D))
+        short = {"setups": [x for x in gate_open if x["date"] >= "2026-11"] * 3}     # one month only: still paper
+        self.assertFalse(JR.real_money(cfg, short, "tjr", D))
         r = JR.ticket_risk(cfg, "tjr", doc, {"trade": True, "size": 1.0}, D)
         self.assertEqual((r["max_loss"], r["real"]), (250.0, True))               # TJR's 1% for the first 30
         self.assertIn("a model's first 30 real trades", r["how"])

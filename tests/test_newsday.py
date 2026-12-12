@@ -152,6 +152,21 @@ class Verdict(unittest.TestCase):
         wed = self.v("2026-12-09", doc)                                      # FOMC, and CPI on Thursday
         self.assertTrue(any("the day before CPI" in r for r in wed["reasons"]))
 
+    def test_a_fed_chair_speech_day_is_for_study(self):
+        doc = doc_with([{"date": "2026-12-16", "time": "12:30", "title": "Fed Chair Warsh speaks", "kind": "other",
+                         "impact": "high", "source": "fed"},
+                        {"date": "2026-12-17", "time": "10:00", "title": "Fed Vice Chair Bowman testifies",
+                         "kind": "other", "impact": "high", "source": "fed"}],
+                       covered=(("2026-12-14", "2026-12-18"),))
+        wed = self.v("2026-12-16", doc)
+        self.assertEqual((wed["trade"], wed["study"]), (False, True))
+        self.assertIn("TJR D25", wed["reasons"][0])
+        thu = self.v("2026-12-17", doc)                 # the Vice Chair: a blackout at her minute, not a ban
+        self.assertTrue(thu["trade"])
+        self.assertEqual(thu["blackouts"][0][:2], ("09:55", "10:30"))
+        self.assertFalse(N.chair_talks({"title": "FOMC press conference (Chair Warsh)", "kind": "FOMC"}))
+        self.assertTrue(N.chair_talks({"title": "Fed Chair Powell Testifies", "kind": N.classify("Fed Chair Powell Testifies")}))
+
     def test_the_real_week_of_2026_12_07(self):
         # Forex Factory's week as the Mac read it on 2026-12-09, saved with the kinds an older classifier gave
         # (a Fed speech as "FOMC", nonfarm productivity as "NFP"): loading classifies them again from the title

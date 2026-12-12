@@ -55,11 +55,13 @@ import models as M  # noqa: E402
 import newsday as N  # noqa: E402
 import ict as I  # noqa: E402
 import journal as JR  # noqa: E402
+import bias as B  # noqa: E402
 
 OUT = os.path.join(E.WORK, "modeltest.json")
 FILLED = JR.FILLED
 LEARNING_WEEK = JR.LEARNING_WEEK  # as day.py: ICT once a week while a model is learning (every model is, on paper)
 COOL_MIN = 3                     # Werlein: 3 minutes between trades
+MONTHLY = {}                     # the last reading's monthly candles (fetch, read_saved): {SYM: bars}
 
 
 def say(*a):
@@ -97,9 +99,10 @@ def days_with_bars(bars):
 
 
 def run(five, daily, fine, step, ext=None, index=None, cfg=None, models=M.MODELS, watch=20, min_rvol=1.5,
-        days=None, progress=None):
+        days=None, progress=None, monthly=None):
     """five = {SYM: 5m bars} (the in-play ranking), daily = {SYM: 1d bars}, fine = {SYM: bars} at `step` minutes
-    (1 or 5) for the models, ext = {SYM: extended-hours 5m bars}, index = {"QQQ": bars, "SPY": bars} at `step`.
+    (1 or 5) for the models, ext = {SYM: extended-hours 5m bars}, index = {"QQQ": bars, "SPY": bars} at `step`,
+    monthly = {SYM: 1mo bars} (the all-time high each day, bias.all_time; none: no all-time high on the map).
     -> list of rows {date, symbol, setup..., focus, result (lead), result0 (no heads-up), study}"""
     cfg = cfg or {}
     st_r = R.settings(cfg)
@@ -124,7 +127,10 @@ def run(five, daily, fine, step, ext=None, index=None, cfg=None, models=M.MODELS
         cands, _, _ = P.rank(five_d, daily, d, st_r, None, now)     # rank() reads the bars closed by 09:35
         wl = P.watchlist(cands, watch, min_rvol)
         info = dict((c["symbol"], P.in_play_info(c, daily.get(c["symbol"]), d, (ext or {}).get(c["symbol"]),
-                                                  hist=five.get(c["symbol"])))
+                                                  hist=five.get(c["symbol"]),
+                                                  ath=B.all_time((monthly or {}).get(c["symbol"]),
+                                                                 daily.get(c["symbol"]), d)[0]
+                                                  if (monthly or {}).get(c["symbol"]) else None))
                     for c in wl)
         focus = set(P.focus([c["symbol"] for c in wl], info, int(st.get("focus") or 0)))
         idx = dict((s, M.session_bars(b, d, step)) for s, b in (index or {}).items())
@@ -327,11 +333,14 @@ def report(rows, models, step, cfg=None):
     return out
 
 
-def fetch(symbols, interval, n_fine, save=None):
+def fetch(symbols, interval, n_fine, save=None, monthly=True):
     say("Reading 5-minute bars (64 sessions), daily bars and extended hours for %d stocks..." % len(symbols))
     r5 = E.chart_many(symbols, "5m", E.MAX_BARS)
     rd = E.chart_many(sorted(r5["ok"]), "1d", 300)
     rx = E.chart_many(sorted(r5["ok"]), "5m", E.MAX_BARS, extended_hours=True)
+    MONTHLY.clear()
+    if monthly:                                  # the all-time high (not kept by the archive: read it when testing)
+        MONTHLY.update((s, x["bars"]) for s, x in E.chart_many(sorted(r5["ok"]), "1mo", 600)["ok"].items())
     five = dict((s, x["bars"]) for s, x in r5["ok"].items())
     daily = dict((s, x["bars"]) for s, x in rd["ok"].items())
     ext = dict((s, x["bars"]) for s, x in rx["ok"].items())
@@ -346,7 +355,7 @@ def fetch(symbols, interval, n_fine, save=None):
     index = dict((s, fine.pop(s)) for s in ("QQQ", "SPY") if s in fine)
     if save:
         for sub, data in (("5m", five), ("1d", daily), ("ext", ext), (interval if interval == "1m" else "fine", fine),
-                          ("index", index)):
+                          ("index", index), ("1mo", MONTHLY)):
             os.makedirs(os.path.join(save, sub), exist_ok=True)
             for s, bars in data.items():
                 with open(os.path.join(save, sub, s + ".json"), "w") as fh:
@@ -407,6 +416,8 @@ def read_saved(folder, interval):
     five, daily = load("5m"), load("1d")
     fine = load("1m" if interval == "1m" else "fine") or dict(five)
     index = load("index")
+    MONTHLY.clear()
+    MONTHLY.update(load("1mo"))                  # the monthly candles, when the folder keeps them (the all-time high)
     if interval == "5m":     # an archive keeps the index's 1-minute bars: as 5-minute bars for a 5-minute test
         index = dict((s, resample(b, 300)) for s, b in index.items())
     return five, daily, fine, load("ext"), index
@@ -472,7 +483,7 @@ def main(argv=None):
         five, daily, fine, ext, index = read_saved(a.offline, a.interval)
     else:
         syms = [E.norm_symbol(s) for s in a.symbols] or [r["symbol"] for r in P.pool_rows(cfg, a.top)]
-        five, daily, fine, ext, index = fetch(syms, a.interval, E.MAX_BARS, a.save)
+        five, daily, fine, ext, index = fetch(syms, a.interval, E.MAX_BARS, a.save, monthly=not a.archive_only)
         if a.archive:
             kept = archive(a.archive, five, daily, fine, ext, index)
             say("Kept %d stocks' bars in %s: %d sessions now%s." % (
@@ -486,7 +497,7 @@ def main(argv=None):
         len(fine), len(days), a.interval, days[0] if days else "-", days[-1] if days else "-", a.watch,
         a.watch_rvol, ", ".join(M.NAMES[m] for m in models)))
     rows = run(five, daily, fine, step, ext, index, cfg, models, a.watch, a.watch_rvol, days,
-               progress=lambda d, n: say("  %s: %d setups so far" % (d, n)))
+               progress=lambda d, n: say("  %s: %d setups so far" % (d, n)), monthly=MONTHLY)
     out = report(rows, models, step, cfg)
     out.update({"created_by": "nasdaq-data modeltest.py", "interval": a.interval, "days": [str(d) for d in days],
                 "stocks": len(fine), "watch": a.watch, "note": "Past prices only; not financial advice."})

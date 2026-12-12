@@ -125,9 +125,10 @@ the next one: the journal that opens a model's edge gate is the one kept by
   2 filled with the 5-minute heads-up), so every model's tickets are PAPER
   until its own journal shows one (`nasdaq-data/journal.py gate`). Going live
   is the user's own decision, in their own config. Not financial advice.
-- **Study days.** CPI, PPI, NFP and FOMC days, the day before CPI, PPI and
-  NFP, NFP week after Wednesday, bank holidays and blank-calendar days are
-  study days: setups, no tickets (`nasdaq-data/newsday.py`).
+- **Study days.** CPI, PPI, NFP and FOMC days, the Fed Chair's speech and
+  testimony days, the day before CPI, PPI and NFP, NFP week after Wednesday,
+  bank holidays and blank-calendar days are study days: setups, no tickets
+  (`nasdaq-data/newsday.py`).
 - **Nothing here places an order.** Never connect to a broker, never ask for
   logins, passwords, PINs, card or account details. Every order is a ticket
   the user types in by hand, only after `nasdaq-risk` passed that exact order
