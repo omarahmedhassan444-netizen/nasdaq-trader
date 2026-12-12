@@ -545,10 +545,11 @@ class ReviewFixes(unittest.TestCase):
         got = []
         c.on_sleep = lambda a, b: got.append((a, b))
         t0 = datetime.datetime(2026, 12, 10, 14, 0)
-        with mock.patch.object(D_.E, "utc_now", side_effect=[t0, t0 + datetime.timedelta(minutes=1),
-                                                             t0 + datetime.timedelta(minutes=30)]), \
-                mock.patch.object(D_, "say"):
-            c.now(), c.now(), c.now()
+        mins = [0, 1, 30, 36]                       # the wall clock
+        mono = [0, 60, 120, 480]                    # asleep 28 minutes, then 6 minutes reading stocks
+        with mock.patch.object(D_.E, "utc_now", side_effect=[t0 + datetime.timedelta(minutes=x) for x in mins]), \
+                mock.patch.object(D_.time, "monotonic", side_effect=mono), mock.patch.object(D_, "say"):
+            c.now(), c.now(), c.now(), c.now()
         self.assertEqual(got, [(t0 + datetime.timedelta(minutes=1), t0 + datetime.timedelta(minutes=30))])
 
     def test_2_the_gate_counts_the_longs(self):

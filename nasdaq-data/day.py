@@ -110,7 +110,7 @@ SETTLE = 5            # seconds after a bar closes before it is read
 RECORD_AFTER = 5      # minutes after the close before the journal is written
 DOWN_MINUTES = 10     # minutes without data before NO CONNECTION is pushed
 LATE_SECONDS = 300    # data this late makes every setup LATE: DATA LATE is pushed
-SLEEP_GAP = 180       # a gap this long between two clock readings means the computer slept
+SLEEP_GAP = 180       # this many seconds more on the wall clock than on the monotonic one: the computer slept
 FED_EVERY = 10        # minutes between two reads of the Fed's RSS feeds during the session
 NEWS_EVERY = 5        # minutes between two reads of the focus stocks' headlines and SEC filings
 POWER_EVERY = 15      # minutes between two checks of the Mac's charger and lid during the session
@@ -210,18 +210,23 @@ class Clock(object):
     def __init__(self, start=None):
         self.sim = start
         self.prev = None
+        self.prev_m = None          # time.monotonic() then: it stops while the computer sleeps (macOS, Linux)
         self.slept = []
         self.on_sleep = None        # called (asleep from, awake at) when a sleep gap is found
 
     def now(self):
         t = self.sim if self.sim is not None else E.utc_now()
-        if self.prev is not None and (t - self.prev).total_seconds() > SLEEP_GAP and self.sim is None:
+        m = time.monotonic()
+        # asleep = the wall clock ran on while the monotonic clock stood still; a long task (reading 1,700
+        # stocks takes minutes) moves both, so it is never taken for sleep
+        if self.prev is not None and self.sim is None and \
+                (t - self.prev).total_seconds() - (m - self.prev_m) > SLEEP_GAP:
             self.slept.append((stamp(self.prev), stamp(t)))
             say("%s  the computer was asleep from %s to %s: nothing was checked then." % (stamp(t), stamp(self.prev),
                                                                                        stamp(t)))
             if self.on_sleep:
                 self.on_sleep(self.prev, t)
-        self.prev = t
+        self.prev, self.prev_m = t, m
         return t
 
     def sleep(self, seconds):
