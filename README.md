@@ -333,11 +333,14 @@ US-market broker works. Before you pick one, check:
    platform or market-data fees, and what it costs to send dollars from
    Egypt, convert pounds and withdraw. Set them in `trader-us/config.json`
    (`commission_per_share`, `commission_per_order`; back it up first). On
-   $2,000 a fee per order weighs most: $1 on the buy and $1 on the sell is
-   about a quarter of a typical $8 risk, so the tools then skip a ticket
-   whose costs pass 0.25R. `python3 nasdaq-data/modeltest.py --offline
-   trader-us/bars` then shows what the fees would have done to the past
-   tickets.
+   $2,000 a fee per order weighs most: a ticket risks $1.50 to $9, and $1
+   on the buy and $1 on the sell is a quarter of that or more, so the tools
+   skip a ticket whose costs pass 0.25R. On the 13 backtest sessions a $1
+   fee per order would have skipped all 8 tickets; $0.50 let 4 through. So
+   on $2,000 look for **no fee per order and no minimum per order** (a
+   minimum is a fee per order at this size). `python3
+   nasdaq-data/modeltest.py --offline trader-us/bars` then shows what a
+   broker's fees would have done to the past tickets.
 3. **A cash account** (`account_type`: cash): no borrowing, no
    pattern-day-trader count; it buys only with settled cash (T+1), which the
    risk check keeps.

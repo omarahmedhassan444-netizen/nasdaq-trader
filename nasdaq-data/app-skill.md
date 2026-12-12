@@ -72,6 +72,7 @@ The guides are in this skill's folder, next to this SKILL.md.
 | the stop, TP1, the target and managing the trade | `nasdaq-exit/GUIDE.md` |
 | the models on a stock's past sessions, the weekend review | `nasdaq-timemachine/GUIDE.md` |
 | how many shares | `nasdaq-budget/GUIDE.md` |
+| which broker, a broker's fees | `README.md` ("Choosing a broker: what to check") and `nasdaq-budget/GUIDE.md` |
 | the risk check (limits, T+1, PDT, earnings) | `nasdaq-risk/GUIDE.md` |
 | the ticket, yes or no to it, log a fill, flatten | `nasdaq-broker/GUIDE.md` |
 | log a closed trade, my win rate, average R, the week | `nasdaq-journal/GUIDE.md` |

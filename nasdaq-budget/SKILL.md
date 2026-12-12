@@ -73,7 +73,11 @@ loss with the user. Every number in it is a starting value:
 - `commission_per_order` (0): a broker's flat fee an order, in dollars. It is
   paid on the buy and the sell whatever the shares, so it comes off the max
   loss before the shares are counted ($50 with a $1 fee leaves $48 for the
-  stop), and day.py skips a ticket whose fees and costs pass 0.25R.
+  stop), and day.py skips a ticket whose fees and costs pass 0.25R. On
+  $2,000 that is most tickets: on the backtest's 13 sessions a $1 fee per
+  order would have skipped all 8, $0.50 let 4 through. Choosing a broker:
+  `README.md`, "Choosing a broker: what to check"; set the fees only when
+  the user gives their broker's, with the config backed up first.
 - When the budget binds, not the max loss (a tight stop needs more shares
   than the budget buys), the plan says so and what it really risks: that is
   the right size for the stop. Never widen the stop to use the rest.

@@ -232,7 +232,7 @@ def tickets(rows, cfg=None):
                                 "one share risks more than the ticket's max loss"))
                 continue
             if fee_r and M.cost_r(r["entry"], risk_ps, st_c) + fee_r > float(st_c["max_cost_r"]):
-                skipped.append((r, "the broker's fee per order on %d shares" % pos["qty"]))
+                skipped.append((r, "the broker's fee per order on %d share%s" % (pos["qty"], "" if pos["qty"] == 1 else "s")))
                 continue
             t = {"row": r, "max_loss": pos["loss_usd"], "wanted": tr["max_loss"], "factor": tr["factor"],
                  "usd": None, "qty": pos["qty"], "budget_binds": pos["budget_binds"]}
