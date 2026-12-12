@@ -251,6 +251,25 @@ class OneTrade(unittest.TestCase):
         self.assertIn("= $143.09 at the stop, over the guide's $125 for this ticket: $250.00 (1% of $25,000.00: ICT: "
                       "0.25-0.5% while developing, 1% max (Ep7, Ep41)) x0.5 (the news size x0.5)", out)
 
+    def test_the_brokers_fee_per_order_counts_in_the_loss(self):
+        # 13 shares sized for a $50 loss, then a $5 fee on the buy and on the sell: $56.50 at the stop, over $50
+        w = self.copy()
+        cfg = read_json(os.path.join(w, "config.json"))
+        cfg["commission_per_order"] = 5
+        write_json(os.path.join(w, "config.json"), cfg)
+        code, out = self.check(w)
+        self.assertEqual(code, 1, out)
+        self.assertIn("loss: 13 shares x (3.37 risk + 0.2073 costs) a share + $10 order fees = $56.50 at the stop, "
+                      "over the guide's $50 for this ticket", out)
+        w = self.copy("config.json", "plan.json")
+        cfg = read_json(os.path.join(w, "config.json"))
+        cfg["commission_per_order"] = 5
+        write_json(os.path.join(w, "config.json"), cfg)
+        code, out = run("nasdaq-budget", "size", ["--now", NOW], w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("$50 max loss - $10 order fees", out)
+        self.assertIn("Max loss at the stop, with costs: $49.35", out)        # 11 shares x 3.5773 + $10
+
     def test_plan_alerts(self):
         w = self.copy("config.json", "plan.json")
         _, out = run("nasdaq-alerts", "alerts", ["add", "--from-plan", "--date", "2026-12-07"], w)

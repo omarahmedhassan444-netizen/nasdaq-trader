@@ -79,12 +79,13 @@ class Pack(unittest.TestCase):
             with open(os.path.join(PACK, *rel), encoding="utf-8") as fh:
                 return " ".join(fh.read().split())
         data = read("nasdaq-data", "SKILL.md")
-        for line in ("61 passed every rule", "only 3 filled", "14 sent, 0 filled", "no evidence of an edge"):
+        for line in ("53 passed every rule", "only 2 filled", "8 sent, 1 filled", "no evidence of an edge"):
             self.assertIn(line, data)
         readme = read("README.md")
-        for line in ("There is no evidence of an edge.", "**14 sent**", "**0 filled**", "lost 9.6R"):
+        for line in ("There is no evidence of an edge.", "**8 sent**", "**1 filled: -1.17R, -$7.55**", "lost 3.7R",
+                     "Choosing a broker: what to check"):
             self.assertIn(line, readme)
-        self.assertIn("3 filled with the 5-minute heads-up", read("nasdaq-data", "app-skill.md"))
+        self.assertIn("2 filled with the 5-minute heads-up", read("nasdaq-data", "app-skill.md"))
         for s in ORDER_PATH:
             self.assertIn("too few filled trades in their backtest to show an edge", read(s, "SKILL.md"), s)
 

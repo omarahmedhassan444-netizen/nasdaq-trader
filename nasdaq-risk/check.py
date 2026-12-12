@@ -67,7 +67,8 @@ What blocks an entry (on top):
                 entry is the limit price. Costs, as the models count them:
                 fee_pct of both sides' value, slippage_pct of the stop's side
                 (a stop-loss leaves at market; a limit entry pays none) and
-                commission_per_share each side. The max loss is the guide's
+                commission_per_share each side, plus commission_per_order
+                on the buy and the sell. The max loss is the guide's
                 for the plan's model, the same one nasdaq-budget sized it to
                 (nasdaq-data journal.py ticket_risk: ICT 1% of the budget,
                 TJR 3%, Werlein 2%, Powell 1%, never over your
@@ -123,7 +124,7 @@ DEFAULTS = {
     "min_order_usd": 100, "max_loss_per_trade_usd": 100, "max_daily_loss_usd": 300, "max_trades_per_day": 3,
     "max_orders_per_day": 10, "min_reward_risk": 1.0, "require_stop": True,
     "no_entries_before": "09:35", "no_entries_after": "15:30", "flat_by": "15:50",
-    "fee_pct": 0.003, "slippage_pct": 0.05, "commission_per_share": 0.0,
+    "fee_pct": 0.003, "slippage_pct": 0.05, "commission_per_share": 0.0, "commission_per_order": 0.0,
     "account_type": "cash", "broker_enforces_pdt": False, "earnings_blackout": True,
     "paper": True, "blocked": [], "allow_options": False, "allow_margin": False,
     "allow_short": False,
@@ -702,7 +703,8 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                                     + float(c.get("slippage_pct") or 0) / 100.0 * slip_on
                                     + 2 * float(c.get("commission_per_share") or 0), 4)
                     shares = q if q is not None else ((value or 0) / ref)
-                    max_loss = round(shares * (risk_ps + cost_ps), 2)
+                    order_fees = 2 * float(c.get("commission_per_order") or 0) if shares else 0.0
+                    max_loss = round(shares * (risk_ps + cost_ps) + order_fees, 2)
                     cap = _f(c.get("max_loss_per_trade_usd"))
                     gcap = (guide.get("caps") or {}).get(plan.get("model"))
                     if gcap and (not cap or gcap["max_loss"] < cap):
@@ -711,8 +713,10 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     else:
                         cap_text = "your %s max loss per trade" % money(cap or 0)
                     if cap and max_loss > cap + CENT:
-                        later.append("loss: %s shares x (%s risk + %.4f costs) a share = %s at the stop, over %s"
-                                     % (_num(shares), _p(risk_ps, ref), cost_ps, money(max_loss), cap_text))
+                        later.append("loss: %s shares x (%s risk + %.4f costs) a share%s = %s at the stop, over %s"
+                                     % (_num(shares), _p(risk_ps, ref), cost_ps,
+                                        (" + %s order fees" % money(order_fees)) if order_fees else "",
+                                        money(max_loss), cap_text))
                     min_rr = _f(c.get("min_reward_risk"))
                     if target:
                         if (long and target <= ref + CENT) or (not long and target >= ref - CENT):

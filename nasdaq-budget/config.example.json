@@ -17,6 +17,7 @@
   "fractional": false,
   "fee_pct": 0.003,
   "commission_per_share": 0.0,
+  "commission_per_order": 0.0,
   "slippage_pct": 0.05,
   "broker": "your broker",
   "manual": true,
@@ -40,6 +41,7 @@
   "_notes": {
     "budget": "USD 25,000 and USD 100 max loss a trade (0.4%) are starting values: change them to yours.",
     "fee_pct": "Each side, in percent. 0.003% covers the SEC fee on sales ($20.60 per $1 million since April 2026) and FINRA's small per-share fee. Add your broker's commission: per share in commission_per_share (Interactive Brokers Pro: about 0.005), or as a percent here.",
+    "commission_per_order": "Your broker's flat fee for each order, in dollars (0 if it has none). Set it once you pick a broker: it is charged on the buy and on the sell whatever the shares, so it is taken off the max loss before the shares are counted, and a ticket whose fees and costs come to more than 0.25R is skipped (ICT Ep24). On a small budget it matters: $1 an order on a $2,000 budget is about a quarter of the risk of a typical tight stop.",
     "slippage_pct": "Each side, in percent: what crossing the bid/ask and a fast fill cost on top of the fees. Used in the backtest and the odds, and added to the max loss at the stop.",
     "account_type": "cash or margin. A cash account may only buy with settled cash: US trades settle the next business day (T+1), so the money from a sale today cannot pay for another trade that you sell today. The risk check blocks that (a good-faith violation).",
     "broker_enforces_pdt": "FINRA ended the $25,000 pattern-day-trader rule on June 4, 2026, but brokers may keep it until October 20, 2027. If yours still does and your margin account is under $25,000, set true: the risk check then allows 3 day trades in 5 business days.",
@@ -50,6 +52,7 @@
     "notify_ntfy_topic": "Run python3 nasdaq-alerts/alerts.py notify-setup to make one, then install the free ntfy app and subscribe to it.",
     "exchanges": "The universe: every common stock on these exchanges (AMEX is NYSE American) at min_price or more that trades min_dollar_volume a day.",
     "watch_n": "How many stocks in play the models watch each day: the highest opening-range relative volume first, at least watch_min_rvol times their own average. The 2 highest with a bullish daily bias are FOCUS, the only ones that can get a ticket (TJR D4, D29).",
+    "keep_candles": "Not set = true: after the close on the week's last session day.py keeps the week's 1-minute candles of the 300 most traded stocks in trader-us/bars (about 1 GB a year), so the backtest can test weeks and months, not only the dozen sessions TradingView keeps. Set false to skip it.",
     "guide_risk": "Not set = true: a ticket risks max_loss_per_trade_usd but never more than the study guide allows for its model (ICT 1% of the budget, TJR 3%, Werlein 2%, Powell 1%; a model's first 30 real-money trades less), and a day at most 3% of the budget. Set \"guide_risk\": false to use your own max loss for every ticket."
   }
 }

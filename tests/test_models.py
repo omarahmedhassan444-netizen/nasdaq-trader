@@ -446,7 +446,7 @@ class Playbook(unittest.TestCase):
         # UNDERSTANDING.md: the paragraphs about one idea under their headings, a lead-in with its list
         out = self.pb("why", "adverse")
         self.assertIn("== 8. Why the risk rules are what they are", out)
-        self.assertIn("lost 9.6R", out)
+        self.assertIn("lost 3.7R", out)
         out = self.pb("why", "smt")                  # a heading that matches brings its whole section
         self.assertIn("=== SMT", out)
         self.assertIn("the stronger one is being accumulated", out)
@@ -477,9 +477,9 @@ class Understanding(unittest.TestCase):
     def test_the_backtest_is_the_readmes(self):
         with open(os.path.join(PACK, "README.md"), encoding="utf-8") as fh:
             readme = " ".join(fh.read().split())
-        for fact in ("3,036", "1,562", "lost 9.6R", "14 sent"):
+        for fact in ("3,236", "1,045", "lost 3.7R", "8 sent", "-7.1R"):
             self.assertIn(fact, readme)
-        for fact in ("3,036 setups", "1,562 of 3,036", "lost 9.6R", "14 tickets", "no evidence of an edge"):
+        for fact in ("3,236 setups", "1,045 of 3,236", "lost 3.7R", "8 tickets", "no evidence of an edge", "-7.1R"):
             self.assertIn(fact, self.text)
 
     def test_understanding_only_adds_care(self):

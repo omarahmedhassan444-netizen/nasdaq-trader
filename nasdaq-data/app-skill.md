@@ -120,8 +120,8 @@ the next one: the journal that opens a model's edge gate is the one kept by
 - **State the data delay** the tools report, and tell the user to check the
   live price in their broker app before acting.
 - **Paper by default.** The guide's four models have too few filled trades
-  to show an edge (13 sessions of 300 stocks: 61 setups passed every rule,
-  3 filled with the 5-minute heads-up), so every model's tickets are PAPER
+  to show an edge (13 sessions of 300 stocks: 53 setups passed every rule,
+  2 filled with the 5-minute heads-up), so every model's tickets are PAPER
   until its own journal shows one (`nasdaq-data/journal.py gate`). Going live
   is the user's own decision, in their own config. Not financial advice.
 - **Study days.** CPI, PPI, NFP and FOMC days, the day before CPI, PPI and

@@ -3,7 +3,8 @@
 
     python3 nasdaq-data/journal.py                 # the last 20 setups and each model's record
     python3 nasdaq-data/journal.py week            # this week's review (ICT Ep18, TJR D42/D46, Werlein's Sunday stats)
-    python3 nasdaq-data/journal.py gate            # each model's paper record and whether it may go real
+    python3 nasdaq-data/journal.py gate            # each model's paper record, whether it may go real, the pace
+    python3 nasdaq-data/journal.py rules           # what each rule saved or cost: the setups it alone stopped
     python3 nasdaq-data/journal.py ladder          # today's risk: the drawdown ladder and the day's caps
     python3 nasdaq-data/journal.py rate 8 --note "followed every rule; skipped two C setups"
     python3 nasdaq-data/journal.py note --emotion calm --cause "-" --improve "wait for the 5-minute close"
@@ -40,6 +41,7 @@ Not financial advice.
 """
 
 import argparse
+import collections
 import datetime
 import math
 import os
@@ -102,7 +104,7 @@ def row(s, res=None, ticketed=False, study=False, size=None):
     """The journal's copy of a setup (models.make) and its played-out result (models.simulate)."""
     keep = ("date", "symbol", "model", "name", "variant", "confirm_hm", "live_hm", "expire_hm", "entry", "stop", "tp1",
             "tp2", "target", "risk", "rr", "rr_tp1", "rr_tp2", "grade", "extras", "setup", "confluences", "why_not",
-            "tp1_label", "tp2_label", "target_label", "notes", "session", "focus", "real", "side", "pivot")
+            "tp1_label", "tp2_label", "target_label", "notes", "session", "focus", "real", "side", "pivot", "fails")
     out = dict((k, s.get(k)) for k in keep)
     out["ticketed"] = bool(ticketed)
     out["study"] = bool(study)
@@ -241,6 +243,37 @@ def ticket_risk(cfg, model, doc, verdict, day, bias_size=1.0, bias_notes=(), tod
             "real": bool(real), "ladder": lad}
 
 
+def position(cfg, entry, risk, max_loss):
+    """Whole shares for a long ticket the way nasdaq-budget sizes it: the max loss, less the broker's fee per order
+    on the buy and the sell, over the risk a share with its costs (fee_pct both sides, slippage_pct on the stop,
+    commission_per_share both sides), but never more than the budget allows (the cash buffer, max_position_pct,
+    max_order_usd). A small budget with a tight stop risks far less than the max loss: the budget binds.
+    -> {"qty", "risk_usd" (qty x risk: what R is counted in), "loss_usd" (the loss at the stop with every cost,
+    as nasdaq-budget prints it), "budget_binds"}"""
+    cfg = cfg or {}
+    entry, risk = float(entry), float(risk)
+    if risk <= 0 or entry <= 0:
+        return {"qty": 0, "risk_usd": 0.0, "loss_usd": 0.0, "budget_binds": False}
+    stop = entry - risk
+    fee_ps = ((float(cfg.get("fee_pct") or 0) * (entry + stop) + float(cfg.get("slippage_pct") or 0) * stop) / 100.0
+              + 2 * float(cfg.get("commission_per_share") or 0))
+    fees = 2 * float(cfg.get("commission_per_order") or 0)
+    room_loss = float(max_loss or 0) - fees
+    want = int(room_loss // (risk + fee_ps)) if room_loss > 0 else 0
+    budget = float(cfg.get("budget") or 0)
+    caps = []
+    if budget:
+        caps.append(budget * (1 - float(cfg.get("cash_buffer_pct") or 0) / 100.0))
+        if cfg.get("max_position_pct"):
+            caps.append(budget * float(cfg["max_position_pct"]) / 100.0)
+    if cfg.get("max_order_usd"):
+        caps.append(float(cfg["max_order_usd"]))
+    room = int(min(caps) // entry) if caps else want
+    qty = max(0, min(want, room))
+    return {"qty": qty, "risk_usd": round(qty * risk, 2),
+            "loss_usd": round(qty * (risk + fee_ps) + (fees if qty else 0), 2), "budget_binds": room < want}
+
+
 def risk_parts(r):
     """How ticket_risk got there: "$20.00 (1% of $2,000.00: ...) x0.5 (the news size x0.5)"."""
     out = "%s (%s)" % (U.money(r["base"]), r["how"])
@@ -355,6 +388,115 @@ def stats(rows):
         ("%.2f" % (gross_w / gross_l)) if gross_l else "-")
 
 
+def rule_report(rows):
+    """What each rule saved or cost: for every rule, the setups it ALONE stopped (no other rule broken, so without
+    it they would have been tickets), played out the way a ticket would have been (the 5-minute heads-up, the
+    limit, the stop, the targets, the costs). Their trades that would have filled are what the rule kept you out
+    of: a loss there is money the rule saved, a win is money it cost. -> list of lines (empty with no blocked setup)"""
+    import models as M
+    blocked = [s for s in rows if s.get("why_not")]
+    if not blocked:
+        return []
+    known = [s for s in blocked if isinstance(s.get("fails"), list) and s["fails"]]
+    alone = collections.defaultdict(list)
+    first = collections.Counter()
+    for s in blocked:
+        first[M.rule_of(s["why_not"])[0]] += 1
+    for s in known:
+        if len(s["fails"]) == 1:
+            alone[s["fails"][0]].append(s)
+    out = ["What each rule saved or cost (the setups it alone stopped, played out as tickets with the 5-minute "
+           "heads-up; a would-be loss is money it saved, a would-be win money it cost):"]
+    keys = sorted(set(first) | set(alone), key=lambda k: (-len(alone.get(k, [])), -first[k], k))
+    total, all_r = 0.0, []
+    for k in keys:
+        a = alone.get(k, [])
+        fills = [s for s in a if (s.get("result") or {}).get("status") in FILLED and s["result"].get("R") is not None]
+        st = collections.Counter((s.get("result") or {}).get("status") or "-" for s in a)
+        rs = [s["result"]["R"] for s in fills]
+        r = sum(rs)
+        total += r
+        all_r += rs
+        wins = sum(1 for x in rs if x > 0)
+        verdict = ("" if not fills else "  -> it %s %.1fR%s" % ("saved" if r < 0 else "cost", abs(r), noise(rs)[0])
+                   if r else "  -> even")
+        rest = ", ".join("%s %d" % (w, n) for w, n in st.most_common() if w not in FILLED)
+        out.append("  %-52s first rule broken %4d; alone %4d: %s%s%s" % (
+            U.clip(M.RULE_LABEL.get(k, k), 52), first[k], len(a),
+            ("%d would have filled (%d won, %d lost: %+.1fR)" % (len(fills), wins, len(fills) - wins, r))
+            if fills else "none would have filled", (" [%s]" % rest) if rest else "", verdict))
+    multi = sum(1 for s in known if len(s["fails"]) > 1)
+    if known:
+        text, settled = noise(all_r)
+        out.append("  In all, the setups stopped by one rule alone would have made %+.1fR%s: %s. %d more broke two or "
+                   "more rules (any one of them was enough)." % (
+                       total, text, "no verdict on the rules yet: keep them all" if not settled else
+                       "the rules kept you out of losers" if total < 0 else
+                       "the rules kept you out of winners: look closer before changing one, weeks of data first"
+                       if total > 0 else "even", multi))
+    old = len(blocked) - len(known)
+    if old:
+        out.append("  %d older setups recorded only the first rule they broke: counted above as 'first rule broken', "
+                   "not in 'alone'." % old)
+    out.append("  A few weeks are a small sample: change a rule only on weeks of this, never on a day (TJR D41).")
+    return out
+
+
+END_WORDS = {"missed": "missed (ran to the target before the 5-minute heads-up ended: costs nothing)",
+             "late": "late (back at the limit inside the heads-up: skipped, never chased)",
+             "no fill": "no fill (never came back to the limit)"}
+
+
+def day_story(rows):
+    """The day in two sentences, after the close: the setups the models found, the chapters most often missing
+    (the rules that stopped them first) and how the ones that passed every rule ended. -> text ("" with none)"""
+    import models as M
+    if not rows:
+        return ""
+    stopped = collections.Counter(M.rule_of(s["why_not"])[0] for s in rows if s.get("why_not"))
+    ok = [s for s in rows if not s.get("why_not")]
+    top = ", ".join("%s %d" % (M.RULE_LABEL.get(k, k), n) for k, n in stopped.most_common(3))
+    text = "The day's story: %d setup%s%s." % (len(rows), "" if len(rows) == 1 else "s",
+                                               ("; the chapters most often missing: " + top) if top else "")
+    if not ok:
+        return text + " None had the whole story, so no ticket: the rules waited."
+    ends = collections.Counter((s.get("result") or {}).get("status") or "-" for s in ok)
+    return text + " %d had all of it: %s." % (len(ok), ", ".join(
+        "%s %d" % (END_WORDS.get(k, k), n) for k, n in ends.most_common()))
+
+
+FEW = 10   # under this many filled trades, a rule's record says nothing yet
+
+
+def noise(rs):
+    """What a list of R results can say, as (text, settled). Under FEW trades: " (3 trades: too few to tell)".
+    Else the average with its give-or-take (the standard error): " (-0.07R a trade, give or take 0.24: inside
+    the noise)" when the average is within two give-or-takes of nothing, where luck alone lands it about 19
+    times in 20; else " (-0.40R a trade, give or take 0.10)", and settled is True. ("", False) with none."""
+    if not rs:
+        return "", False
+    if len(rs) < FEW:
+        return " (%d trade%s: too few to tell)" % (len(rs), "" if len(rs) == 1 else "s"), False
+    m = statistics.mean(rs)
+    se = statistics.stdev(rs) / math.sqrt(len(rs))
+    inside = abs(m) < 2 * se
+    return " (%+.2fR a trade, give or take %.2f%s)" % (m, se, ": inside the noise" if inside else ""), not inside
+
+
+def pace(n, sessions, need=MIN_TRADES):
+    """How long, at the pace so far, until `need` filled trades. -> text"""
+    if n >= need:
+        return "%d filled trades: enough to judge" % n
+    if not sessions:
+        return "no sessions journaled yet"
+    if not n:
+        return "no filled trade in %d session%s yet: no pace to measure" % (sessions, "" if sessions == 1 else "s")
+    left = (need - n) * float(sessions) / n
+    return "%d filled in %d sessions: at that pace %d more need about %d more sessions (%s)" % (
+        n, sessions, need - n, round(left), ("about %.1f years" % (left / 252.0)) if left >= 252 else
+        "about %d months" % max(1, round(left / 21.0)))
+
+
 def ict_measures(rows):
     """ICT Ep4's journal: structure shift to fill, entry clock time, duration, drawdown before the
     expansion, internal and external liquidity exits."""
@@ -432,6 +574,8 @@ def cmd_week(doc, a):
     t = [s for s in rows if s.get("ticketed")]
     if t:
         print("Your tickets: %s" % stats([s for s in t if (s.get("result") or {}).get("status") in FILLED]))
+    for ln in rule_report(rows):
+        print(ln)
     rat = [r for r in doc["ratings"] if mon.isoformat() <= r["date"] <= sun.isoformat()]
     if rat:
         print("Habit rating: %s" % "; ".join("%s %d/10 %s" % (r["date"], r["rating"], r.get("note", "")) for r in rat))
@@ -444,10 +588,28 @@ def cmd_week(doc, a):
 
 def cmd_gate(doc, a):
     import models as M
+    sessions = len(set(s["date"] for s in doc["setups"]))
     for m in M.MODELS:
         g = gate(doc, m)
         print("%-16s %s: %s" % (M.NAMES[m], "OPEN (real tickets allowed)" if g["open"] else "SHUT (paper)", g["why"]))
+        if not g["open"]:
+            print("%-16s %s." % ("", pace(g["n"], sessions)))
+    allr = record(doc, None)
+    print("All four together (information only: each model keeps its own gate): %s; %s." % (
+        stats(allr), pace(len(allr), sessions)))
     print("The gate counts the long trades only: the paper shorts are never placed.")
+    return 0
+
+
+def cmd_rules(doc, a):
+    rows = doc["setups"]
+    if a.date:
+        rows = [s for s in rows if s["date"] >= a.date]
+    lines = rule_report(rows)
+    if not lines:
+        print("No setup has been stopped by a rule yet: day.py journals them after the close.")
+    for ln in lines:
+        print(ln)
     return 0
 
 
@@ -483,11 +645,11 @@ def cmd_note(doc, a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The setup journal, the risk ladder and the per-model gate.")
-    ap.add_argument("cmd", nargs="?", default="show", choices=["show", "week", "gate", "ladder", "rate", "note"])
+    ap.add_argument("cmd", nargs="?", default="show", choices=["show", "week", "gate", "rules", "ladder", "rate", "note"])
     ap.add_argument("rating", nargs="?", type=int)
     ap.add_argument("--journal", default=JOURNAL)
     ap.add_argument("--last", type=int, default=20)
-    ap.add_argument("--date", help="week: any day of the week to review (YYYY-MM-DD)")
+    ap.add_argument("--date", help="week: any day of the week to review; rules: from this day on (YYYY-MM-DD)")
     ap.add_argument("--note")
     ap.add_argument("--emotion")
     ap.add_argument("--cause")
@@ -499,8 +661,8 @@ def main(argv=None):
     if a.cmd == "rate" and a.rating is None:
         print("journal.py rate N --note \"...\" (N from 1 to 10)")
         return 2
-    return {"show": cmd_show, "week": cmd_week, "gate": cmd_gate, "ladder": cmd_ladder, "rate": cmd_rate,
-            "note": cmd_note}[a.cmd](doc, a)
+    return {"show": cmd_show, "week": cmd_week, "gate": cmd_gate, "rules": cmd_rules, "ladder": cmd_ladder,
+            "rate": cmd_rate, "note": cmd_note}[a.cmd](doc, a)
 
 
 if __name__ == "__main__":

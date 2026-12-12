@@ -70,6 +70,13 @@ loss with the user. Every number in it is a starting value:
 - `max_position_pct` (50), `max_order_usd`, `min_order_usd`.
 - `fee_pct` (0.003% a side), `commission_per_share`, `slippage_pct` (0.05% a
   side: the bid/ask and a fast fill), all added to the max loss at the stop.
+- `commission_per_order` (0): a broker's flat fee an order, in dollars. It is
+  paid on the buy and the sell whatever the shares, so it comes off the max
+  loss before the shares are counted ($50 with a $1 fee leaves $48 for the
+  stop), and day.py skips a ticket whose fees and costs pass 0.25R.
+- When the budget binds, not the max loss (a tight stop needs more shares
+  than the budget buys), the plan says so and what it really risks: that is
+  the right size for the stop. Never widen the stop to use the rest.
 - `fractional` (false: whole shares); `account_type` (cash: only settled
   cash buys; US trades settle T+1).
 

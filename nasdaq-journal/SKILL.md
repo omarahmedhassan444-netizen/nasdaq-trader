@@ -110,7 +110,12 @@ target|tp|be|stop|time|flat|invalid|manual`, `--cause` (the root cause),
    past 2 hours, filled outside the limit's window, over the guide's risk).
 5. Read back the next ticket's risk from the ladder.
 6. At the weekend (or when asked) run `tradelog.py week`, then the models'
-   side: `nasdaq-data/journal.py week` and `/nasdaq-timemachine review`. Two
+   side: `nasdaq-data/journal.py week` (it ends with what each rule saved or
+   cost: the setups one rule alone stopped, played out as tickets; a
+   would-be loss is money the rule saved; "too few to tell" and "inside the
+   noise" mean no verdict yet; `journal.py rules` for every session) and
+   `/nasdaq-timemachine review`. Change a rule only on weeks of
+   that report, never on one day (TJR D41). Two
    or three losing weeks in a row are a losing streak (TJR D41): audit, make
    one small tweak, back to paper until it is fixed (TJR D27).
 7. Grade the decision, not the P&L: `nasdaq-playbook/UNDERSTANDING.md`

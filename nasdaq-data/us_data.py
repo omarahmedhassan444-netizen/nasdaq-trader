@@ -1678,7 +1678,7 @@ def cmd_setup(a):
               "every trade.")
     print("Set these to your own before you size a trade (USD):")
     for k in ("budget", "max_loss_per_trade_usd", "max_daily_loss_usd", "max_trades_per_day", "account_type",
-              "broker_enforces_pdt", "commission_per_share"):
+              "broker_enforces_pdt", "commission_per_share", "commission_per_order"):
         print("  %-24s %s" % (k, json.dumps(cfg.get(k))))
     print("paper is %s. Nothing here places an order or connects to a broker; never put a login or a password in "
           "this file." % json.dumps(cfg.get("paper", True)))

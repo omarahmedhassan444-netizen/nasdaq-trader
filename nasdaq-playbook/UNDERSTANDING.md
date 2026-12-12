@@ -431,9 +431,10 @@ ways that change the substance, not only the names.
      so fees and the spread can eat half the risk before the trade starts.
    - ICT says every trade starts underwater (Ep24). The tool turns that into
      a hard limit: costs may eat at most 0.25R.
-   - **This is the largest filter in the backtest:** 1,562 of 3,036 setups
+   - **This is the largest filter in the backtest:** 1,045 of 3,236 setups
      had a stop too tight for a stock's costs. It was also 9 of GL's 20
-     setups on Friday.
+     setups on Friday. Of the setups it alone stopped, the 3 that would have
+     filled all lost (5.0R in all): the rule kept the tool out of them.
    - Understanding it: the guide's 1-minute structure is often too small for
      the price of the share. The setups that survive are on stocks that move
      a lot compared with their price, and those are the stocks in play.
@@ -515,9 +516,9 @@ than planned, and a worse entry breaks the R:R that justified the trade.
 
 The backtest adds a deeper reason, **adverse selection**:
 
-- Placed the instant they confirmed, 21 setups filled and lost 9.6R in all.
-- With the heads-up, 31 ran to the target without coming back (MISSED, which
-  costs nothing), and 18 came back too fast (LATE).
+- Placed the instant they confirmed, 18 setups filled and lost 3.7R in all.
+- With the heads-up, 29 ran to the target without coming back (MISSED, which
+  costs nothing), and 16 came back too fast (LATE).
 
 A limit fills most easily when the move is weak, because a strong
 displacement often never comes back. The trades a resting limit catches
@@ -728,13 +729,42 @@ Audit wins as strictly as losses. Log skipped setups too (D45; Werlein).
 This section grows with the journal. Each entry is what the market taught,
 not what the rules say.
 
-- **Backtest, 13 sessions (2026-11-19 to 12-08):**
-  - 3,036 setups; 61 passed every rule; 3 filled with the heads-up.
-  - day.py's own rules sent 14 tickets; 0 filled.
-  - Costs were the biggest blocker.
-  - Instant entries lost 9.6R: adverse selection (section 8).
+- **Backtest, 13 sessions (2026-11-19 to 12-08), 1-minute bars, $2,000:**
+  - 3,236 setups; 53 passed every rule; 2 filled with the heads-up (-0.4R).
+  - day.py's own rules sent 8 tickets; 1 filled (-1.17R, -$7.55).
+  - Costs were the biggest blocker (1,045 of 3,236), then no manipulation
+    under the opens (706).
+  - Instant entries: 18 filled and lost 3.7R: adverse selection (section 8).
+  - **What the rules saved is not settled yet.** The setups one rule alone
+    stopped, played out as tickets, would have made -7.1R: the costs rule
+    kept the tool out of 3 losers (-5.0R, -1.66R each: on a stop that tight
+    the costs eat the trade), the daily bias rule out of 24 losers and 10
+    winners (-2.5R). On 5-minute bars over 55 sessions the same report says
+    +7.2R, the bias rule +6.4R (14 winners, 12 losers). Both bias results
+    are inside the noise (-0.07R and +0.25R a trade, each give or take
+    about 0.25R), and the report says so itself: "no verdict on the rules
+    yet: keep them all". The bias rule stays: it is the guide's first
+    question, and a backtest this small cannot overturn it. The live
+    journal's own rule report, week after week, is where an answer can come
+    from.
+  - **The budget, not the max loss, sets the size.** The median stop that
+    passed was 0.45% of the price, so $2,000 risks about $9 on it, not $50.
+    The 8 tickets risked $1.52 to $8.61. That is right for the stops; a
+    wider stop to fill the max loss would be a different, worse trade.
+  - On 5-minute bars (55 sessions to 12-11) the models see about a fifth of
+    the setups: most of the sweeps, gaps and shifts they read are smaller
+    than a 5-minute candle. 29 passed, 2 filled (-0.2R). No edge shown
+    either way, and no reason to leave the 1-minute chart.
   - 13 sessions are one market regime, and today's most traded stocks are a
-    survivor list. Nothing here proves or disproves an edge.
+    survivor list. Nothing here proves or disproves an edge. The archive
+    (`trader-us/bars`) makes the next test longer, week by week.
+- **The journal's first sessions (2026-12-09 and 12-11, paper):** 500
+  setups, 3 passed every rule: one LATE, one MISSED, one INVALID exit
+  (-1.0R). The 4 blocked setups that would have filled (costs 1, the bias 2,
+  the dollar 1) all lost, -4.5R in all: the rules were right those days.
+  Thursday 12-10 (CPI, a study day) was lost to a sleeping Mac: 1% battery,
+  lid closed, 0 of 1,766 stocks read. A study day takes no trade, but its
+  setups are evidence too: keep the Mac plugged in with the lid open.
 - **Friday 2026-12-11** (Waller speaking at 21:00 Cairo, half size): 0
   tickets. Why:
   - 13 of the 20 stocks in play had no daily bias: chop, correctly skipped.

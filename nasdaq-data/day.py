@@ -101,6 +101,7 @@ import newsday as N  # noqa: E402
 import official as O  # noqa: E402
 import journal as JR  # noqa: E402
 import stock as S  # noqa: E402
+import ict as I  # noqa: E402
 sys.path.insert(1, os.path.join(PACK, "nasdaq-news"))
 import news as NW  # noqa: E402   the headlines and SEC filings of the focus stocks
 
@@ -123,6 +124,40 @@ DEAD = ("late", "missed", "no fill")
 
 def tool(folder, name):
     return os.path.join(PACK, folder, name + ".py")
+
+
+ARCHIVE = os.path.join(E.WORK, "bars")      # the backtest's candles, kept week after week (modeltest.py --archive)
+
+
+def archive_due(day, folder=ARCHIVE, cal=None):
+    """After the close: the week's last session, or the archive is a week behind (a Friday missed: TradingView
+    keeps the 1-minute bars for about 12 sessions, so one reading still covers it)."""
+    if not E.session(day, cal):
+        return False
+    nxt = E.next_open(day, cal)
+    if not nxt or datetime.date.fromisoformat(nxt[:10]).isocalendar()[:2] != day.isocalendar()[:2]:
+        return True
+    import modeltest as MT
+    kept = MT.archive_days(folder)
+    return not kept or (day - kept[-1]).days >= 7
+
+
+def keep_candles(day, cfg_path, folder=ARCHIVE):
+    """Add the week's 1-minute bars of the 300 most traded stocks to the archive, after the close, so the backtest
+    can test more than the dozen sessions TradingView keeps (a few minutes; nothing else waits on it)."""
+    if not archive_due(day, folder):
+        return
+    say("Keeping this week's candles for the backtest in %s (a few minutes; then the day is done)..."
+        % show_path(folder))
+    code, out = run([tool("nasdaq-data", "modeltest"), "--archive", folder, "--archive-only", "--top", "300",
+                     "--config", cfg_path], "the week's candles", show=False)
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if code == 0 and lines:
+        say(lines[-1] + " The backtest on all of them: python3 nasdaq-data/modeltest.py --offline %s"
+            % show_path(folder))
+    else:
+        say("note: the week's candles were not kept (%s). Run it yourself: python3 nasdaq-data/modeltest.py "
+            "--archive %s --archive-only" % (lines[-1] if lines else "no output", show_path(folder)))
 
 
 def say(msg):
@@ -430,19 +465,40 @@ def skey(s):
     return k + "|short" if s.get("side") == "short" else k
 
 
-def short_ticket(s, cfg, max_loss):
+def fee_check(s, st, qty):
+    """None, or why the broker's fee per order (commission_per_order, on the buy and the sell) makes this many
+    shares start too far underwater: with the setup's own costs (cost_r) over max_cost_r (ICT Ep24). A flat fee
+    weighs most on a small position, so it is checked once the shares are known."""
+    fee_r = M.order_fee_r(st, qty, abs(s["stop"] - s["entry"]))
+    cap = float(st.get("max_cost_r") or 0)
+    base = float(s.get("cost_r") or 0)
+    if not fee_r or not cap or base + fee_r <= cap:
+        return None
+    return ("your broker's %s an order, on the buy and the sell, is %.2fR on %d share%s: with the other costs "
+            "(%.2fR) the trade starts %.2fR underwater, over the %gR allowed (ICT Ep24). No ticket"
+            % (E.money(float(st["commission_per_order"])), fee_r, qty, "" if qty == 1 else "s", base, base + fee_r,
+               cap))
+
+
+def short_ticket(s, cfg, max_loss, st=None):
     """A paper short's ticket, sized here (nasdaq-budget, nasdaq-risk and nasdaq-broker are long-only, as a cash
-    account is): whole shares at the guide's risk, the position capped by the budget. -> (ok, why, order)"""
+    account is): whole shares at the guide's risk, less the broker's fee per order, the position capped by the
+    budget. -> (ok, why, order)"""
     risk = s["stop"] - s["entry"]
     if risk <= 0:
         return False, "the stop is not above the entry", None
-    qty = int(max_loss // risk)
+    fees = 2 * float(cfg.get("commission_per_order") or 0)
+    qty = int(max(0.0, max_loss - fees) // risk)
     budget = float(cfg.get("budget") or 0)
     if budget:
         qty = min(qty, int(budget // s["entry"]))
     if qty < 1:
-        return False, "one share risks %s, more than the %s allowed" % (E.money(risk), E.money(max_loss)), None
-    return True, "", {"qty": qty, "side": "sell_short", "plan": {"max_loss": round(qty * risk, 2)}}
+        return False, "one share risks %s, more than the %s allowed%s" % (
+            E.money(risk), E.money(max_loss), (" after %s of order fees" % E.money(fees)) if fees else ""), None
+    why = fee_check(s, st, qty) if st else None
+    if why:
+        return False, why, None
+    return True, "", {"qty": qty, "side": "sell_short", "plan": {"max_loss": round(qty * risk + fees, 2)}}
 
 
 def model_ticket(s, st, cfg, td, max_loss, daily, real, now_text):
@@ -464,6 +520,10 @@ def model_ticket(s, st, cfg, td, max_loss, daily, real, now_text):
                   + nowarg, "size")
     if code:
         return False, "the size was refused (see above)", None
+    o = ((E.read_json(orders_path, {}) or {}).get("orders") or [None])[0]
+    why = fee_check(s, st, int(o["qty"])) if o else None
+    if why:
+        return False, why, None
     code, out = run([tool("nasdaq-risk", "check"), "--orders", orders_path, "--config", dpath,
                      "--earnings", os.path.join(td, "earnings.json")] + nowarg, "risk check")
     if code:
@@ -474,6 +534,77 @@ def model_ticket(s, st, cfg, td, max_loss, daily, real, now_text):
     if not o:
         return False, "no order in %s" % orders_path, None
     return True, "", o
+
+
+def focus_story(sym, inf):
+    """A FOCUS stock's story before its setups, in one line: where it is going (the daily bias and its draw on
+    liquidity), what it must take first (the stops a raid takes under the opens: ICT PO3's manipulation) and what
+    would make it wrong (the daily structure breaking the other way). From its daily bias and its day map."""
+    b, m = inf.get("bias") or {}, inf.get("map") or {}
+    side = b.get("bias")
+    if side not in ("bullish", "bearish"):
+        return "%s: no daily bias, so no story to trade (ICT Ep40; TJR D44)." % sym
+    up = side == "bullish"
+    bos = b.get("daily_bos")
+    parts = ["%s: daily bias %s%s" % (sym, side, (" (the last daily break of structure was %s through %s on %s)" % (
+        "UP" if bos["dir"] == "up" else "DOWN", E.px(bos["level"]), bos["date"])) if bos else "")]
+    if b.get("dol"):
+        parts.append("the draw: %s at %s, where a %s aims (ICT Ep2)" % (b["dol"][1], E.px(b["dol"][0]),
+                                                                         "long" if up else "short"))
+    lv = m.get("levels") or {}
+    names = ((("PDL", "yesterday's low"), ("PML", "the pre-market low"), ("PWL", "last week's low")) if up else
+             (("PDH", "yesterday's high"), ("PMH", "the pre-market high"), ("PWH", "last week's high")))
+    pools = ["%s %s" % (n, E.px(lv[k])) for k, n in names if lv.get(k) is not None]
+    if pools:
+        parts.append("first, the %s a raid takes %s the opens (ICT PO3: no raid, no trade): %s" % (
+            "sell stops" if up else "buy stops", "under" if up else "over", ", ".join(pools)))
+    sw = [x for x in I.swings(inf.get("daily") or []) if x["side"] == ("low" if up else "high")]
+    if sw:
+        parts.append("wrong if a daily close goes %s %s, the last daily swing %s: the structure breaks %s and the bias "
+                     "is gone (TJR D34)" % ("under" if up else "over", E.px(sw[-1]["price"]), "low" if up else "high",
+                                            "DOWN" if up else "UP"))
+    return "; ".join(parts) + "."
+
+
+def budget_note(s, o, cfg, max_loss):
+    """When the ticket risks under 80% of its max loss, why: the budget buys too few shares for a tight stop, or
+    whole shares round it down. "" otherwise. A smaller risk is right for the stop: never widen it to fill the max
+    loss (ICT checklist 16)."""
+    qty = int(o["qty"])
+    real_loss = float((o.get("plan") or {}).get("max_loss") or max_loss)
+    if not max_loss or real_loss >= 0.8 * max_loss:
+        return ""
+    if JR.position(cfg, s["entry"], abs(s["stop"] - s["entry"]), max_loss)["budget_binds"]:
+        return ("; your budget binds, not the risk: %d share%s at %s is all your %s buys, so you risk %s, not the "
+                "%s allowed. That is the right size for this stop: never widen it to use the rest (ICT checklist 16)"
+                % (qty, "" if qty == 1 else "s", E.px(s["entry"]), E.money(float(cfg.get("budget") or 0)),
+                   E.money(real_loss), E.money(max_loss)))
+    return "; whole shares: %d share%s risk %s of the %s allowed" % (
+        qty, "" if qty == 1 else "s", E.money(real_loss), E.money(max_loss))
+
+
+def spread_note(s, st):
+    """The live bid and ask on a ticket, for information: the spread in R of this stop, and a caution when half
+    of it is more than the slippage the costs assume (the stop-loss leaves at market; a limit entry pays none).
+    "" when the quote is not read."""
+    sym = s["symbol"]
+    try:
+        q = (E.quote([sym]).get("ok") or {}).get(sym) or {}
+        bid, ask = float(q.get("bid") or 0), float(q.get("ask") or 0)
+    except (E.USDataError, ValueError, TypeError, OSError):
+        return ""
+    risk = abs(s["stop"] - s["entry"])
+    if not (0 < bid < ask) or risk <= 0:
+        return ""
+    wide = ask - bid
+    slip = float(st.get("slippage_pct") or 0) / 100.0 * s["stop"]
+
+    def cents(x):
+        return ("$%.2f" % x) if x >= 0.01 else ("$%.4f" % x)
+    return (" The spread now: bid %s, ask %s, %s wide (%.2fR of this stop).%s" % (
+        E.px(bid), E.px(ask), cents(wide), wide / risk,
+        (" Half of it is more than the %s slippage the costs assume: the stop-loss can cost more than the ticket "
+         "says." % cents(slip)) if wide / 2 > slip else ""))
 
 
 def ticket_text(s, o, st, day, how, record, counts):
@@ -779,6 +910,11 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 "no tickets." % ((", ".join(fl) + (": the only stock that can get a ticket today" if len(fl) == 1 else
                                                    ": the only stocks that can get a ticket today")) if fl else
                                  "none: no stock in play has a clear daily bias, so no tickets today"))
+        stories = [focus_story(sym, info[sym]) for sym in focus_list] if focus_n else []
+        for t_ in stories:
+            say("  story  " + t_)
+        if stories:
+            notify("NASDAQ FOCUS", " ".join(stories) + " The setups come only from this story: wait for it.", False)
         chart_syms = (focus_list if focus_n else watch)[:3]
         for sym in chart_syms:
             say("  chart %-6s %s" % (sym, E.chart_url(sym)))
@@ -1077,7 +1213,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                         E.money(max_loss), E.money(daily_risk))
                 say("%s  SETUP  %s. Building the ticket..." % (stamp(now), line))
                 if s.get("side") == "short":
-                    ok, text, o = short_ticket(s, cfg, max_loss)
+                    ok, text, o = short_ticket(s, cfg, max_loss, st)
                 else:
                     ok, text, o = model_ticket(s, st, cfg, td, max_loss, daily_risk, real, now_text())
                 if not ok:
@@ -1086,11 +1222,14 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     continue
                 t = Ticket(s, int(o["qty"]), o, real, factor,
                            float((o.get("plan") or {}).get("max_loss") or max_loss))
+                how += budget_note(s, o, cfg, max_loss)
                 tickets.append(t)
                 log["tickets"].append("%s %s" % (sym, s["name"]))
                 rec = ("paper shorts: " + JR.stats(JR.record(J, m, side="short"))) if s.get("side") == "short" \
                     else JR.stats(JR.record(J, m))
                 msg = ticket_text(s, o, st, day, how, rec, (len(dc["pool"]) + 1, cap, week_n + 1, week_cap))
+                if live:
+                    msg += spread_note(s, st)
                 chart = E.chart_url(sym)
                 say("TICKET  " + msg + ("" if real else " PAPER: do not place it.") +
                     " Chart: %s (guide.pine Ticket box: %s)" % (chart, E.pine_ticket(
@@ -1173,6 +1312,10 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             summary_bits.append("Models today: %d setups (%d passed the rules), %d played out to a fill%s" % (
                 len(rows_j), sum(1 for x in rows_j if not x["why_not"]), len(done),
                 (", average %+.2fR after costs" % (sum(x["result"]["R"] for x in done) / len(done))) if done else ""))
+            story = JR.day_story(rows_j)
+            if story:
+                say(story)
+                summary_bits.append(story)
             mine = [x for x in rows_j if x["ticketed"]]
             if mine:
                 summary_bits.append("Your ticket%s: %s" % ("s" if len(mine) > 1 else "", ", ".join(
@@ -1245,6 +1388,8 @@ def main(argv=None):
     ap.add_argument("--now", help='start the clock here for a replay: "2026-12-07 09:20" (New York) or '
                                   '"2026-12-07 16:20 Cairo"')
     ap.add_argument("--notify", action="store_true", help="with --offline: push the notifications anyway")
+    ap.add_argument("--no-archive", action="store_true", help="do not keep the week's candles after the close "
+                                                              "(%s)" % ARCHIVE)
     a = ap.parse_args(argv)
 
     td = E.WORK
@@ -1275,7 +1420,13 @@ def main(argv=None):
         for e in errs:
             say("note: " + e)
 
-    return models_day(a, cfg, clock, live, now_text, notify, td)
+    code = models_day(a, cfg, clock, live, now_text, notify, td)
+    if code == 0 and live and not a.no_archive and cfg.get("keep_candles", True):
+        try:
+            keep_candles(E.to_et(clock.now()).date(), a.config)
+        except (OSError, ValueError, E.USDataError) as e:
+            say("note: the week's candles were not kept (%s)" % e)
+    return code
 
 
 if __name__ == "__main__":

@@ -50,8 +50,12 @@ stop), counted the way the models count them (models.cost_r):
   slippage_pct          what the stop-loss costs you past its price
                         (default 0.05: a stop becomes a market order when it
                         triggers; the limit entry pays none)
-  commission_per_share  your broker's commission, each side (default 0;
+  commission_per_share  your broker's commission a share, each side (default 0;
                         many US brokers charge none, check yours)
+  commission_per_order  your broker's flat fee an order, each side (default 0).
+                        It does not grow with the shares, so it comes off
+                        the max loss before the shares are counted: on a
+                        $50 max loss a $1 fee leaves $48 for the stop
 Prices: US stocks quote in cents, and in hundredths of a cent under $1.
 
 It sizes at the limit: the model's entry. Zero shares (the stop is too far
@@ -113,6 +117,7 @@ DEFAULTS = {
     "fee_pct": 0.003,
     "slippage_pct": 0.05,
     "commission_per_share": 0.0,
+    "commission_per_order": 0.0,
     "broker": "your broker",
     "manual": True,
     "paper": True,
@@ -392,16 +397,20 @@ def size_trade(plan, cfg, budget=None, cash=None, today=None):
     fee_pct = float(c.get("fee_pct") or 0)
     slip_pct = float(c.get("slippage_pct") or 0)
     comm = float(c.get("commission_per_share") or 0)
+    cpo = float(c.get("commission_per_order") or 0)
     if not 0 <= fee_pct < 5:
         raise SizeError("fee_pct must be between 0 and 5 (percent of each side's value)")
     if not 0 <= slip_pct < 5:
         raise SizeError("slippage_pct must be between 0 and 5 (percent of each side's value)")
     if not 0 <= comm < 1:
         raise SizeError("commission_per_share must be between 0 and 1 dollar")
+    if not 0 <= cpo < 100:
+        raise SizeError("commission_per_order must be between 0 and 100 dollars")
     # buy at the limit + sell at the stop: fees and commission both sides, slippage on the stop's side only
     # (the stop-loss leaves at market; a limit entry pays no spread), as models.cost_r counts it
     fee_ps = round(fee_pct / 100.0 * (ref + stop) + slip_pct / 100.0 * stop + 2 * comm, 4)
     loss_ps = risk + fee_ps
+    order_fees = round(2 * cpo, 2)     # a flat fee on the buy and on the sell, whatever the shares
 
     cash_buffer = round(budget * buf_pct / 100.0, 2)
     available = budget - cash_buffer
@@ -414,9 +423,12 @@ def size_trade(plan, cfg, budget=None, cash=None, today=None):
     limits = []
     max_loss = _f(c.get("max_loss_per_trade_usd"))
     if max_loss:
-        limits.append({"name": "max loss", "usd": max_loss, "per": loss_ps, "shares": shares_for(max_loss, loss_ps),
-                       "how": "%s max loss / %s risk a share%s" % (
-                           money(max_loss), _price(loss_ps, ref) if not fee_ps else "%.4f" % loss_ps,
+        room = max_loss - order_fees
+        limits.append({"name": "max loss", "usd": max_loss, "per": loss_ps,
+                       "shares": shares_for(room, loss_ps) if room > 0 else 0,
+                       "how": "%s max loss%s / %s risk a share%s" % (
+                           money(max_loss), (" - %s order fees" % money(order_fees)) if order_fees else "",
+                           _price(loss_ps, ref) if not fee_ps else "%.4f" % loss_ps,
                            " (with %s costs)" % _price(fee_ps, ref) if fee_ps else "")})
     cap_pct = _f(c.get("max_position_pct"))
     if cap_pct:
@@ -435,10 +447,14 @@ def size_trade(plan, cfg, budget=None, cash=None, today=None):
     for l in limits:
         l["binds"] = l["name"] == bound[0]
     cost = round(qty * ref, 2)
-    loss = round(qty * loss_ps, 2)
+    loss = round(qty * loss_ps + (order_fees if qty else 0), 2)
     refusal = None
     if qty == 0:
-        if bound[0] == "max loss":
+        if bound[0] == "max loss" and max_loss and order_fees >= max_loss:
+            refusal = ("your broker's %s an order, %s for the buy and the sell, uses up the %s this ticket may "
+                       "lose before a single share. No order. Check commission_per_order in "
+                       "trader-us/config.json." % (money(cpo), money(order_fees), money(max_loss)))
+        elif bound[0] == "max loss":
             refusal = ("one share risks %s with costs (entry %s minus stop %s), more than the %s this ticket may "
                        "lose. No order. Skip this trade: the stop is where the setup is wrong, never move it closer "
                        "to fit (ICT checklist 16)."
@@ -462,7 +478,8 @@ def size_trade(plan, cfg, budget=None, cash=None, today=None):
         "budget": budget, "cash_buffer_pct": buf_pct, "cash_buffer": cash_buffer, "cash_available": available,
         "max_loss_per_trade_usd": max_loss, "limits": limits, "qty": qty, "bound_by": bound[0],
         "cost": cost, "max_loss": loss, "fee_pct": fee_pct, "slippage_pct": slip_pct,
-        "commission_per_share": comm, "costs_at_stop": round(qty * fee_ps, 2),
+        "commission_per_share": comm, "commission_per_order": cpo,
+        "costs_at_stop": round(qty * fee_ps + (order_fees if qty else 0), 2),
         "flat_by": plan.get("flat_by") or c.get("flat_by"),
         "order_type": "limit", "refusal": refusal, "plan_more": dict((k, plan.get(k)) for k in PLAN_KEYS),
         "max_loss_from": "guide" if c.get("_guide_risk") else ("day.py" if c.get("_day_py") else "yours"),
@@ -525,6 +542,15 @@ def plan_report(s, order, notes=()):
         return "\n".join(lines)
     lines.append("Size: %d shares of %s = %s at %s. Max loss at the stop, with costs: %s."
                  % (s["qty"], s["symbol"], money(s["cost"]), _price(s["entry"]), money(s["max_loss"])))
+    if s.get("commission_per_order"):
+        lines.append("Your broker's %s an order is in it: %s for the buy and the sell, whatever the shares."
+                     % (money(s["commission_per_order"]), money(2 * s["commission_per_order"])))
+    want = s.get("max_loss_per_trade_usd")
+    if want and s["bound_by"] != "max loss" and s["max_loss"] < 0.8 * want:
+        lines.append("Your %s binds, not the max loss: %d shares risk %s at the stop, not the %s allowed. That is "
+                     "the right size for this stop: never widen the stop to use the rest (ICT checklist 16)."
+                     % ({"cash": "budget", "position cap": "position cap", "max order": "max order"}.get(
+                         s["bound_by"], s["bound_by"]), s["qty"], money(s["max_loss"]), money(want)))
     if more.get("tp1"):
         h = int(s["qty"] * float(more.get("partial_pct") or 50) / 100.0)
         lines.append("TP1 %s: sell %d of %d and move the stop to breakeven %s (ICT Ep14).%s" % (

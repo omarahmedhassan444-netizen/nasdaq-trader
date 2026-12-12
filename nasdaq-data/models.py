@@ -91,7 +91,8 @@ DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12
             "min_confluences": 3, "buffer_ticks": 2, "tjr_buffer_ticks": 4, "displacement_k": 1.5,
             "counter_trend": "skip", "neutral_bias": "skip", "chop_check": True, "max_poke_atr": 0.1,
             "mss_within_min": 45, "fvg_cascade": [5, 4, 3, 2, 1], "invalid_exit": True, "min_index_corr": 0.5,
-            "fee_pct": 0.003, "slippage_pct": 0.05, "max_cost_r": 0.25,
+            "fee_pct": 0.003, "slippage_pct": 0.05, "max_cost_r": 0.25, "commission_per_share": 0.0,
+            "commission_per_order": 0.0,
             "min_grade": "", "focus": 1, "ladder_models": ["ict2022"], "lunch_partial_models": ["ict2022"],
             "ob_trail_models": ["ict2022"], "shorts": "paper", "dxy_filter": "strict", "no_wick_rule": True,
             "seek_destroy": "skip", "fast_market_atr": 1.0,
@@ -102,9 +103,17 @@ DEFAULTS = {"am_window": "09:30-11:00", "pm_window": "13:30-15:30", "lunch": "12
 DICTS = ("min_rr", "tp1_min_r", "grade_extras")
 
 
+COST_KEYS = ("fee_pct", "slippage_pct", "commission_per_share", "commission_per_order")
+
+
 def settings(cfg=None):
-    """DEFAULTS, then the config's "models_settings" keys."""
+    """DEFAULTS, then your broker's costs from the top of the config (the same keys nasdaq-budget and nasdaq-risk
+    read: fee_pct, slippage_pct, commission_per_share, commission_per_order), then "models_settings"."""
     s = dict(DEFAULTS)
+    for k in COST_KEYS:
+        v = (cfg or {}).get(k)
+        if v not in (None, ""):
+            s[k] = float(v)
     for k in DICTS:
         s[k] = dict(DEFAULTS[k])
     s["fvg_cascade"] = list(DEFAULTS["fvg_cascade"])
@@ -889,9 +898,61 @@ def smt_extra(c, r_i, upto):
 
 
 def cost_r(entry, risk, st, market_frac=1.0):
-    """What a trade costs in R: the fees on both sides, and the slippage on the part that leaves at a stop or at
-    market (a limit entry and limit targets pay no spread)."""
-    return entry * (2 * float(st["fee_pct"]) + float(st["slippage_pct"]) * market_frac) / 100.0 / risk
+    """What a trade costs in R: the fees on both sides, the slippage on the part that leaves at a stop or at
+    market (a limit entry and limit targets pay no spread), and a commission per share on both sides."""
+    return (entry * (2 * float(st["fee_pct"]) + float(st["slippage_pct"]) * market_frac) / 100.0
+            + 2 * float(st.get("commission_per_share") or 0)) / risk
+
+
+def order_fee_r(st, qty, risk):
+    """A fixed commission per order (commission_per_order, in dollars: the buy and the sell) in R for qty shares
+    risking `risk` each: what a small position pays most for. 0 when there is none."""
+    fee = float(st.get("commission_per_order") or 0)
+    if not fee or not qty or not risk or risk <= 0:
+        return 0.0
+    return 2 * fee / (qty * float(risk))
+
+
+# Every rule that can stop a setup, in plain words with its source: (key, label, a pattern of its reason's text).
+# The patterns avoid the words a short's mirror swaps (high/low, bullish/bearish, under/over).
+RULES = [
+    ("costs", "a stop too tight for the costs (ICT Ep24)", r"too tight for a stock's costs"),
+    ("window", "outside the model's window", r"outside the model's window"),
+    ("lunch", "lunch (ICT Ep16)", r"^lunch"),
+    ("news", "a news blackout (TJR D19)", r"^news: "),
+    ("overnight", "an exhausted overnight (ICT Ep9)", r"overnight exhaustion"),
+    ("correlation", "QQQ and SPY apart at 10:00 (Powell)", r"moved apart into 10"),
+    ("session", "no AM or PM session today", r"^no (AM|PM) session today"),
+    ("violent", "violent wicks after a release (TJR)", r"violent wicks"),
+    ("no_time", "no time for the 5-minute heads-up", r"^no time"),
+    ("rr", "the reward-to-risk too small", r"^reward-to-risk"),
+    ("confluences", "under 3 confluences (Powell)", r"confluences, under"),
+    ("bias", "no daily bias on its side (TJR D34, D44; ICT Ep40)",
+     r"daily bias is (bearish|bullish)|no daily bias|conflicting time frames|last daily break of structure"),
+    ("h4", "the 4H against the daily (TJR D34)", r"4H's last break of structure"),
+    ("chop", "a messy chart (ICT Ep19's Rattlesnake rule)", r"messy chart"),
+    ("fvg_regained", "a 15-minute FVG disrespected and regained (Powell)", r"disrespected and regained"),
+    ("dollar", "the dollar not risk-on (ICT Ep20, Ep21)", r"dollar index is"),
+    ("fraction", "the release good for the dollar (TJR D19)", r"fraction rule"),
+    ("no_wick", "a run straight off an open with no wick (Powell)", r"straight off the"),
+    ("reasons", "none of Werlein's four reasons a market moves", r"Werlein's four reasons"),
+    ("manipulation", "no manipulation under the opens (ICT PO3)", r"^no manipulation"),
+    ("deeper_draw", "the daily draws deeper (ICT Ep39)", r"daily chart draws to the"),
+    ("seek_destroy", "Seek & Destroy: both sides run first", r"Seek & Destroy"),
+    ("pre7", "a big run before 07:00 New York (ICT Ep35)", r"before 07:00 New York"),
+    ("rb_sweep", "a rejection block that swept nothing (Powell)", r"rejection block swept no liquidity"),
+    ("bias_flip", "the bias flipped (ICT Ep38)", r"bias flipped"),
+]
+_RULES_RE = [(k, lab, re.compile(pat, re.I)) for k, lab, pat in RULES]
+RULE_LABEL = dict((k, lab) for k, lab, _ in RULES)
+
+
+def rule_of(why):
+    """The rule a reason (a setup's why_not) names: (key, label); ("other", the reason) when none matches."""
+    for k, lab, rx in _RULES_RE:
+        if why and rx.search(why):
+            return k, lab
+    return "other", (why or "")[:60]
 
 
 def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None):
@@ -967,42 +1028,40 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     corr = (c.get("market") or {}).get("index_corr_10")
     if corr is not None and float(corr) < float(st["min_index_corr"]) and s["confirm_hm"] < "10:00":
         s["be_at_i"] = index_at(c, "10:00")
-    why = pre_why
-    if why is None and len(conf) < int(st["min_confluences"]):
-        why = "%d confluences, under %d (Powell)" % (len(conf), int(st["min_confluences"]))
-    elif why is None and s["rr"] < float(st["min_rr"].get(model, 2)):
-        why = "reward-to-risk 1:%.1f under 1:%g" % (s["rr"], float(st["min_rr"].get(model, 2)))
-    elif why is None and st.get("max_cost_r") and worst > float(st["max_cost_r"]):
-        why = ("a stop too tight for a stock's costs: fees and the slippage of a stop exit would cost %.2fR, over %gR "
-               "(ICT Ep24: every trade starts underwater)" % (worst, float(st["max_cost_r"])))
-    if why is None:
-        why = confirm_ok(c, model, ci, st)
-    if why is None and s["expire_i"] < s["live_i"]:
-        why = ("no time: the limit would go live at %s, when its window or the last entry time has passed or a news "
-               "blackout has started" % cl(c, s["live_hm"]))
+    # every rule, in order: the first one broken is the setup's reason (why_not); all the broken ones are kept
+    # (fails) so the journal can tell what each rule alone stopped and what those trades would have done
+    before = [pre_why,
+              ("%d confluences, under %d (Powell)" % (len(conf), int(st["min_confluences"])))
+              if len(conf) < int(st["min_confluences"]) else None,
+              ("reward-to-risk 1:%.1f under 1:%g" % (s["rr"], float(st["min_rr"].get(model, 2))))
+              if s["rr"] < float(st["min_rr"].get(model, 2)) else None,
+              ("a stop too tight for a stock's costs: fees and the slippage of a stop exit would cost %.2fR, over "
+               "%gR (ICT Ep24: every trade starts underwater)" % (worst, float(st["max_cost_r"])))
+              if st.get("max_cost_r") and worst > float(st["max_cost_r"]) else None,
+              confirm_ok(c, model, ci, st),
+              ("no time: the limit would go live at %s, when its window or the last entry time has passed or a "
+               "news blackout has started" % cl(c, s["live_hm"])) if s["expire_i"] < s["live_i"] else None]
     ok, f, note = bias_check(c, st, model)
-    if why is None and not ok:
-        why = note
+    if not ok and not any(before):
+        pass                                           # the bias is the reason: no note, no size
     elif note:
         s["notes"].append(note)
         s["size"] *= f
-    if why is None:
-        why = chop_check(c, ci, st)
-    if why is None:
-        why = dxy_check(c, st)
-    if why is None and fr["usd"] == "good" and st.get("news_fraction") == "strict":
-        why = fact(c, "the released numbers were %s for USD (%s): TJR D19's fraction rule says stocks %s "
-                      "(news_fraction strict)" % ("bad" if c.get("mirror") else "good", fr["short"],
-                                                  "up" if c.get("mirror") else "down"))
-    if why is None and st.get("no_wick_rule", True):
-        why = no_wick(c, ci, entry)
-    if why is None and not s["drivers"]:
-        why = ("none of Werlein's four reasons a market moves (hunt liquidity, generate liquidity, rebalance an "
-               "inefficiency, rebalance to equilibrium): the pattern fails without them")
-    if why is None:
-        why = seek_destroy(c, s.get("raid_i"), st)
-    if why is None:
-        why = pre7_check(c, s)
+    after = [None if ok else note,
+             chop_check(c, ci, st),
+             dxy_check(c, st),
+             fact(c, "the released numbers were %s for USD (%s): TJR D19's fraction rule says stocks %s "
+                     "(news_fraction strict)" % ("bad" if c.get("mirror") else "good", fr["short"],
+                                                 "up" if c.get("mirror") else "down"))
+             if fr["usd"] == "good" and st.get("news_fraction") == "strict" else None,
+             no_wick(c, ci, entry) if st.get("no_wick_rule", True) else None,
+             ("none of Werlein's four reasons a market moves (hunt liquidity, generate liquidity, rebalance an "
+              "inefficiency, rebalance to equilibrium): the pattern fails without them") if not s["drivers"] else None,
+             seek_destroy(c, s.get("raid_i"), st),
+             pre7_check(c, s)]
+    broken = [w for w in before + after if w]
+    why = broken[0] if broken else None
+    s["fails"] = sorted(set(rule_of(w)[0] for w in broken))
     s["why_not"] = why
     return s
 
@@ -2185,6 +2244,7 @@ def scan(c, st, models=MODELS, upto=None):
             for s in out:
                 if s["confirm_i"] >= fl[0] and not s["why_not"]:
                     s["why_not"] = fl[1]
+                    s["fails"] = ["bias_flip"]
     # one trade idea once: the same model, entry and stop confirmed again a bar later is the same trade
     # (the first valid one is kept, else the first)
     first = {}

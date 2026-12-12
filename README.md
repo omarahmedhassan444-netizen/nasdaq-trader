@@ -169,12 +169,22 @@ does, in order:
    chart first; a muddy 1H is skipped: ICT's Rattlesnake rule) is today's
    FOCUS, the only stock that can get a ticket (TJR D29: one chart, never
    thirty); the others are watched and journaled. Its daily, 1H and 15m
-   chart links come with it (ICT's three panes).
+   chart links come with it (ICT's three panes), and its story, on the Mac
+   and the phone (FOCUS): where it is going (the daily bias and its draw on
+   liquidity), what it must take first (the stops under the opens a raid
+   takes: no raid, no trade) and what would make it wrong (a daily close
+   through its last daily swing). The setups come only from that story.
 6. **Every minute** until 22:30 Cairo it reads their 1-minute bars (and QQQ
    or SPY for SMT) and runs the four models. A setup that passes every rule
    becomes a ticket: size, risk check, the BUY LIMIT to type in by hand 5
    minutes later. If the price comes back to the limit inside those 5
-   minutes, the setup is LATE: skipped, never chased.
+   minutes, the setup is LATE: skipped, never chased. The ticket says what it
+   really risks: when your budget buys fewer shares than the max loss allows
+   (a tight stop on a small budget), it says so, and that is the right size,
+   never a reason to widen the stop. It adds the live bid and ask, for
+   information: the spread in R of the stop, with a caution when it is wider
+   than the slippage the costs assume. With a broker fee per order set, a
+   ticket whose fees and costs pass 0.25R is skipped (ICT Ep24).
 7. **The trade is managed the guide's way**, each step an alert on the Mac
    and the phone: place the limit, cancel it if unfilled, half off at the
    first target with the stop to breakeven, half the rest at the second, the
@@ -186,7 +196,13 @@ does, in order:
    breaks or after 2 hours, flat by 22:50 Cairo. A setup that runs away
    without filling is MISSED and labelled a breakaway gap: never chased.
 8. **After the close** every setup (taken, skipped and study) is played out
-   on the day's bars and journaled per model, with ICT's measures.
+   on the day's bars and journaled per model, with ICT's measures, and the
+   day's story comes in the summary: the chapters most often missing (the
+   rules that stopped the setups) and how the ones that had the whole story
+   ended. On the week's last session it then keeps the week's 1-minute
+   candles of the 300 most traded stocks in `trader-us/bars` for the
+   backtest (a few minutes; `--no-archive`, or `"keep_candles": false` in
+   your config, skips it).
 
 What it prints (a replay of 2026-12-07 with the example config, shortened):
 
@@ -272,7 +288,8 @@ python3 nasdaq-data/newsday.py week             # this week's trade and study da
 python3 nasdaq-scanner/scan.py week             # the weekend prep: next week's news and where QQQ/SPY should expand
 python3 nasdaq-data/journal.py ladder           # today's risk: full, half or a quarter
 python3 nasdaq-data/journal.py gate             # each model's paper record
-python3 nasdaq-data/journal.py week             # the weekend review
+python3 nasdaq-data/journal.py week             # the weekend review, with what each rule saved or cost
+python3 nasdaq-data/journal.py rules            # what each rule saved or cost, every session journaled
 ```
 
 ### Your risk, the guide's way
@@ -294,6 +311,45 @@ Werlein $40, TJR $50, $60 a day. Every tool says where its number came from
 ("$20.00 (1% of $2,000.00: ICT ...)"). `"guide_risk": false` in your config
 goes back to your own max loss for every ticket; nothing ever edits your
 config for you.
+
+**What a ticket really risks on $2,000.** The models' stops are tight: in
+the backtest below, the median stop of a setup that passed every rule was
+0.45% of the price. Risking $50 on a 0.45% stop takes a position of about
+$11,000; $2,000 buys a position that risks about $9 on that stop. So on a
+small budget the budget binds, not the max loss: the 8 tickets the backtest
+sent at $2,000 risked between $1.52 and $8.61. That is the right size for
+those stops. Never widen a stop to fill the max loss (ICT checklist 16:
+the stop is where the setup is wrong), and margin is off on purpose. Every
+ticket says when the budget binds and what it really risks.
+
+### Choosing a broker: what to check
+
+Nothing here connects to a broker: every ticket is typed in by hand, so any
+US-market broker works. Before you pick one, check:
+
+1. **A limit order with a bracket**: the take-profit limit and the stop-loss
+   sent with the entry, one cancelling the other. Every ticket is one.
+2. **Every fee, in dollars**: per share, per order, any minimum per order,
+   platform or market-data fees, and what it costs to send dollars from
+   Egypt, convert pounds and withdraw. Set them in `trader-us/config.json`
+   (`commission_per_share`, `commission_per_order`; back it up first). On
+   $2,000 a fee per order weighs most: $1 on the buy and $1 on the sell is
+   about a quarter of a typical $8 risk, so the tools then skip a ticket
+   whose costs pass 0.25R. `python3 nasdaq-data/modeltest.py --offline
+   trader-us/bars` then shows what the fees would have done to the past
+   tickets.
+3. **A cash account** (`account_type`: cash): no borrowing, no
+   pattern-day-trader count; it buys only with settled cash (T+1), which the
+   risk check keeps.
+4. **Real-time US quotes** in its app (NASDAQ and NYSE), not 15 minutes
+   delayed: a limit placed on a delayed price is a guess.
+5. **Open to residents of Egypt**, funded in a way you can use, and what
+   protects your money if the broker fails (a US broker: SIPC; elsewhere,
+   that country's scheme).
+6. **Whole shares are enough** (`fractional`: false) and **short selling is
+   not needed** (day.py's shorts are paper only).
+7. **A paper account**, if it has one, to practise typing the bracket before
+   real money; TradingView's paper trading works too.
 
 ## The rules on the candles (TradingView)
 
@@ -339,31 +395,72 @@ still decides: the indicator shows the rules, it does not trade.
 
 ```bash
 python3 nasdaq-data/modeltest.py --top 300 --interval 1m
+python3 nasdaq-data/modeltest.py --offline trader-us/bars      # every session day.py has kept (below)
 ```
 
 The four models exactly as `day.py` runs them (20 stocks in play a day, the
 FOCUS rule, the 5-minute heads-up, the costs rule, the caps), on 1-minute
 bars of the 300 most traded US stocks, 13 sessions from 2026-11-19 to
-2026-12-08, with fees and slippage:
+2026-12-08, with fees and slippage, at $2,000 with a $50 max loss:
 
 | | setups that passed every rule | how they ended | filled with the heads-up | placed instantly (against the rule) |
 | --- | --- | --- | --- | --- |
-| ICT 2022 | 20 | missed 13, late 3, no fill 3, filled 1 | 1: -1.15R | 4: -0.07R a trade |
-| TJR | 19 | missed 11, no fill 6, late 1, filled 1 | 1: -0.34R | 2: -0.77R a trade |
-| Werlein | 21 | late 14, missed 6, filled 1 | 1: +0.44R | 15: -0.52R a trade (-7.8R) |
-| Powell 10 AM | 1 | missed 1 | none | none |
-| **day.py's tickets (trade days, FOCUS, the caps)** | **14 sent** | | **0 filled** | |
+| ICT 2022 | 30 | missed 19, late 8, no fill 2, loss 1 | 1: -1.17R | 9: -0.14R a trade |
+| TJR | 11 | missed 7, no fill 3, invalid 1 | 1: +0.75R | 1: +0.75R |
+| Werlein | 12 | late 8, missed 3, no fill 1 | none | 8: -0.40R a trade (-3.2R) |
+| Powell 10 AM | 0 | | none | none |
+| **day.py's tickets (trade days, FOCUS, the caps)** | **8 sent** | | **1 filled: -1.17R, -$7.55** | |
 
-**There is no evidence of an edge.** Of 3,036 setups the models found, 61
-passed every rule (1,562 had a stop too tight for a stock's costs, 969 came
-outside their window). With the 5-minute heads-up only 3 of the 61 filled
-(-1.0R in all): 31 ran to the target before the limit filled (MISSED: a
-missed trade costs nothing), 18 came back to the limit inside the heads-up
-(LATE: skipped, never chased), 9 never came back. Placed the moment they
-confirmed, which the guide's rule forbids, 21 filled and lost 9.6R. 13
-sessions are one market regime and today's most traded stocks are a survivor
-list. That is why every model starts on PAPER behind its own edge gate, and
-why the journal counts only your own forward record.
+**There is no evidence of an edge.** Of 3,236 setups the models found, 53
+passed every rule (1,045 had a stop too tight for a stock's costs, 706 had
+no manipulation under the opens, 637 came outside their window). With the
+5-minute heads-up only 2 of the 53 filled (-0.4R in all): 29 ran to the
+target before the limit filled (MISSED: a missed trade costs nothing), 16
+came back to the limit inside the heads-up (LATE: skipped, never chased), 6
+never came back. Placed the moment they confirmed, which the guide's rule
+forbids, 18 filled and lost 3.7R. 13 sessions are one market regime and
+today's most traded stocks are a survivor list. That is why every model
+starts on PAPER behind its own edge gate, and why the journal counts only
+your own forward record.
+
+**What each rule saved or cost.** The backtest (and `journal.py week` and
+`journal.py rules` on your own sessions) plays out the setups one rule alone
+stopped, as tickets: a would-be loss is money the rule saved, a would-be win
+money it cost. On these 13 sessions the costs rule alone stopped 41 setups;
+the 3 that would have filled all lost (-5.0R): on a stop that tight the costs
+eat the trade. The daily bias rule alone stopped 256; 34 would have filled,
+10 won and 24 lost (-2.5R). In all, the setups one rule alone stopped would
+have made -7.1R. On the 5-minute test below the same report says +7.2R, the
+bias rule +6.4R (26 would have filled, 14 won). Both bias results are inside
+the noise (an average of -0.07R and +0.25R a trade, each give or take about
+0.25R): nothing yet says the bias rule helps or hurts. The report says how
+sure it is: under 10 filled trades "too few to tell"; an average within two
+give-or-takes of nothing, where luck alone lands it 19 times in 20, "inside
+the noise"; on both tests its verdict is "no verdict on the rules yet: keep
+them all". That is what the report is for: watch it over weeks of your own
+1-minute sessions, and change a rule only on weeks of it, never on a day
+(TJR D41).
+
+**5-minute bars, more sessions.** TradingView keeps about 12 sessions of
+1-minute bars and 64 of 5-minute bars. On 5-minute bars (2026-09-14 to
+2026-12-11, 55 sessions with stocks in play) the models see far fewer
+setups: on the 13 sessions both cover, 639 setups and 10 passed, against
+3,236 and 53 on 1-minute bars, and none of the 10 filled. Over the 55
+sessions 29 passed every rule, 2 filled with the heads-up (-0.2R), and
+placed instantly 14 filled and lost 6.6R. day.py's own rules would have sent
+2 tickets in those 55 sessions, and neither filled. day.py runs on 1-minute
+bars, as the guide's entries do; the 5-minute test is a longer, coarser look,
+and it says the same: no edge shown, and few fills.
+
+**The archive.** To test more than a dozen sessions of 1-minute bars, day.py
+keeps each week's in `trader-us/bars` after the close on the week's last
+session (gzipped, merged by the bar's time; `--no-archive` or
+`"keep_candles": false` skips it). `--offline trader-us/bars` then tests every
+session kept: weeks, then months, with each week's most traded stocks as
+they were then. The edge gate's pace: at 2 fills in 13 sessions for all four
+models, one model needs years to reach the gate's 30 fills;
+`journal.py gate` prints each model's pace from your own journal, and the
+bar stays where it is.
 
 ## The fourteen
 
@@ -471,7 +568,8 @@ nasdaq-trader/
                                ict.py (price action), bias.py (the daily bias), models.py (the four models),
                                stock.py (one stock's day), newsday.py (news days), official.py (the Fed's,
                                the BEA's, the Census Bureau's and the BLS's calendars, the released numbers), journal.py
-                               (the setup journal, the ladder, the gates), modeltest.py (the backtest),
+                               (the setup journal, the ladder, the gates, what each rule saved or cost),
+                               modeltest.py (the backtest and its archive),
                                rule.py (the stocks in play), calendar.json, econ.json
   nasdaq-journal/              tradelog.py: your closed trades in trader-us/journal.csv
   nasdaq-playbook/             PLAYBOOK.md (every rule of the study guide), UNDERSTANDING.md (why the
@@ -479,5 +577,6 @@ nasdaq-trader/
                                TradingView candles)
   nasdaq-*/                    one folder per skill: SKILL.md and its tool
   tests/                       unittest suite + offline fixtures
-  trader-us/                   your config, plans, orders, journals, state (git-ignored)
+  trader-us/                   your config, plans, orders, journals, state and bars/ (the backtest's
+                               archive of candles) (git-ignored)
 ```

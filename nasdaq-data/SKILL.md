@@ -104,7 +104,9 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    bullish daily bias and no weekly trend against it (or a bearish one: a
    PAPER short, the models on the chart's mirror) is FOCUS, the only stock
    that can get a ticket (TJR D29; "focus": 2 allows D4's two). The others
-   are journaled.
+   are journaled. Each FOCUS stock's story is printed and pushed (FOCUS):
+   the daily bias and its draw, the stops under the opens a raid takes
+   first, and the daily close that would make it wrong.
 5. Every minute until 22:30 Cairo (15:30 ET): their 1-minute bars (and QQQ or
    SPY for SMT) through the four models (`models.py`, `ict.py`). A setup that
    passes every rule (3+ confluences, the model's reward to risk, its window,
@@ -113,6 +115,10 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    nasdaq-broker (a paper short: a SELL SHORT LIMIT, sized by day.py at
    the same risk), to place 5 minutes later (the heads-up); if the price came
    back to the limit in those 5 minutes it is LATE: skipped, never chased.
+   The ticket says when the budget binds (fewer shares than the max loss
+   allows: what it really risks; never widen the stop), shows the live bid
+   and ask in R of the stop (information only), and a broker fee per order
+   (`commission_per_order`) that pushes the costs past 0.25R skips it.
    Caps: trades_per_day filled trades (1), max_trades_per_day tickets (3),
    3 filled trades a week (ICT's model 1 a week while learning), one live
    ticket at a time, two losses end the day, 3 minutes between trades, the PM
@@ -123,7 +129,9 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    flat by 22:50 Cairo (15:50 ET; 19:50 Cairo on an early-close day), each
    with its 5-minute warning.
 7. After the close: every setup played out on the day's bars and journaled
-   (`journal.py`), and the summary on the phone.
+   (`journal.py`), and the summary on the phone with the day's story (the
+   chapters most often missing, how the complete setups ended). On the
+   week's last session the week's candles go into the archive (below).
 
 To explain a day (why a ticket came or none did), read
 `nasdaq-playbook/UNDERSTANDING.md` sections 12-13 first and tell the day as
@@ -168,7 +176,8 @@ python3 "${CLAUDE_SKILL_DIR}/official.py" fed         # the Fed's latest policy 
 python3 "${CLAUDE_SKILL_DIR}/journal.py"              # the last 20 setups and each model's record
 python3 "${CLAUDE_SKILL_DIR}/journal.py" ladder       # today's risk: full, half or a quarter
 python3 "${CLAUDE_SKILL_DIR}/journal.py" gate         # each model: PAPER until 30 fills over 10 sessions show an edge
-python3 "${CLAUDE_SKILL_DIR}/journal.py" week         # the weekend review
+python3 "${CLAUDE_SKILL_DIR}/journal.py" week         # the weekend review, with what each rule saved or cost
+python3 "${CLAUDE_SKILL_DIR}/journal.py" rules        # what each rule saved or cost, every session journaled
 python3 "${CLAUDE_SKILL_DIR}/journal.py" rate 8 --note "followed every rule"
 python3 "${CLAUDE_SKILL_DIR}/journal.py" note --emotion calm --cause "-" --improve "wait for the close"
 ```
@@ -201,20 +210,41 @@ setup's result, so the ladder, the caps and the gates count what they did.
 python3 "${CLAUDE_SKILL_DIR}/modeltest.py" --top 300 --interval 1m   # the four models, as day.py runs them
 python3 "${CLAUDE_SKILL_DIR}/modeltest.py" NET TSLA --interval 5m     # some stocks, ~60 sessions of 5-minute bars
 python3 "${CLAUDE_SKILL_DIR}/modeltest.py" --save DIR                 # keep the bars for --offline DIR
+python3 "${CLAUDE_SKILL_DIR}/modeltest.py" --offline trader-us/bars   # every session day.py has kept (the archive)
+python3 "${CLAUDE_SKILL_DIR}/modeltest.py" --offline A,B --since 2026-12-01   # folders merged, from a day
+python3 "${CLAUDE_SKILL_DIR}/modeltest.py" --archive trader-us/bars --archive-only   # keep this week's bars now
 ```
 
+The archive: TradingView keeps 1-minute bars for about 12 sessions, so one
+reading tests a dozen sessions. day.py adds each week's 1-minute bars of the
+300 most traded stocks to `trader-us/bars` after the close on the week's
+last session (or any session when the archive is a week behind), merged by
+the bar's time and gzipped (about 1 GB a year; `--no-archive` or
+`"keep_candles": false` skips it), so `--offline trader-us/bars` tests
+weeks, then months. Each week's stocks are that week's most traded: no
+survivor list.
+
 The four models on 13 sessions (2026-11-19 to 2026-12-08, the 300 most
-traded stocks, 1-minute bars, 20 in play a day, costs in), with today's code:
-3,036 setups found, 61 passed every rule (6 of them on study days). With the
-5-minute heads-up only 3 filled (ICT -1.15R, TJR -0.34R, Werlein +0.44R):
-31 ran to the target before the limit filled (missed), 18 came back during
-the heads-up (late, skipped), 9 never came back to the limit. day.py's own
-tickets: 14 sent, 0 filled. Placed instantly, with no heads-up (which the
-guide's rule forbids), 21 filled and lost 9.6R in all (Werlein's 15:
--0.52R a trade). Three fills show nothing either way: there is no evidence
-of an edge yet. Say so plainly, and that every ticket stays PAPER until a
-model's own journal has 30+ filled trades over 10+ sessions with an average
-still positive after one standard error off it.
+traded stocks, 1-minute bars, 20 in play a day, costs in, $2,000 and a $50
+max loss), with today's code: 3,236 setups found, 53 passed every rule (8 of
+them on study days). With the 5-minute heads-up only 2 filled (ICT -1.17R,
+TJR +0.75R): 29 ran to the target before the limit filled (missed), 16 came
+back during the heads-up (late, skipped), 6 never came back to the limit.
+day.py's own tickets: 8 sent, 1 filled (-1.17R, -$7.55: the budget bought
+23 shares, a $7.54 risk, not the $10 the guide allowed). Placed instantly,
+with no heads-up (which the guide's rule forbids), 18 filled and lost 3.7R.
+The setups one rule alone stopped would have made -7.1R (the costs -5.0R:
+3 losers; the daily bias -2.5R); on 5-minute bars (55 sessions, 2026-09-25
+to 2026-12-11) the same report says +7.2R (the bias +6.4R), so the bias
+rule's effect is inside the noise either way (the report prints each
+average with its give-or-take, and says "too few to tell" under 10 trades
+and "inside the noise" within two give-or-takes of nothing): say so, and
+never suggest dropping a rule on it. On 5-minute bars 29 passed, 2 filled (-0.2R), and
+day.py would have sent 2 tickets, neither filled.
+Two fills show nothing either way: there is no evidence of an edge yet. Say
+so plainly, and that every ticket stays PAPER until a model's own journal
+has 30+ filled trades over 10+ sessions with an average still positive after
+one standard error off it.
 
 ## Where the data comes from
 
