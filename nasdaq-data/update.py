@@ -4,10 +4,11 @@
     python3 nasdaq-data/update.py          # from the nasdaq-trader folder
 
 Downloads the whole project (one zip from github.com) and copies its files into this
-nasdaq-trader folder: the nasdaq-* skills, tests/, .claude-plugin/, README.md, LICENSE and
-.gitignore, and nothing else. Your own files are never touched: everything in trader-us/
-(config.json, the logs, the journals, your alerts) stays as it is. Nothing outside this folder
-is ever written. Prints what changed. Needs the internet; nothing else.
+nasdaq-trader folder: the nasdaq-* skills, tests/, .claude-plugin/, README.md, LICENSE,
+.gitignore, CLAUDE.md and the model rules in .claude/ (settings.json, hooks/, agents/),
+and nothing else. Your own files are never touched: everything in trader-us/ (config.json,
+the logs, the journals, your alerts) stays as it is, and so does .claude/settings.local.json.
+Nothing outside this folder is ever written. Prints what changed. Needs the internet; nothing else.
 """
 
 import hashlib
@@ -25,7 +26,8 @@ URL = "https://github.com/%s/archive/refs/heads/main.zip" % REPO
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../nasdaq-trader
 PACK = ROOT
 ONLY_DIRS = ("tests", ".claude-plugin")                 # plus every nasdaq-* skill folder
-ONLY_FILES = ("README.md", "LICENSE", ".gitignore")      # the pack's own files at the top
+ONLY_FILES = ("README.md", "LICENSE", ".gitignore", "CLAUDE.md")    # the pack's own files at the top
+CLAUDE_DIRS = ("hooks", "agents")    # .claude/<these>/<file>, and .claude/settings.json: the model rules
 KEEP = ("trader-us/",)          # the user's own files: never overwritten
 SKIP = ("__pycache__/", ".git/")
 
@@ -37,6 +39,8 @@ def allowed(rel):
         return False
     if len(parts) == 1:
         return parts[0] in ONLY_FILES
+    if parts[0] == ".claude":            # never settings.local.json or anything else of the user's
+        return parts[1:] == ["settings.json"] or (len(parts) == 3 and parts[1] in CLAUDE_DIRS)
     return parts[0].startswith("nasdaq-") or parts[0] in ONLY_DIRS
 
 

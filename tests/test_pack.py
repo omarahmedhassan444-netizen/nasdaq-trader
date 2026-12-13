@@ -167,7 +167,7 @@ class Pack(unittest.TestCase):
         allowed_third_party = {"websocket"}
         local = {"us_data", "rule", "pool", "entry", "exit", "timemachine", "size", "check", "ticket",
                  "alerts", "scan", "news", "facts", "insiders", "day", "update", "stock", "modeltest",
-                 "ict", "bias", "models", "newsday", "official", "journal", "playbook", "tradelog"}
+                 "ict", "bias", "models", "newsday", "official", "journal", "playbook", "tradelog", "llm_route"}
         import sys
         std = set(getattr(sys, "stdlib_module_names", ())) or None
         for s, f, path in tools():
@@ -182,6 +182,8 @@ class Pack(unittest.TestCase):
                 for n in names:
                     if n in local or n in allowed_third_party or n == "__future__":
                         continue
+                    if (s, f, n) == ("nasdaq-data", "llm_route.py", "anthropic"):
+                        continue    # the Claude SDK, imported only inside client() (tests/test_model_routing.py)
                     if std is not None:
                         self.assertIn(n, std, "%s/%s imports %s" % (s, f, n))
 

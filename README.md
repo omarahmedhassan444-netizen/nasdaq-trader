@@ -537,10 +537,29 @@ python3 nasdaq-data/update.py
 ```
 
 It downloads this repository and copies its own files only (the `nasdaq-*`
-skills, `tests/`, `.claude-plugin/`, this README, the license): never
-`trader-us/`, and nothing outside this folder. If you use the skill in the
-Claude app, run `python3 nasdaq-data/make_skill.py` after an update and upload
-the new `nasdaq-trader.skill` in its place.
+skills, `tests/`, `.claude-plugin/`, this README, the license, `CLAUDE.md` and
+the model rules in `.claude/`): never `trader-us/`, never your own
+`.claude/settings.local.json`, and nothing outside this folder. If you use the
+skill in the Claude app, run `python3 nasdaq-data/make_skill.py` after an
+update and upload the new `nasdaq-trader.skill` in its place.
+
+## Claude's models
+
+`CLAUDE.md` says which Claude model does which job, and nothing else is
+allowed. That covers any Claude API call the tool makes and every Claude Code
+subagent that works on the tool. Three files enforce it:
+
+- `nasdaq-data/llm_route.py`: every API call names a task (news, a setup's
+  grade, the pre-session brief) and the router picks the model and effort. A
+  caller cannot choose a model, and a reply from any other model is dropped.
+  Today the tool makes no API calls; its rules run in plain Python.
+- `.claude/settings.json` and `.claude/hooks/model_guard.py` pin Claude Code's
+  models when you open it in this folder, and block a subagent, cloud session
+  or scheduled task on any other model. Claude Code uses them once you trust
+  the folder; `/hooks` shows the guard.
+- `.claude/agents/`: six subagents for building the tool, each on its model.
+
+`tests/test_model_routing.py` fails if anything drifts from `CLAUDE.md`.
 
 ## Tests
 
@@ -588,8 +607,11 @@ windows, waits and thresholds against the models' own settings.
 
 ```
 nasdaq-trader/
+  CLAUDE.md                    the rules for Claude: which model does which job, and the ground rules
+  .claude/                     settings.json, hooks/model_guard.py and agents/: the model rules in Claude Code
   .claude-plugin/              plugin.json and marketplace.json: the nasdaq-trader plugin
   nasdaq-data/                 us_data.py, pool.py, day.py, update.py, make_skill.py (the Claude app skill),
+                               llm_route.py (the one door to the Claude API, by task),
                                ict.py (price action), bias.py (the daily bias), models.py (the four models),
                                stock.py (one stock's day), newsday.py (news days), official.py (the Fed's,
                                the BEA's, the Census Bureau's and the BLS's calendars, the released numbers), journal.py

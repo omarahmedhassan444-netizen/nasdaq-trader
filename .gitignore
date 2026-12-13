@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 .DS_Store
 nasdaq-trader.skill
+
+# Claude Code: your own settings for this folder (the shared model rules are in .claude/settings.json)
+.claude/settings.local.json
