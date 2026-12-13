@@ -537,8 +537,8 @@ python3 nasdaq-data/update.py
 ```
 
 It downloads this repository and copies its own files only (the `nasdaq-*`
-skills, `tests/`, `.claude-plugin/`, this README, the license, `CLAUDE.md` and
-the model rules in `.claude/`): never `trader-us/`, never your own
+skills, `tests/`, `.claude-plugin/`, this README, the license, `CLAUDE.md`,
+`PARTNER.md` and the model rules in `.claude/`): never `trader-us/`, never your own
 `.claude/settings.local.json`, and nothing outside this folder. If you use the
 skill in the Claude app, run `python3 nasdaq-data/make_skill.py` after an
 update and upload the new `nasdaq-trader.skill` in its place.
@@ -560,6 +560,13 @@ subagent that works on the tool. Three files enforce it:
 - `.claude/agents/`: six subagents for building the tool, each on its model.
 
 `tests/test_model_routing.py` fails if anything drifts from `CLAUDE.md`.
+
+ChatGPT is our partner, by hand: a second opinion any time, and your help
+desk when Claude is out of credits (the tool itself runs without any AI).
+`PARTNER.md` is its brief: paste it into ChatGPT once
+(`pbcopy < ~/nasdaq-trader/PARTNER.md` copies it). It sees only what you
+paste, never changes the code or your settings, and Claude checks what it
+proposes before anything changes.
 
 ## Tests
 
@@ -608,6 +615,7 @@ windows, waits and thresholds against the models' own settings.
 ```
 nasdaq-trader/
   CLAUDE.md                    the rules for Claude: which model does which job, and the ground rules
+  PARTNER.md                   the brief for our partner, ChatGPT (paste it into ChatGPT)
   .claude/                     settings.json, hooks/model_guard.py and agents/: the model rules in Claude Code
   .claude-plugin/              plugin.json and marketplace.json: the nasdaq-trader plugin
   nasdaq-data/                 us_data.py, pool.py, day.py, update.py, make_skill.py (the Claude app skill),

@@ -365,6 +365,95 @@ class Rules(unittest.TestCase):
                     self.assertIn("`%s`" % name, rows[0])
 
 
+class Partner(unittest.TestCase):
+    """PARTNER.md, ChatGPT's brief: its limits, and the alerts, commands and battery rule it tells it about,
+    which must stay the tool's own (CLAUDE.md: keep PARTNER.md true when the tool changes)."""
+
+    @classmethod
+    def setUpClass(cls):
+        def read(rel):
+            with open(os.path.join(PACK, rel), encoding="utf-8") as fh:
+                return fh.read()
+        cls.read = staticmethod(read)
+        cls.text = read("PARTNER.md")
+        cls.src = read("nasdaq-data/day.py") + read("nasdaq-data/models.py")
+
+    def test_its_limits(self):
+        for line in ("Tell the user what to buy or sell", "Suggest a trading method outside the study guide",
+                     "Place, change or cancel an order", "Change the tool's code or settings",
+                     "`trader-us/config.json`", "the ntfy topic", "You see only what the user pastes"):
+            self.assertIn(line, self.text)
+        self.assertIn("`PARTNER.md` is its brief", self.read("CLAUDE.md"))
+
+    def alert_table(self):
+        """The alerts PARTNER.md's table names: its first column, split at commas, without NASDAQ and (a stock)."""
+        part = self.text.split("## The phone alerts", 1)[1].split("\n## ", 1)[0]
+        names = set()
+        for line in part.splitlines():
+            if line.startswith("| NASDAQ"):
+                for name in line.split("|")[1].replace("(a stock)", "").split(","):
+                    name = name.strip()
+                    names.add(name[len("NASDAQ "):] if name.startswith("NASDAQ ") else name)
+        return names
+
+    def sent_by(self, rel):
+        """The fixed alert titles a file sends: the NASDAQ strings in the titles of its notify calls."""
+        names = set()
+        for node in ast.walk(ast.parse(self.read(rel))):
+            if isinstance(node, ast.Call) and node.args and \
+                    getattr(node.func, "id", getattr(node.func, "attr", None)) == "notify":
+                for c in ast.walk(node.args[0]):
+                    if isinstance(c, ast.Constant) and isinstance(c.value, str) and c.value.startswith("NASDAQ "):
+                        name = c.value[len("NASDAQ "):].replace("%d", "(n)").replace("%s", "").strip()
+                        if name:
+                            names.add(name)
+        return names
+
+    def trade_events(self):
+        """The trade alerts of models.event_text, which day.py sends as "NASDAQ <title>": each title's words
+        before its colon (after it, when the stock comes first), without the stock."""
+        tree = ast.parse(self.read("nasdaq-data/models.py"))
+        fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "event_text")
+        names = set()
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple) and node.value.elts:
+                title = node.value.elts[0]
+                fmt = title.left if isinstance(title, ast.BinOp) else title
+                if isinstance(fmt, ast.Constant) and isinstance(fmt.value, str):
+                    words = [w.strip() for w in fmt.value.replace("%s", "").replace("%%", "%").split(":")]
+                    names.add(next(w for w in words if w))
+        return names
+
+    def test_its_alert_table_is_the_daily_jobs_alerts(self):
+        named, sent = self.alert_table(), self.sent_by("nasdaq-data/day.py") | self.trade_events()
+        self.assertGreater(len(sent), 30)
+        self.assertIn("NASDAQ %s", self.src)          # day.py sends event_text's titles behind "NASDAQ "
+        self.assertEqual(sorted(sent - named), [], "alerts the daily job sends that PARTNER.md's table leaves out")
+        self.assertEqual(sorted(named - sent), [], "alerts in PARTNER.md's table that the daily job does not send")
+
+    def test_it_names_the_alerts_of_the_tools_run_by_hand(self):
+        for rel in ("nasdaq-entry/entry.py", "nasdaq-alerts/alerts.py"):
+            sent = self.sent_by(rel)
+            self.assertTrue(sent, rel)
+            for name in sent:
+                self.assertIn("NASDAQ " + name, self.text, "%s sends NASDAQ %s, which PARTNER.md does not name"
+                              % (rel, name))
+            self.assertIn("`%s`" % rel, self.text)
+
+    def test_its_commands_exist(self):
+        cmds = re.findall(r"`python3 ([\w./-]+\.py)(?: (\w+))?`", self.text)
+        self.assertEqual(len(cmds), 6)
+        for path, sub in cmds:
+            code = self.read(path)
+            if sub:
+                self.assertIn('"%s"' % sub, code, "%s has no %s" % (path, sub))
+
+    def test_its_battery_rule_is_the_tools(self):
+        day = load("nasdaq-data", "day")
+        self.assertIn("plugged in or above %d%% battery" % day.BATTERY_OK, self.text)
+        self.assertIn("battery at %d%% or less" % day.BATTERY_OK, self.text)
+
+
 class Everywhere(unittest.TestCase):
     """No file names the banned model, model IDs live only with the rules, and the API is reached only
     through the router."""
@@ -419,7 +508,8 @@ class Updater(unittest.TestCase):
     """update.py brings the model rules too, and never the user's own Claude settings."""
 
     def test_the_model_rules_are_part_of_the_update(self):
-        for rel in ("CLAUDE.md", ".claude/settings.json", ".claude/hooks/model_guard.py", ".claude/agents/scout.md"):
+        for rel in ("CLAUDE.md", "PARTNER.md", ".claude/settings.json", ".claude/hooks/model_guard.py",
+                    ".claude/agents/scout.md"):
             self.assertTrue(update.allowed(rel), rel)
         for rel in (".claude/settings.local.json", ".claude/agents/more/x.md", ".claude/commands/x.md", ".claude",
                     ".claude/hooks", ".claude/../trader-us/config.json", "trader-us/config.json"):
