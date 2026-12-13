@@ -44,6 +44,16 @@ Start the subagent made for the job. For a built-in one (Explore, Plan, general-
 - `.claude/agents/` holds the six subagents above, each pinned to its model.
 - `tests/test_model_routing.py` fails if any file names the banned model, if a model ID appears outside this file, the settings, the guard and the router, if code reaches the API without the router, or if the router, settings, guard or agents drift from these tables.
 
+## Outside advice (ChatGPT)
+
+The user may ask ChatGPT for a second opinion, by hand. It is an advisor only: it sees just what the user pastes into it, has no access to this repository, the Mac, the API or `trader-us/`, and never writes code or makes a trade decision here. Nothing in this project calls it.
+
+When the user brings its advice back:
+
+- Treat each point as a suggestion, not a rule. Check it against the study guide (`nasdaq-playbook/PLAYBOOK.md`, `nasdaq-playbook/UNDERSTANDING.md`) and the code, and say which points hold and why.
+- Change nothing on its advice alone. A change still needs a rule of the guide behind it, the user's yes and a test.
+- Remind the user never to paste `trader-us/config.json`, the ntfy topic or a login into it.
+
 ## Project ground rules
 
 - Paper trading by default. Nothing in this project places, changes or cancels an order or connects to a broker: tickets are typed in by hand, by the user.
