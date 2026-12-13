@@ -222,6 +222,15 @@ class Hindsight(unittest.TestCase):
         lines = JR.ict_measures([{"result": res}])
         self.assertTrue(any(x.startswith("the range in hindsight (fill to flat by, Ep4): median 5.00R") for x in lines))
 
+    def test_a_fill_at_flat_by_has_its_own_bar_as_the_range(self):
+        # the backtest plays every setup, the ones a rule stopped too: a limit can fill at or after flat by
+        tm = load("tests", "test_models")
+        rows = [tm.FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.01, 10.12, 10.00, 10.10)]
+        s = tm.setup()
+        res, _ = M.walk(s, tm.bars_from(rows), M.settings(), 2)
+        self.assertEqual(res["status"], "flat")
+        self.assertEqual(res["hindsight_r"], round((10.03 - s["entry"]) / (s["entry"] - s["stop"]), 2))
+
     def test_powells_mechanical_10am_needs_two_clean_weeks(self):
         def p(date, r):
             return dict(trade(date, r, model="powell10", ticketed=False), variant="10 AM open")
@@ -344,6 +353,14 @@ class WerleinRules(unittest.TestCase):
         self.assertEqual(res["status"], "be")
         self.assertIn("QQQ took its high while TEST made a lower high $10.09 (an opposing SMT): move the stop to "
                       "breakeven $10.00 (Powell)", M.event_text(s, sm[0])[1])
+
+    def test_powell_closes_when_the_index_takes_its_high_near_the_target(self):
+        # Powell: QQQ sweeps its high ahead of the stock. The SMT's high $10.10 came 77% of the way to $10.13 (the
+        # stock's later, lower high $10.09 only 69%): close on the spot at the confirming close
+        s = TRU.setup(model="powell10", tp1=None, target=10.13, index_sym="QQQ")
+        res, ev = M.walk(s, TRU.bars_from(self.ROWS_B), M.settings(), TRU.FLAT_I, index=TRU.bars_from(self.INDEX_B))
+        self.assertEqual((res["status"], res["exit"]), ("invalid", 10.06))
+        self.assertIn("near the take-profit: closed on the spot (Powell", res["reason"])
 
     def test_powell_closes_an_opposing_smt_near_the_target(self):
         o = TRU.OpposingSmt

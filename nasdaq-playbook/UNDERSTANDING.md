@@ -872,6 +872,20 @@ not what the rules say.
   - 13 sessions are one market regime, and today's most traded stocks are a
     survivor list. Nothing here proves or disproves an edge. The archive
     (`trader-us/bars`) makes the next test longer, week by week.
+- **The 12-12 rules on the same 13 sessions (v2.6):**
+  - 47 setups passed every rule (53 before); 9 tickets, none filled (before:
+    8 tickets, 1 filled at -1.17R).
+  - That one losing ticket, PDD's ICT 2022 long on 11-20, sat above ICT's
+    opening range (Ep10). The new rule blocks it.
+  - The new rules were the first one broken on:
+    - 264 setups for Werlein's 1-minute-only SMT;
+    - 76 for ICT's opening range;
+    - 31 for the 10:45 last entry.
+  - The all-time high broke on 24 setups, always alongside another rule.
+  - What each new rule stopped alone is too small to judge: 1 would-be
+    fill, a loss.
+  - The rules stay because the guide gives them, not because 13 sessions
+    proved them.
 - **The journal's first sessions (2026-12-09 and 12-11, paper):** 500
   setups, 3 passed every rule: one LATE, one MISSED, one INVALID exit
   (-1.0R). The 4 blocked setups that would have filled (costs 1, the bias 2,

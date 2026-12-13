@@ -2850,8 +2850,9 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     res["fill_i"] = fill
     res["fill_hm"] = hm_of(fill)
     res["wait_min"] = (fill - s["confirm_i"]) * step
-    # ICT Ep4's fourth backtest field: the whole range the trade had in hindsight, from the fill to flat by
-    res["hindsight_r"] = round((max(b["h"] for b in bars[fill:min(flat_i, end) + 1]) - entry) / risk, 2)
+    # ICT Ep4's fourth backtest field: the whole range the trade had in hindsight, from the fill to flat by (a fill
+    # at or after flat by is out at that bar's close: its own bar is the whole range)
+    res["hindsight_r"] = round((max(b["h"] for b in bars[fill:max(fill, min(flat_i, end)) + 1]) - entry) / risk, 2)
     add("fill", fill + 1, fill, entry, stop0)
     part = float(st["partial_pct"]) / 100.0 if tp1 else 0.0
     part2 = (1.0 - part) * float(st.get("partial2_pct", 50)) / 100.0 if tp2 else 0.0
@@ -2980,7 +2981,9 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
                     smt_done = True                        # one made the higher high, the other did not: bearish SMT
                     led = "stock" if bars[q]["h"] > bars[p]["h"] else "index"
                     lows_between = [bars[x]["l"] for x in range(p, q + 1)]
-                    near = target > entry and (bars[q]["h"] - entry) / (target - entry) >= 0.75
+                    # Powell: the index sweeps the target high ahead of the stock: the SMT's own high (the higher of
+                    # the two) shows how near the take-profit the move came
+                    near = target > entry and (max(bars[p]["h"], bars[q]["h"]) - entry) / (target - entry) >= 0.75
                     if smt_mode == "be" and near and b["c"] > entry:
                         status, out_px, out_i = "invalid", b["c"], k
                         why_out = ("an opposing SMT with %s near the take-profit: closed on the spot (Powell: never risk "
