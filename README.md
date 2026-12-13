@@ -123,12 +123,12 @@ python3 nasdaq-data/day.py
 
 Start it before 16:30 Cairo (15:30 in the 6-hour weeks) and leave the window
 open (on a Mac, launchd can start it at 15:00 Cairo every weekday). Keep the
-Mac plugged in with its lid open until the session ends: asleep it reads no
-prices, so no ticket and no alert can come. On a Mac day.py checks the
-charger and the lid when it starts, at GET READY and every 15 minutes, and
-rings your phone (POWER) when it is on battery or the lid is closed; the
-first time the Mac was asleep in a session it rings your phone too. What it
-does, in order:
+Mac's lid open until the session ends, plugged in or above 50% battery:
+asleep it reads no prices, so no ticket and no alert can come. On a Mac
+day.py checks the charger and the lid when it starts, at GET READY and every
+15 minutes, and rings your phone (POWER) when the lid is closed or the
+battery is down to 50% off the charger (urgent at 20%); the first time the
+Mac was asleep in a session it rings your phone too. What it does, in order:
 
 1. **The day's rules.** The news calendar (Red and Orange US events only)
    decides a trade day or a study day: CPI, PPI, NFP and FOMC days, the Fed

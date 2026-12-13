@@ -282,9 +282,10 @@ if it ever reports one, every tool says "N min late".
    line in Cairo time with the minutes left and the delay.
 2. "Start my day": tell the user to run `day.py` in their own terminal before
    the open (16:30 Cairo, or 15:30 in the 6-hour weeks: `status` says which)
-   and leave it open (on the Mac, launchd can start it), with the Mac plugged
-   in and its lid open (day.py rings the phone when it is on battery, its lid
-   is closed, or it slept); explain that tickets are PAPER until a model's
+   and leave it open (on the Mac, launchd can start it), with the Mac's lid
+   open, plugged in or above 50% battery (day.py rings the phone when its lid
+   is closed, its battery is down to 50% off the charger, or it slept);
+   explain that tickets are PAPER until a model's
    gate opens (the gate counts the long trades only: the paper shorts have a
    record of their own and never block a real-money long).
 3. "Can I trade today": run `newsday.py` (or `nasdaq-playbook/playbook.py

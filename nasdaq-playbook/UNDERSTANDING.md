@@ -892,7 +892,8 @@ not what the rules say.
   the dollar 1) all lost, -4.5R in all: the rules were right those days.
   Thursday 12-10 (CPI, a study day) was lost to a sleeping Mac: 1% battery,
   lid closed, 0 of 1,766 stocks read. A study day takes no trade, but its
-  setups are evidence too: keep the Mac plugged in with the lid open.
+  setups are evidence too: keep the lid open, and the Mac plugged in or
+  above 50% battery (day.py rings the phone when it is down to 50%).
 - **Friday 2026-12-11** (Waller speaking at 21:00 Cairo, half size): 0
   tickets. Why:
   - 13 of the 20 stocks in play had no daily bias: chop, correctly skipped.

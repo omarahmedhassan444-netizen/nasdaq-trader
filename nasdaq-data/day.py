@@ -116,6 +116,7 @@ SLEEP_GAP = 180       # this many seconds more on the wall clock than on the mon
 FED_EVERY = 10        # minutes between two reads of the Fed's RSS feeds during the session
 NEWS_EVERY = 5        # minutes between two reads of the focus stocks' headlines and SEC filings
 POWER_EVERY = 15      # minutes between two checks of the Mac's charger and lid during the session
+BATTERY_OK = 50       # above this % of battery the Mac may run off its charger during the session (your rule)
 LOW_BATTERY = 20      # % of battery left that makes the power alert urgent
 
 # The guide's risk per trade, in % of your budget: (a model's first real-money trades, its maximum)
@@ -339,21 +340,40 @@ def power_state(batt, lid=""):
     return {"ac": ac, "pct": int(m.group(1)) if m else None, "lid_closed": (lc.group(1) == "Yes") if lc else None}
 
 
+def battery_low(ps):
+    """Off the charger at BATTERY_OK% or less, or at a level pmset does not show: it needs the charger."""
+    return bool(ps) and ps.get("ac") is False and (ps.get("pct") is None or ps["pct"] <= BATTERY_OK)
+
+
 def power_warning(ps):
-    """What to do about the Mac's power before and during the session, or None when it is plugged in with the
-    lid open. -> (text, urgent) or None"""
+    """What to do about the Mac's power before and during the session, or None when it is fine: plugged in,
+    or on battery above BATTERY_OK%, with the lid open. -> (text, urgent) or None"""
     if not ps:
         return None
     bits = []
-    if ps.get("ac") is False:
-        bits.append("on battery%s: plug the charger in" % (" at %d%%" % ps["pct"] if ps.get("pct") is not None else ""))
+    if battery_low(ps):
+        bits.append("The Mac is on battery%s: plug the charger in."
+                    % (" at %d%%" % ps["pct"] if ps.get("pct") is not None else ""))
     if ps.get("lid_closed"):
-        bits.append("its lid is closed: open it")
+        bits.append("%s lid is closed: open it." % ("Its" if bits else "The Mac's"))
     if not bits:
         return None
     urgent = bool(ps.get("lid_closed")) or (ps.get("pct") is not None and ps["pct"] <= LOW_BATTERY)
-    return ("The Mac is %s. A Mac on battery or with its lid closed goes to sleep, and asleep it reads no prices, "
-            "so no ticket and no alert can come until it wakes." % " and ".join(bits)), urgent
+    return ("%s A Mac that runs out of battery or has its lid closed goes to sleep, and asleep it reads no "
+            "prices, so no ticket and no alert can come until it wakes." % " ".join(bits)), urgent
+
+
+def power_key(ps, w):
+    """What the phone was last told about the power: a change in any part rings it again."""
+    return battery_low(ps), bool((ps or {}).get("lid_closed")), bool(w and w[1])
+
+
+def power_ok_text(ps):
+    """The Mac's power in one line when nothing is wrong with it."""
+    if (ps or {}).get("ac") is False and ps.get("pct") is not None:
+        return ("on battery at %d%% with the lid open: fine above %d%%; your phone rings when it is down to %d%%."
+                % (ps["pct"], BATTERY_OK, BATTERY_OK))
+    return "plugged in with the lid open now."
 
 
 def power_now():
@@ -669,12 +689,12 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         power["at"] = now
         ps = power_now()
         w = power_warning(ps)
-        key = (ps or {}).get("ac") is False, bool((ps or {}).get("lid_closed")), bool(w and w[1])
+        key = power_key(ps, w)
         if w and (key != power["key"] or remind):
             say("%s  POWER  %s" % (stamp(now), w[0]))
-            notify("NASDAQ PLUG IN THE MAC", "%s %s" % (when, w[0]), w[1])
-        elif not w and power["key"] and any(power["key"][:2]):
-            say("%s  power: plugged in with the lid open now." % stamp(now))
+            notify("NASDAQ PLUG IN THE MAC" if key[0] else "NASDAQ OPEN THE MAC LID", "%s %s" % (when, w[0]), w[1])
+        elif not w and ps and (any((power["key"] or ())[:2]) or (power["key"] is None and ps.get("ac") is False)):
+            say("%s  power: %s" % (stamp(now), power_ok_text(ps)))      # fixed now, or on battery from the start
         if ps:
             power["key"] = key
 
@@ -682,8 +702,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         if live and not power["slept"]:
             power["slept"] = True
             notify("NASDAQ THE MAC SLEPT", "The Mac was asleep from %s to %s: no prices were read and no alert could "
-                   "come then. Keep it plugged in with the lid open until the session ends." % (stamp(t0), stamp(t1)),
-                   True)
+                   "come then. Keep its lid open until the session ends, plugged in or above %d%% battery."
+                   % (stamp(t0), stamp(t1), BATTERY_OK), True)
     clock.on_sleep = slept
     started, stopped = False, False
     log = {"setups": 0, "valid": 0, "tickets": [], "skipped": [], "study": 0}

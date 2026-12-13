@@ -532,15 +532,37 @@ class ReviewFixes(unittest.TestCase):
         text, urgent = D_.power_warning(ps)
         self.assertIn("The Mac is on battery at 13%: plug the charger in.", text)
         self.assertTrue(urgent)                                               # 20% or under
-        self.assertFalse(D_.power_warning(dict(ps, pct=80))[1])
+        self.assertEqual(D_.BATTERY_OK, 50)
+        for pct in (51, 80, 100):                                             # above 50% it may run on battery
+            self.assertIsNone(D_.power_warning(dict(ps, pct=pct)), pct)
+        half = D_.power_warning(dict(ps, pct=50))
+        self.assertEqual(half, ("The Mac is on battery at 50%: plug the charger in. A Mac that runs out of battery "
+                                "or has its lid closed goes to sleep, and asleep it reads no prices, so no ticket and "
+                                "no alert can come until it wakes.", False))
+        self.assertTrue(D_.power_warning(dict(ps, pct=None)))                 # a level it cannot read: plug it in
+        # falling from 51% to 50% changes what the phone was told, so it rings then (and again, urgent, at 20%)
+        keys = [D_.power_key(dict(ps, pct=p), D_.power_warning(dict(ps, pct=p))) for p in (80, 51, 50, 21, 20)]
+        self.assertEqual(keys, [(False, False, False)] * 2 + [(True, False, False)] * 2 + [(True, False, True)])
+        self.assertEqual(D_.power_ok_text(dict(ps, pct=80)), "on battery at 80% with the lid open: fine above 50%; "
+                                                             "your phone rings when it is down to 50%.")
         ok = D_.power_state("Now drawing from 'AC Power'\n -InternalBattery-0\t100%; charged;",
                             '"AppleClamshellState" = No')
         self.assertIsNone(D_.power_warning(ok))
+        self.assertEqual(D_.power_ok_text(ok), "plugged in with the lid open now.")
         shut = D_.power_state("Now drawing from 'AC Power'\n\t90%; charging", '"AppleClamshellState" = Yes')
-        self.assertEqual(D_.power_warning(shut), ("The Mac is its lid is closed: open it. A Mac on battery or with "
-                                                  "its lid closed goes to sleep, and asleep it reads no prices, so no "
-                                                  "ticket and no alert can come until it wakes.", True))
+        self.assertEqual(D_.power_warning(shut), ("The Mac's lid is closed: open it. A Mac that runs out of battery "
+                                                  "or has its lid closed goes to sleep, and asleep it reads no prices, "
+                                                  "so no ticket and no alert can come until it wakes.", True))
+        self.assertEqual(D_.power_warning(dict(shut, ac=False, pct=80)), D_.power_warning(shut))   # the lid only
+        both = D_.power_warning(dict(ps, lid_closed=True))
+        self.assertTrue(both[0].startswith("The Mac is on battery at 13%: plug the charger in. Its lid is closed: "
+                                           "open it. "), both)
         self.assertIsNone(D_.power_warning(D_.power_state("", "")))           # not a Mac: nothing to say
+        with open(os.path.join(ROOT, "nasdaq-data", "day.py")) as f:
+            src = f.read()                                                    # the session's check uses all three
+        self.assertIn("key = power_key(ps, w)", src)
+        self.assertIn('"NASDAQ PLUG IN THE MAC" if key[0] else "NASDAQ OPEN THE MAC LID"', src)
+        self.assertIn("power_ok_text(ps)", src)
         c = D_.Clock()
         got = []
         c.on_sleep = lambda a, b: got.append((a, b))
