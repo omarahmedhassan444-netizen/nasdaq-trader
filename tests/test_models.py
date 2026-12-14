@@ -105,6 +105,49 @@ class Walk(unittest.TestCase):
         self.assertAlmostEqual(res["R"], -1 - FEE_R - SLIP_R, places=3)
         self.assertEqual(kinds(ev)[-1], "stop")
 
+    def test_a_gap_through_a_breakeven_stop_is_a_loss(self):
+        # ASTRA-05: the ladder put the stop at breakeven, the next bar opens under the entry: a loss, the STOP alert
+        up = [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2), (10.2, 10.31, 10.15, 10.3)]
+        s = setup(model="ict2022", tp1=None, target=10.4)
+        res, ev = M.walk(s, bars_from([FLAT] * 6 + up + [(9.95, 9.96, 9.9, 9.92)] + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], res["exit"]), ("loss", 9.95))
+        self.assertAlmostEqual(res["R"], -0.5 - FEE_R - SLIP_R, places=3)
+        self.assertEqual(kinds(ev)[-1], "stop")
+        # opening at the entry itself is still breakeven
+        res, ev = M.walk(s, bars_from([FLAT] * 6 + up + [(10.0, 10.01, 9.95, 9.97)] + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], kinds(ev)[-1]), ("be", "be"))
+        # the short, on its mirror: the stop at breakeven 10.00, the next bar opens at 10.05
+        down = [(9.98, 10.01, 9.97, 9.99), (9.9, 9.95, 9.79, 9.8), (9.8, 9.85, 9.69, 9.7)]
+        q = setup(model="ict2022", side="short", stop=10.1, tp1=None, target=9.6, pivot=20.0)
+        dull = (9.95, 9.96, 9.94, 9.95)
+        res, ev = M.walk(q, bars_from([dull] * 6 + down + [(10.05, 10.1, 10.04, 10.08)] + [dull] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], res["exit"], kinds(ev)[-1]), ("loss", 10.05, "stop"))
+        self.assertAlmostEqual(res["R"], -0.5 - FEE_R - SLIP_R, places=3)
+
+    def test_a_gap_after_tp1(self):
+        # half off at +1R, the stop at breakeven, then a gap down: the partial pays for a small gap, not a big one
+        tp = [(10.02, 10.03, 9.99, 10.01), FLAT, (10.05, 10.12, 10.04, 10.1)]
+        res, _ = M.walk(setup(), bars_from([FLAT] * 6 + tp + [(9.95, 9.96, 9.9, 9.92)] + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual(res["status"], "tp1 + be")                     # +0.5 - 0.25: still in profit
+        res, ev = M.walk(setup(), bars_from([FLAT] * 6 + tp + [(9.7, 9.72, 9.6, 9.65)] + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], kinds(ev)[-1]), ("loss", "stop"))  # +0.5 - 1.5
+        self.assertAlmostEqual(res["R"], -1.0 - FEE_R - 0.5 * SLIP_R, places=3)
+
+    def test_a_breakeven_limit_pays_no_spread(self):
+        # ASTRA-06: Powell's red flag under water: out by a sell limit at the entry, so fees only
+        rows = [FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.0, 10.0, 9.95, 9.97), (9.97, 10.01, 9.96, 10.0)]
+        res, ev = M.walk(setup(model="ict2022", be_at_i=8), bars_from(rows + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], res["exit"]), ("be", 10.0))
+        self.assertAlmostEqual(res["R"], -FEE_R, places=3)
+        # the stop at breakeven (in profit at 10:00) is a stop: it pays the spread
+        rows = [FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.02, 10.06, 10.01, 10.05), FLAT,
+                             (10.04, 10.05, 9.99, 10.0)]
+        res, _ = M.walk(setup(model="ict2022", be_at_i=8), bars_from(rows + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual(res["status"], "be")
+        self.assertAlmostEqual(res["R"], -FEE_R - SLIP_R, places=3)
+        # the 0.25R admission check still prices a full exit at market (ICT Ep24)
+        self.assertAlmostEqual(M.cost_r(10.0, 0.1, self.st, 1.0), FEE_R + SLIP_R)
+
     def test_tp1_tp2_and_the_target_pay_fees_only(self):
         bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.05, 10.12, 10.04, 10.1),
                                        (10.1, 10.22, 10.08, 10.2), (10.2, 10.31, 10.18, 10.3)] + [FLAT] * 3)

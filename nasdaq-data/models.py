@@ -2869,6 +2869,7 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     why_out = None
     be_at_i, be_px, be_moved = s.get("be_at_i"), s.get("be_at_price"), False
     be_limit = None                                  # Powell's red flag while under water: out at the entry
+    limit_out = False                                # the rest left at a limit (be_limit), not a stop or market
     trail, bos15, support = s.get("trail"), s.get("exit_15m_bos"), s.get("support")
     k_disp = float(st.get("displacement_k", 1.5))
     k15 = max(1, 15 // step)
@@ -2912,7 +2913,10 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
             res["lunch_partial"] = round(px_l, 4)
             add("lunch", k, k, px_l, stop_cur)
         if k > fill and b["o"] <= stop_cur:
-            status, out_px, out_i = ("loss" if stop_cur < entry else "be"), b["o"], k
+            # a gap through the stop fills at the open: under the entry it is a loss even with the stop at
+            # breakeven, unless the partials already taken pay for it (ASTRA-05)
+            gap_loss = b["o"] < entry and realized + pos * (b["o"] - entry) / risk < 0
+            status, out_px, out_i = ("loss" if stop_cur < entry or gap_loss else "be"), b["o"], k
             break
         if b["l"] <= stop_cur:
             status, out_px, out_i = ("loss" if stop_cur < entry else "be"), stop_cur, k
@@ -2922,6 +2926,7 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
             continue                                # the fill bar: only its stop counts (worst case)
         if be_limit is not None and b["h"] >= be_limit:
             status, out_px, out_i = "be", be_limit, k
+            limit_out = True                        # a sell limit at the entry: no spread (ASTRA-06)
             break
         if tp1 and not res["tp1_hit"] and b["h"] >= tp1:
             res["tp1_hit"] = True
@@ -3068,7 +3073,7 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
         return res, ev
     if status == "be" and res["tp1_hit"]:
         status = "tp1 + be"
-    market = (0.0 if status == "win" else pos) + mkt_part
+    market = (0.0 if status == "win" or limit_out else pos) + mkt_part
     res.update(status=status, exit=round(out_px, 4), exit_i=out_i, exit_hm=hm_of(out_i, close=True))
     res["R"] = round(realized + pos * (out_px - entry) / risk - cost_r(cpx, risk, st, market), 3)
     res["mae_r"] = round((entry - lowest) / risk, 2)
