@@ -286,10 +286,15 @@ class OneTrade(unittest.TestCase):
                                 rec("filled", "SNOW", side="sell")])
         self.assertNotIn(rule, out)
         # day.py's ticket that filled (the setup journal) shares the cap with the tickets you type
+        # paper or real (your choice, 2026-12-14): a paper ticket that filled uses up the day too
         jt = {"date": "2026-12-07", "symbol": "GDDY", "model": "powell10", "confirm_hm": "09:40", "ticketed": True,
-              "result": {"status": "loss", "R": -1.0, "r_full": -1.0, "outcome": "loss"}}
-        code, out = with_state([], [jt])
-        self.assertIn(rule + "1 filled ticket in the setup journal", out)
+              "real": False, "result": {"status": "loss", "R": -1.0, "r_full": -1.0, "outcome": "loss"}}
+        for real in (False, True):
+            code, out = with_state([], [dict(jt, real=real)])
+            self.assertEqual(code, 1, out)
+            self.assertIn(rule + "1 filled ticket in the setup journal", out)
+        code, out = with_state([], [dict(jt, result={"status": "no fill"})])     # a paper limit that never filled
+        self.assertNotIn(rule, out)
         # the Double-Tap after a stopped first tap: no exemption
         tap = json.loads(json.dumps(order))
         tap.setdefault("plan", {}).update(model="powell10", double_tap=True)

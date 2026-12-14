@@ -837,7 +837,8 @@ and never loosen it; every protection the guide asks for still runs.
   like any other trade, so after a filled first tap there is no second ticket that day. [TOOL]
   nasdaq-risk check.py holds the tickets you type to the same cap (`ONE_TRADE_A_DAY`): it blocks an
   entry when today already has a buy filled (the partial fills of one trade are one trade), a filled
-  ticket in the setup journal (day.py's or your trade log's), an entry placed and not cancelled (a
+  ticket in the setup journal (day.py's or your trade log's, paper or real: a paper ticket that
+  filled uses up the day too, your choice of 2026-12-14), an entry placed and not cancelled (a
   live limit could fill beside it), or an entry passed earlier in the same batch. A placed entry you
   cancel before it fills (`ticket.py cancel`) is not a trade. Exits are never blocked.
 - **A loss is the whole trade's result after every cost.** [TOOL] journal.lost: a finished trade
