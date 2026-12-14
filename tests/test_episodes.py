@@ -7,7 +7,7 @@ import datetime
 import unittest
 from unittest import mock
 
-from _load import load
+from _load import DAY1M, load
 
 E = load("nasdaq-data", "us_data")
 M = load("nasdaq-data", "models")
@@ -15,6 +15,7 @@ I = load("nasdaq-data", "ict")
 TR = load("tests", "test_reference")
 TRU = load("tests", "test_rules")
 B = load("nasdaq-data", "bias")
+MT = load("nasdaq-data", "modeltest")
 
 DRIVERS = {"drivers": ["hunt liquidity: the sweep of a low"]}
 
@@ -211,6 +212,28 @@ class PowellOctober2026(unittest.TestCase):
         self.assertIn("relative equal lows near 10.00: engineered liquidity", text)
         self.assertIsNone(M.equal_taken(c, 7, 10.05))                     # the push did not take them
 
+    def test_a_minute_without_trades_is_not_a_close(self):
+        """NET 2026-12-07: a minute with no trade is filled flat at the last close (session_bars): it is not a
+        second close. Powell's two 1-minute closes back above the 10 AM open must both be printed ones."""
+        d = datetime.date(2026, 12, 7)
+        five, daily, fine, ext, index = MT.read_saved(DAY1M, "1m")
+        raw = []
+        for b in fine["NET"]:
+            hm = I.et(b).strftime("%H:%M") if I.et(b).date() == d else None
+            if hm == "10:02":
+                continue                                # no trade at 10:02: session_bars fills it at 10:01's close
+            if hm == "10:03":
+                b = dict(b, l=373.80, c=373.90)         # 10:03 closes back under the 10:00 open 374.02
+            raw.append(b)
+        bars = M.session_bars(raw, d, 1)
+        self.assertTrue(bars[32].get("filled"))
+        idx = dict((s_, M.session_bars(b, d, 1)) for s_, b in index.items())
+        c = M.context("NET", d, bars, daily["NET"], 1, ext=ext.get("NET"), index=idx, index_sym="QQQ")
+        got = [x for x in M.powell10(c, st(), len(bars) - 1) if x["variant"] == "10 AM open"]
+        self.assertEqual(len(got), 1)
+        # the two printed 1-minute closes over 10:00 are 10:04 and 10:05 (bars 34, 35), not 10:01 and the empty 10:02
+        self.assertEqual(got[0]["mss_i"], 35)
+
 
 class Hindsight(unittest.TestCase):
     def test_ict_ep4s_range_in_hindsight(self):
@@ -307,6 +330,50 @@ class WerleinRules(unittest.TestCase):
         c = TR.ctx(stock[:15] + [(10.06, 10.07, 9.98, 10.04)] * 5, index=index)
         self.assertIsNone(M.tf_smt(c, 17, 19, 5))                # both took it on the 5-minute chart: no split
         self.assertIsNone(M.tf_smt(c, 17, 19, 1))                # never on the chart's own step
+
+    def werlein_upto(self, stock, index, upto):
+        c = TR.ctx(stock[:upto + 1], levels={"PMO": 10.10}, market={"dxy": {"state": "falling"}},
+                   index=index[:upto + 1])
+        r0 = {"i": 20, "back_i": 20, "kind": "sweep", "levels": [(10.041, "yesterday's low")], "htf": True,
+              "extreme": 10.04, "equal": False}
+        tps = {"tp1": None, "tp1_label": None, "tp2": None, "tp2_label": None, "target": 10.40,
+               "target_label": "yesterday's high"}
+        with mock.patch.object(M.I, "cisd", return_value={"level": 10.06, "first": 18}), \
+                mock.patch.object(M.I, "displaced", return_value=True), \
+                mock.patch.object(M, "raids", return_value=[r0]), \
+                mock.patch.object(M, "pick_targets", return_value=tps), \
+                mock.patch.object(M, "tf_smt", return_value="wicks"):
+            return c, M.werlein(c, st(), upto)
+
+    def test_the_limit_never_goes_live_before_the_smt_shows(self):
+        IF = (100.0, 100.1, 99.9, 100.0)
+        stock = [TR.FLAT] * 20 + [(10.05, 10.05, 10.04, 10.045),            # 09:50 the protected low
+                                  (10.05, 10.10, 10.05, 10.09)] + \
+            [(10.09, 10.10, 10.08, 10.09)] * 5 + [(10.09, 10.09, 10.07, 10.08)] + [(10.08, 10.12, 10.08, 10.11)] * 15
+        index = [IF] * 20 + [(100.0, 100.1, 99.95, 100.0), (100.0, 100.1, 99.95, 100.05),
+                             (100.0, 100.0, 99.80, 99.85)]                   # QQQ takes its low at 09:52, after the CISD
+        index += [(99.85, 99.95, 99.82, 99.90)] * (len(stock) - len(index))
+        n = len(stock) - 1
+        self.assertEqual(self.werlein_upto(stock, index, 21)[1], [])       # 09:51's close: no split yet
+        live = self.werlein_upto(stock, index, 22)[1][0]                    # 09:52's close: the split shows
+        c, full = self.werlein_upto(stock, index, n)
+        s = full[0]
+        self.assertEqual((s["confirm_i"], live["confirm_i"]), (21, 21))
+        self.assertEqual(s["live_i"], 22 + 1 + s["lead_bars"])              # the heads-up runs from 09:53
+        self.assertEqual(live["live_i"], s["live_i"])
+        r = M.simulate(s, c["bars"], st(), n, M.index_bars(c))
+        self.assertEqual(r["status"], "late")                               # 10.07 traded at 09:57, in the heads-up
+
+    def test_the_5_minute_smt_reads_closed_candles_only(self):
+        stock = [TR.FLAT] * 20 + [(10.05, 10.05, 10.04, 10.045), (10.05, 10.10, 10.05, 10.09),
+                                  (10.09, 10.10, 10.08, 10.09), (10.09, 10.09, 10.03, 10.035),
+                                  (10.035, 10.04, 10.03, 10.035)]
+        index = [(100.0, 100.1, 99.9, 100.0)] * 20 + [(100.0, 100.1, 99.80, 99.85)] + \
+            [(99.85, 99.95, 99.85, 99.90)] * 4
+        c = TR.ctx(stock[:22], index=index[:22])
+        self.assertIsNone(M.tf_smt(c, 20, 21, 5))      # 09:50-09:54 is still forming at 09:52 (the closed-candle law)
+        c = TR.ctx(stock, index=index)
+        self.assertIsNone(M.tf_smt(c, 20, 24, 5))      # once it closed: the stock took its low too, no split
 
     def test_candle_range_theory(self):
         c = TR.ctx([(10.20, 10.25, 10.15, 10.20)] * 10)

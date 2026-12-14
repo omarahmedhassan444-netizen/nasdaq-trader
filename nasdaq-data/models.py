@@ -961,7 +961,11 @@ def tf_smt(c, li, upto, minutes):
     idx = (c.get("index") or {}).get(c.get("index_sym"))
     if not idx or minutes <= c["step"]:
         return None
-    a, b = I.align(c["bars"][:upto + 1], idx)
+    k = max(1, minutes // c["step"])
+    n = (upto + 1) // k * k                           # complete candles only, as bars5 (TJR's closed-candle law)
+    if li >= n:
+        return None                                   # the low's candle has not closed yet
+    a, b = I.align(c["bars"][:n], idx)
     if not a:
         return None
     ta, tb = I.aggregate(a, minutes), I.aggregate(b, minutes)
@@ -1825,6 +1829,11 @@ def werlein(c, st, upto):
             k += 1
             continue
         kind, ci, lvl = done
+        seen_i = ci                                   # the bar whose close shows the whole setup
+        if min(upto, k + 2) > ci and not any(
+                x and x["diverged"] and x["stronger"] == "stock" for x in (
+                    smt_with_index(c, k - look, k - 1, ci), smt_with_index(c, k - look, k - 1, ci, use="body"))):
+            seen_i = min(upto, k + 2)                 # the 1-minute split showed only after the confirmation
         entry = max(cis["level"], lvl) if kind == "iFVG" else cis["level"]
         tick = I.tick(entry)
         entry = entry + tick
@@ -1910,7 +1919,7 @@ def werlein(c, st, upto):
         if drives:
             extras.append(("drives", "three taps of the internal low without displacement (Werlein)"))
         extras.append(macro_extra(c, li))
-        extras.append(index_smt_extra(c, li, upto))
+        extras.append(index_smt_extra(c, li, seen_i))
         extras.append(purge_extra(c, r0))
         if crt:
             extras.append(("crt", crt["text"]))
@@ -1928,6 +1937,7 @@ def werlein(c, st, upto):
             if ath and tps["target"] > ath + I.tick(ath) else None
         s = make(c, "werlein", kind, ci, entry, stop, tps, setup, extras, st,
                  {"leg": (low, cis["level"]), "raid_i": li, "mss_i": ci, "trail": True,
+                  "live_i": seen_i + 1 + max(1, int(round(float(st["lead_min"]) / c["step"]))),
                   "pre_why": (None if under else no_manipulation(c)) or deeper_draw(c, r0), "drivers": drv,
                   "more_why": [tf_why, ath_why]})
         if s:
@@ -2208,8 +2218,10 @@ def powell10(c, st, upto):
             continue
         if high_before_low - o10 > max(tick * 2, (o10 - lowest) * 0.25):
             return out                                # the first push went UP first: not the pattern
-        if c["step"] == 1 and got1m is None and b["c"] > o10 and bars[k - 1]["c"] > o10 and k - 1 > li:
-            got1m = k                                 # two 1-minute closes back above the 10 AM open
+        if c["step"] == 1 and got1m is None and not b.get("filled") and b["c"] > o10:
+            pr = next((j for j in range(k - 1, li, -1) if not bars[j].get("filled")), None)
+            if pr is not None and bars[pr]["c"] > o10:
+                got1m = k                             # two printed 1-minute closes back above the 10 AM open
         if got5m is None and (k + 1) % k5 == 0 and b["c"] > o10 and k // k5 >= li // k5:
             got5m = k                                 # a 5-minute close back above it (the 10:05 candle first)
         # the rejection-block entry: a 1m or 5m bullish RB at the low of the push, a limit at its opening edge

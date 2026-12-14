@@ -651,7 +651,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 - Instruments: ES/NQ/MES/MNQ specs; YM for SMT; live CME data on TradingView (else 10-15 minutes late); roll on open interest; Forex.com, no JPY; MT4/5 contract sizes. [N/A] stocks have no contracts, rolls or lots. [STOCKS] SMT is the stock against QQQ or SPY, and QQQ against SPY (the ES/NQ/YM comparison); US stock quotes on TradingView are real time (Cboe One); the NQ/ES futures read for context are 10 minutes late, and every run says so.
 
 ### 2. Candles
-- TJR's closed-candle law: never decide on a forming candle. [TOOL] the models read closed bars only; 5-minute candles are built from complete sets of 1-minute bars (models.bars5, mtf_cisd).
+- TJR's closed-candle law: never decide on a forming candle. [TOOL] the models read closed bars only; 5-minute candles are built from complete sets of 1-minute bars (models.bars5, mtf_cisd, tf_smt).
 - PO3: bullish OLHC, bearish OHLC. [TOOL] the manipulation under the open before a long (models.manipulation) is the L of OLHC.
 - Powell's wick statistics: 95-97% of 4H candles print both wicks; 90-95% of daily/4H candles manipulate across their open before the true move; a 2-point NQ wick is no manipulation. [TOOL] the 10:00 (4-hour) open's first push must go under it by more than `min_wick` (3 ticks or 0.1% of the price: a stock's "2 points"); [KNOW] the statistics.
 - ICT: bodies tell the truth, wicks do the damage; FVG holds judged by bodies; projections body to body. [TOOL] a gap dies on a CLOSE through it (models.alive); a BOS needs a body close; projections body to body, wick to wick on FOMC/NFP (models.proj_leg).
