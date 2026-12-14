@@ -119,10 +119,11 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    allows: what it really risks; never widen the stop), shows the live bid
    and ask in R of the stop (information only), and a broker fee per order
    (`commission_per_order`) that pushes the costs past 0.25R skips it.
-   Caps: trades_per_day filled trades (1), max_trades_per_day tickets (3),
-   3 filled trades a week (ICT's model 1 a week while learning), one live
-   ticket at a time, two losses end the day, 3 minutes between trades, the PM
-   on paper when the AM won.
+   Caps: trades_per_day filled trades (1, and never more than 1: your rule,
+   Powell's Double-Tap included), max_trades_per_day tickets (3), 3 filled
+   trades a week (ICT's model 1 a week while learning), one live ticket at a
+   time, two losses end the day (a loss: the whole trade under zero R after
+   costs), 3 minutes between trades, the PM on paper when the AM won.
 6. Each ticket is managed with alerts (Mac and phone): place, cancel if
    unfilled, filled, half off at TP1 with the stop to breakeven, TP2, the stop
    up at 50% and 75% of the way, the premise broken, the 2-hour hold limit,

@@ -108,6 +108,8 @@ import news as NW  # noqa: E402   the headlines and SEC filings of the focus sto
 
 PY = sys.executable or "python3"
 LEAD_MIN = 5          # minutes of warning before you act; never shortened
+MAX_FILLED_A_DAY = 1  # your rule (2026-12-14): one filled trade a day at most, the Double-Tap included; no setting
+                      # or --trades raises it (PLAYBOOK.md, "Your own rules")
 SETTLE = 5            # seconds after a bar closes before it is read
 RECORD_AFTER = 5      # minutes after the close before the journal is written
 DOWN_MINUTES = 10     # minutes without data before NO CONNECTION is pushed
@@ -447,6 +449,18 @@ class Ticket(object):
         return (self.res or {}).get("status")
 
 
+def trades_full(filled, trades, s):
+    """The day's filled-trade cap for setup s: every filled trade counts, Powell's Double-Tap too (your rule,
+    2026-12-14: one filled trade a day at most; Powell lets the Double-Tap follow a stopped first tap, you do
+    not), and never more than MAX_FILLED_A_DAY whatever `trades` says. -> the reason, or None"""
+    trades = min(MAX_FILLED_A_DAY, trades)
+    if len(filled) < trades:
+        return None
+    return "%d trade%s today already (trades_per_day; TJR D21: 1 a day%s)" % (
+        len(filled), "" if len(filled) == 1 else "s", "; your rule: the Double-Tap counts too" if s.get("double_tap")
+        else "")
+
+
 def day_counts(tickets, now, real_long=False):
     """What today's tickets count against the caps. real_long: a real-money long's view: the paper shorts left
     out, because they are never placed, so they never block one (or halve it). Everything paper: all of them.
@@ -455,7 +469,7 @@ def day_counts(tickets, now, real_long=False):
     return {"pool": pool,
             "open": [t for t in pool if t.status() in (None, "open", "pending")],
             "filled": [t for t in pool if t.res and t.res.get("fill_i") is not None],
-            "losses": [t for t in pool if t.status() == "loss"],
+            "losses": [t for t in pool if JR.lost(t.res)],      # the R after costs (your rule, 2026-12-14)
             "am_won": any((t.res or {}).get("R") is not None and t.res["R"] > 0 and t.s["confirm_hm"] < "12:00"
                           for t in pool),
             "used": sum(t.max_loss for t in pool if t.status() not in DEAD),
@@ -975,7 +989,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     idx_bars[s_] = S.read_bars(pth)[0]
         seen, tickets = {}, []
         ideas, again = {}, set()
-        trades = a.trades or int(cfg.get("trades_per_day") or 1)
+        trades = min(MAX_FILLED_A_DAY, a.trades or int(cfg.get("trades_per_day") or 1))
         cap = int(cfg.get("max_trades_per_day") or 3)
         daily_risk, daily_why = daily_cap(cfg)
         stopped_day = None
@@ -1199,13 +1213,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     why = stopped_day
                 elif open_t:
                     why = "a ticket is still live (%s): one trade at a time" % open_t[0].s["symbol"]
-                elif len(filled) >= trades and not (
-                        s.get("double_tap") and filled and filled[-1].s["model"] == "powell10" and
-                        filled[-1].s["symbol"] == sym and filled[-1].status() == "loss" and len(filled) == trades):
-                    # Powell's Double-Tap is the same idea's second and last entry (never flip the bias): it may
-                    # follow the stopped first tap; the two-losses rule still ends the day after it
-                    why = "%d trade%s today already (trades_per_day; TJR D21: 1 a day)" % (
-                        len(filled), "" if len(filled) == 1 else "s")
+                elif trades_full(filled, trades, s):
+                    why = trades_full(filled, trades, s)
                 elif len(dc["pool"]) >= cap:
                     why = "%d tickets today: max_trades_per_day" % len(dc["pool"])
                 elif week_cap and week_n >= week_cap:
@@ -1293,7 +1302,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                            click=E.chart_url(t.s["symbol"]))
                     if name in ("stop", "be", "target", "time", "flat", "invalid"):
                         t.cool_until = now + datetime.timedelta(minutes=3)
-                if t.status() == "loss" and sum(1 for x in tickets if x.status() == "loss") >= 2:
+                if JR.lost(t.res) and sum(1 for x in tickets if JR.lost(x.res)) >= 2:
                     stopped_day = "two losses today: done for the day (Werlein, Powell)"
             k += 1
 
@@ -1415,7 +1424,7 @@ def main(argv=None):
     ap.add_argument("--watch", type=int, help="stocks in play the models watch (default: watch_n, 20)")
     ap.add_argument("--watch-rvol", type=float, help="the opening-range RVOL a stock needs to be watched (default 1.5)")
     ap.add_argument("--models-journal", default=JR.JOURNAL)
-    ap.add_argument("--trades", type=int, help="filled trades a day (default: trades_per_day, else 1)")
+    ap.add_argument("--trades", type=int, help="filled trades a day (default: trades_per_day, else 1; never above 1: your rule)")
     ap.add_argument("--limit", type=int, default=P.POOL, help="the market: the N most traded stocks (default: all, "
                                                              "%d)" % P.POOL)
     ap.add_argument("--config", default=E.CONFIG)

@@ -160,17 +160,28 @@ def ladder(doc, day=None, today=(), side=None):
         return {"factor": 1.0, "streak": 0, "why": "no open drawdown: full risk"}
     back = sum(rs[last + 1:])
     need = 0.5 * abs(rs[last])
-    if back >= need:
+    if round(back, 9) >= round(need, 9):           # R is kept to 0.001R: a float sum must not miss by 1e-18 (ASTRA-08)
         return {"factor": 1.0, "streak": streak, "why": "half of the last loss is won back: full risk"}
     return {"factor": 0.5, "streak": streak,
-            "why": "after a loss of %.2fR: half risk until %.2fR is won back (%.2fR so far)" % (rs[last], need, back)}
+            "why": "after a loss of %.3fR: half risk until %.4fR is won back (%.3fR so far)" % (rs[last], need, back)}
+
+
+def lost(res):
+    """Your loss protections' one test (your rule, 2026-12-14): a finished trade whose whole result after every
+    cost is under zero, however it left (a stop, a breakeven exit that paid its fees, a gap, after partials).
+    The label in res["status"] says how it left; this says what it cost."""
+    if not res or res.get("status") not in FILLED:
+        return False
+    if res.get("outcome"):
+        return res["outcome"] == "loss"
+    return (res.get("R") or 0) < 0                 # older entries and the trade log: the R after costs
 
 
 def day_state(doc, day, side=None):
     """Today's tickets so far: count, losses, and whether the AM won (for the PM rule); side: on_side."""
     iso = day.isoformat()
     t = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == iso and on_side(s, side)]
-    losses = [s for s in t if (s.get("result") or {}).get("status") == "loss"]
+    losses = [s for s in t if lost(s.get("result"))]
     am_won = any((s.get("result") or {}).get("R", 0) > 0 and (s.get("confirm_hm") or "") < "12:00" for s in t)
     return {"tickets": len(t), "losses": len(losses), "am_won": am_won}
 

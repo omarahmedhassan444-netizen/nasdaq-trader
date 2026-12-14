@@ -125,13 +125,19 @@ class Walk(unittest.TestCase):
         self.assertAlmostEqual(res["R"], -0.5 - FEE_R - SLIP_R, places=3)
 
     def test_a_gap_after_tp1(self):
-        # half off at +1R, the stop at breakeven, then a gap down: the partial pays for a small gap, not a big one
+        # half off at +1R, the stop at breakeven, then a gap down: the label says how it left (TP1, then the stop at
+        # breakeven), the outcome and the alert say what it cost (your rule, 2026-12-14)
         tp = [(10.02, 10.03, 9.99, 10.01), FLAT, (10.05, 10.12, 10.04, 10.1)]
-        res, _ = M.walk(setup(), bars_from([FLAT] * 6 + tp + [(9.95, 9.96, 9.9, 9.92)] + [FLAT] * 3), self.st, FLAT_I)
-        self.assertEqual(res["status"], "tp1 + be")                     # +0.5 - 0.25: still in profit
+        res, ev = M.walk(setup(), bars_from([FLAT] * 6 + tp + [(9.95, 9.96, 9.9, 9.92)] + [FLAT] * 3), self.st,
+                         FLAT_I)
+        self.assertEqual((res["status"], res["outcome"]), ("tp1 + be", "gain"))     # +0.5 - 0.25 - costs
         res, ev = M.walk(setup(), bars_from([FLAT] * 6 + tp + [(9.7, 9.72, 9.6, 9.65)] + [FLAT] * 3), self.st, FLAT_I)
-        self.assertEqual((res["status"], kinds(ev)[-1]), ("loss", "stop"))  # +0.5 - 1.5
+        self.assertEqual((res["status"], res["outcome"], res["exit"]), ("tp1 + be", "loss", 9.7))   # +0.5 - 1.5
         self.assertAlmostEqual(res["R"], -1.0 - FEE_R - 0.5 * SLIP_R, places=3)
+        title, body, _ = M.event_text(setup(), ev[-1], 10, D, self.st)
+        self.assertEqual(title, "STOP TEST")
+        self.assertIn("out at about $9.70, under your entry $10.00", body)
+        self.assertIn("The whole trade: -1.03R after costs, a loss.", body)
 
     def test_a_breakeven_limit_pays_no_spread(self):
         # ASTRA-06: Powell's red flag under water: out by a sell limit at the entry, so fees only
@@ -147,6 +153,65 @@ class Walk(unittest.TestCase):
         self.assertAlmostEqual(res["R"], -FEE_R - SLIP_R, places=3)
         # the 0.25R admission check still prices a full exit at market (ICT Ep24)
         self.assertAlmostEqual(M.cost_r(10.0, 0.1, self.st, 1.0), FEE_R + SLIP_R)
+
+    def test_astra_07_a_gap_after_tp1_that_costs_more_than_the_partial_made(self):
+        # entry 100, stop 99, half at 101, the rest gaps to 99.05: +0.025R before costs, -0.006R after
+        s = setup(entry=100.0, stop=99.0, tp1=101.0, target=103.0, risk=1.0)
+        f = (100.5, 100.6, 100.4, 100.5)
+        rows = [f] * 6 + [(100.2, 100.3, 99.99, 100.1), f, (100.5, 101.2, 100.4, 101.0), (99.05, 99.1, 98.9, 99.0)]
+        res, ev = M.walk(s, bars_from(rows + [f] * 3), self.st, FLAT_I)
+        q = setup(side="short", entry=100.0, stop=101.0, tp1=99.0, target=97.0, risk=1.0, pivot=200.0)
+        g = (99.5, 99.6, 99.4, 99.5)
+        rows = [g] * 6 + [(99.8, 100.01, 99.7, 99.9), g, (99.5, 99.6, 98.8, 99.0), (100.95, 101.1, 100.9, 101.0)]
+        qres, qev = M.walk(q, bars_from(rows + [g] * 3), self.st, FLAT_I)
+        for x, r, e, px, side in ((s, res, ev, "$99.05", "under"), (q, qres, qev, "$100.95", "above")):
+            self.assertEqual((r["status"], r["outcome"], r["R"]), ("tp1 + be", "loss", -0.006))
+            self.assertEqual((kinds(e)[-1], e[-1]["r"]), ("be", -0.006))
+            title, body, _ = M.event_text(x, e[-1], 10, D, self.st)
+            self.assertEqual(title, "STOP TEST")                       # never "out at breakeven"
+            self.assertIn("out at about %s, %s your entry $100.00" % (px, side), body)
+            self.assertIn("The whole trade: -0.006R after costs, a loss.", body)
+            self.assertTrue(JR.lost(r))
+            doc = {"setups": [dict(x, ticketed=True, result=r)]}
+            self.assertEqual(JR.day_state(doc, D)["losses"], 1)        # the two-losses rule counts it
+            self.assertEqual(JR.ladder(doc)["factor"], 0.5)            # and the drawdown ladder
+
+    def test_every_breakeven_that_paid_its_costs_is_a_loss(self):
+        # your rule (2026-12-14): no tolerance band; the label stays "be", the money is a loss
+        up = [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2), (10.2, 10.31, 10.15, 10.3)]
+        s = setup(model="ict2022", tp1=None, target=10.4)
+        res, ev = M.walk(s, bars_from([FLAT] * 6 + up + [(10.1, 10.12, 9.99, 10.0)] + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], res["exit"], res["outcome"]), ("be", 10.0, "loss"))
+        self.assertAlmostEqual(res["R"], -FEE_R - SLIP_R, places=3)    # a stop at breakeven: fees and the spread
+        title, body, _ = M.event_text(s, ev[-1], 10, D, self.st)
+        self.assertEqual(title, "TEST out at breakeven")
+        self.assertIn("out at about $10.00, breakeven or better on the price. The whole trade: -0.056R after costs, "
+                      "a loss.", body)
+        self.assertTrue(JR.lost(res))
+        # a commission per share is a cost too
+        st = dict(self.st, commission_per_share=0.01)
+        res, _ = M.walk(s, bars_from([FLAT] * 6 + up + [(10.1, 10.12, 9.99, 10.0)] + [FLAT] * 3), st, FLAT_I)
+        self.assertAlmostEqual(res["R"], -FEE_R - SLIP_R - 0.2, places=3)
+        # the breakeven limit (Powell's red flag): fees only, still a loss
+        rows = [FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.0, 10.0, 9.95, 9.97), (9.97, 10.01, 9.96, 10.0)]
+        res, _ = M.walk(setup(model="ict2022", be_at_i=8), bars_from(rows + [FLAT] * 3), self.st, FLAT_I)
+        self.assertEqual((res["status"], res["outcome"]), ("be", "loss"))
+        res, _ = M.walk(setup(model="ict2022", be_at_i=8), bars_from(rows + [FLAT] * 3),
+                        dict(self.st, fee_pct=0, slippage_pct=0), FLAT_I)
+        self.assertEqual((res["R"], res["outcome"], JR.lost(res)), (0.0, "even", False))   # nothing paid: not one
+        self.assertEqual(M.outcome_of(-1e-9), "loss")                  # the unrounded R decides
+
+    def test_the_exit_alerts_give_the_whole_trade(self):
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.05, 10.12, 10.04, 10.1),
+                                       (10.1, 10.22, 10.08, 10.2), (10.2, 10.31, 10.18, 10.3)] + [FLAT] * 3)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertEqual((res["status"], res["outcome"], JR.lost(res)), ("win", "gain", False))
+        self.assertIn("The whole trade: +1.99R after costs.", M.event_text(setup(), ev[-1], 10, D, self.st)[1])
+        bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.0, 10.01, 9.85, 9.9)] + [FLAT] * 3)
+        res, ev = M.walk(setup(), bars, self.st, FLAT_I)
+        self.assertIn("TEST hit the stop: you are out at about $9.90 (the bracket's stop sells it). The whole trade: "
+                      "-1.06R after costs, a loss.", M.event_text(setup(), ev[-1], 10, D, self.st)[1])
+        self.assertNotIn("r", ev[1])                                   # only the exit carries the result
 
     def test_tp1_tp2_and_the_target_pay_fees_only(self):
         bars = bars_from([FLAT] * 6 + [(10.02, 10.03, 9.99, 10.01), (10.05, 10.12, 10.04, 10.1),
@@ -251,6 +316,27 @@ class Journal(unittest.TestCase):
         self.assertEqual((lad["factor"], lad["streak"]), (0.25, 2))     # a quarter after two in a row
         doc["setups"].append(ticket("2026-12-08", 0.0, status="be"))
         self.assertEqual(JR.ladder(doc)["factor"], 0.5)                # a scratch ends the streak
+
+    def test_the_ladder_recovers_to_the_thousandth(self):
+        # ASTRA-08: a -0.006R loss needs +0.003R back; -0.020R needs +0.010R even when it comes as +0.001 and +0.009
+        doc = {"setups": [ticket("2026-12-01", -0.006, status="be"), ticket("2026-12-02", 0.002)]}
+        lad = JR.ladder(doc)
+        self.assertEqual(lad["factor"], 0.5)
+        self.assertEqual(lad["why"], "after a loss of -0.006R: half risk until 0.0030R is won back (0.002R so far)")
+        doc["setups"].append(ticket("2026-12-03", 0.001))
+        self.assertEqual(JR.ladder(doc)["factor"], 1.0)
+        doc = {"setups": [ticket("2026-12-01", -0.02), ticket("2026-12-02", 0.001), ticket("2026-12-03", 0.009)]}
+        self.assertLess(0.001 + 0.009, 0.5 * 0.02)                      # the float sum misses by 1e-18
+        self.assertEqual(JR.ladder(doc)["factor"], 1.0)
+
+    def test_a_loss_is_the_r_after_costs(self):
+        self.assertTrue(JR.lost({"status": "be", "R": -0.006}))          # older entries: no outcome, the R
+        self.assertTrue(JR.lost({"status": "tp1 + be", "R": -0.001}))
+        self.assertFalse(JR.lost({"status": "loss", "R": 0.0}))
+        self.assertFalse(JR.lost({"status": "open", "R": -0.9}))         # an open trade is not finished
+        self.assertFalse(JR.lost({"status": "no fill"}))
+        self.assertTrue(JR.lost({"status": "win", "R": 0.1, "outcome": "loss"}))   # the unrounded outcome first
+        self.assertFalse(JR.lost(None))
 
     def test_unticketed_setups_do_not_move_the_ladder(self):
         doc = {"setups": [dict(ticket("2026-12-01", -1.0), ticketed=False)]}

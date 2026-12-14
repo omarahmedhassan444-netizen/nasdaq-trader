@@ -2913,9 +2913,9 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
             res["lunch_partial"] = round(px_l, 4)
             add("lunch", k, k, px_l, stop_cur)
         if k > fill and b["o"] <= stop_cur:
-            # a gap through the stop fills at the open: under the entry it is a loss even with the stop at
-            # breakeven, unless the partials already taken pay for it (ASTRA-05)
-            gap_loss = b["o"] < entry and realized + pos * (b["o"] - entry) / risk < 0
+            # a gap through the stop fills at the open: the whole position leaving under the entry is a stop-out,
+            # even with the stop at breakeven (ASTRA-05). The label is how it left; the money is res["outcome"]
+            gap_loss = b["o"] < entry and pos == 1.0
             status, out_px, out_i = ("loss" if stop_cur < entry or gap_loss else "be"), b["o"], k
             break
         if b["l"] <= stop_cur:
@@ -3075,7 +3075,9 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
         status = "tp1 + be"
     market = (0.0 if status == "win" or limit_out else pos) + mkt_part
     res.update(status=status, exit=round(out_px, 4), exit_i=out_i, exit_hm=hm_of(out_i, close=True))
-    res["R"] = round(realized + pos * (out_px - entry) / risk - cost_r(cpx, risk, st, market), 3)
+    net = realized + pos * (out_px - entry) / risk - cost_r(cpx, risk, st, market)
+    res["R"] = round(net, 3)
+    res["outcome"] = outcome_of(net)                # the money, from the unrounded R (your rule, 2026-12-14)
     res["mae_r"] = round((entry - lowest) / risk, 2)
     res["held_min"] = (out_i - fill + 1) * step
     if status == "invalid":
@@ -3083,7 +3085,14 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     add({"loss": "stop", "be": "be", "tp1 + be": "be", "win": "target", "time": "time", "flat": "flat",
          "invalid": "invalid"}[status], out_i + 1, out_i, out_px, itl if status == "invalid" else None,
         why_out if status == "invalid" else None)
+    ev[-1]["r"] = res["R"]                          # the exit alert says what the whole trade made after costs
     return res, ev
+
+
+def outcome_of(r):
+    """The whole trade's result after every cost, as your loss protections read it (your rule, 2026-12-14: no
+    tolerance band; a breakeven exit that paid its fees is a loss). -> "loss", "gain" or "even"."""
+    return "loss" if r < 0 else ("gain" if r > 0 else "even")
 
 
 def fvg_disrespected(bars, k, fill, k5):
@@ -3194,6 +3203,19 @@ SHORT_WORDS = {"LIMIT": "SELL SHORT LIMIT", "sell": "buy back", "Sell": "Buy bac
                                                      "TradingView's paper trading."}
 
 
+def net_words(e):
+    """The exit alert's last words: the whole trade after every cost (fees, spread, the partials), when known."""
+    r = e.get("r")
+    if r is None:
+        return ""
+    return " The whole trade: %s after costs%s." % (r_text(r), ", a loss" if outcome_of(r) == "loss" else "")
+
+
+def r_text(r):
+    """An R the way the alerts print it: 2 decimals, 3 under 0.1R so a fee-sized loss never reads 0.00R."""
+    return ("%+.3fR" if abs(r) < 0.1 else "%+.2fR") % r
+
+
 def event_text(s, e, qty=None, day=None, st=None):
     """One event of walk() -> (title, message, urgent) for the screen and the phone (st: the day's settings)."""
     sym = s["symbol"]
@@ -3265,10 +3287,10 @@ def event_text(s, e, qty=None, day=None, st=None):
                                                    "%s (the risk ladder)." % (sym, px(s["entry"])), True)
     if k == "invalid":
         return ("%s %s: premise broken" % (w["SELL"], sym),
-                "%s the rest of %s now at about %s: %s. The premise is invalid: exit early." % (
+                "%s the rest of %s now at about %s: %s. The premise is invalid: exit early.%s" % (
                     w["Sell"], sym, px(e["price"]), e.get("note") or (
                         "a candle closed %s the intermediate %s %s that formed by rebalancing an FVG (ICT Ep12)" % (
-                            w["under"], w["low"], px(e["stop"]) if e.get("stop") else "-"))), True)
+                            w["under"], w["low"], px(e["stop"]) if e.get("stop") else "-")), net_words(e)), True)
     if k == "be-corr":
         if e.get("stop") is not None:
             return ("%s red flag: stop to breakeven" % sym,
@@ -3318,25 +3340,31 @@ def event_text(s, e, qty=None, day=None, st=None):
                 "better (Werlein: the one exception to hands-off management is a conflicting SMT: trim or close)." % (
                     smt_what(), w["sell"], half, px(e["price"]), px(e["stop"])), True)
     if k == "stop":
-        return ("STOP %s" % sym, "%s hit the stop %s: you are out (the bracket's stop %s). Log it calmly: "
-                                 "losses are part of it (ICT Ep24)." % (sym, px(e["price"]), w["stop_does"]), True)
+        return ("STOP %s" % sym, "%s hit the stop: you are out at about %s (the bracket's stop %s).%s Log it calmly: "
+                                 "losses are part of it (ICT Ep24)." % (sym, px(e["price"]), w["stop_does"],
+                                                                        net_words(e)), True)
     if k == "be":
-        return ("%s out at breakeven" % sym, "%s came back to the stop %s: out at breakeven or better." % (
-            sym, px(e["price"])), True)
+        if (e["price"] > s["entry"]) if short else (e["price"] < s["entry"]):
+            # a gap through the stop at breakeven: the fill is past the entry (ASTRA-05, ASTRA-07)
+            return ("STOP %s" % sym, "%s opened through your stop at breakeven: out at about %s, %s your entry %s "
+                                     "(a gap fills a stop at the next price).%s" % (
+                                         sym, px(e["price"]), w["under"], px(s["entry"]), net_words(e)), True)
+        return ("%s out at breakeven" % sym, "%s came back to the stop: out at about %s, breakeven or better on the "
+                                             "price.%s" % (sym, px(e["price"]), net_words(e)), True)
     if k == "target":
-        return ("TARGET %s" % sym, "%s reached the target %s (%s): the take-profit %s the rest." % (
-            sym, px(s["target"]), s.get("target_label") or "external liquidity", w["sells"]), True)
+        return ("TARGET %s" % sym, "%s reached the target %s (%s): the take-profit %s the rest.%s" % (
+            sym, px(s["target"]), s.get("target_label") or "external liquidity", w["sells"], net_words(e)), True)
     if k == "hold-warn":
         return ("%s 2-hour limit in 5 minutes" % sym, "5-minute warning: %s has been held almost %d minutes; at the "
                                                       "limit you %s the rest (ICT Ep21: 90 minutes to 2 hours max)."
                 % (sym, int(float(st["max_hold_min"])), w["sell"]), False)
     if k == "time":
         return ("%s %s: time" % (w["SELL"], sym), "%s the rest of %s now at about %s: the 2-hour hold limit (ICT "
-                                                  "Ep21)." % (w["Sell"], sym, px(e["price"])), True)
+                                                  "Ep21).%s" % (w["Sell"], sym, px(e["price"]), net_words(e)), True)
     if k == "flat-warn":
         return ("%s flat in 5 minutes" % sym, "5-minute warning: %s %s by %s, nothing overnight." % (
             w["sell"], sym, clock(st["flat_by"])), False)
     if k == "flat":
-        return ("FLAT %s" % sym, "%s the rest of %s now at about %s: flat by %s, nothing overnight (ICT Ep21)." % (
-            w["Sell"], sym, px(e["price"]), clock(st["flat_by"])), True)
+        return ("FLAT %s" % sym, "%s the rest of %s now at about %s: flat by %s, nothing overnight (ICT Ep21).%s" % (
+            w["Sell"], sym, px(e["price"]), clock(st["flat_by"]), net_words(e)), True)
     return (sym, k, False)

@@ -251,6 +251,8 @@ def story(s, res, day):
         "SELL SHORT LIMIT" if short else "BUY LIMIT", E.px(s["entry"]), E.px(s["stop"]), E.px(s["target"]),
         s.get("rr") or 0, " (a paper short)" if short else "")
     fill = " My limit filled at %s." % at(res.get("fill_hm"))
+    ex = res.get("exit")
+    past_entry = ex is not None and ((ex > s["entry"]) if short else (ex < s["entry"]))   # a gap through the stop
     tail = {
         "late": " The price came back to it during my 5-minute heads-up, so I let it go: I never chase.",
         "missed": " The price ran to the first target without filling my limit: a missed trade costs nothing.%s" % (
@@ -260,12 +262,20 @@ def story(s, res, day):
             (" I %s half at TP1 %s and moved my stop to breakeven." % ("bought back" if short else "sold",
                                                                         E.px(s["tp1"]))) if res.get("tp1_hit") else "",
             at(res.get("exit_hm")), res.get("R") or 0),
-        "tp1 + be": fill + " I %s half at TP1 %s, moved my stop to breakeven, and the rest came back to it at %s: "
-                           "%+.2fR, paid by the plan." % ("bought back" if short else "sold",
-                                                          E.px(s["tp1"]) if s.get("tp1") else "-",
-                                                          at(res.get("exit_hm")), res.get("R") or 0),
-        "be": fill + " My ladder moved the stop %s and the price came back to it at %s: out at breakeven or better "
-                     "(%+.2fR)." % ("down" if short else "up", at(res.get("exit_hm")), res.get("R") or 0),
+        "tp1 + be": fill + " I %s half at TP1 %s, moved my stop to breakeven, and the rest %s at %s: "
+                           "%+.3fR after costs%s." % ("bought back" if short else "sold",
+                                                      E.px(s["tp1"]) if s.get("tp1") else "-",
+                                                      ("opened through it and left at %s, past my entry" %
+                                                       E.px(res.get("exit") or 0)) if past_entry else "came back to it",
+                                                      at(res.get("exit_hm")), res.get("R") or 0,
+                                                      ", a loss" if (res.get("R") or 0) < 0 else ", paid by the plan"),
+        "be": fill + (" My ladder moved the stop %s and the price opened through it at %s: out at %s, past my "
+                      "entry (%+.3fR after costs)." % ("down" if short else "up", at(res.get("exit_hm")),
+                                                        E.px(res.get("exit") or 0), res.get("R") or 0)
+                      if past_entry else
+                      " My ladder moved the stop %s and the price came back to it at %s: out at breakeven or better "
+                      "on the price (%+.3fR after costs)." % ("down" if short else "up", at(res.get("exit_hm")),
+                                                             res.get("R") or 0)),
         "loss": fill + " It reached my stop at %s: a planned loss (%+.2fR after costs). My stop did its job." % (
             at(res.get("exit_hm")), res.get("R") or 0),
         "invalid": fill + " The premise broke (%s) and I %s at %s (%+.2fR) before the stop." % (

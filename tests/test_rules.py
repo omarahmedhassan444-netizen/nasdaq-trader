@@ -655,6 +655,25 @@ class ReviewFixes(unittest.TestCase):
         self.assertEqual(J.day_state(today, self.DAY, side="long")["losses"], 0)
         self.assertEqual(J.day_state(today, self.DAY)["losses"], 1)
 
+    def test_5b_one_filled_trade_a_day_the_double_tap_included(self):
+        # your rule (2026-12-14): the Double-Tap no longer follows a stopped first tap, and no setting raises the cap
+        D_ = load("nasdaq-data", "day")
+        now = datetime.datetime(2026, 12, 10, 16, 0)
+        first = D_.Ticket(dict(setup(confirm_hm="10:05"), model="powell10"), 10, {}, False, 1.0, 50.0)
+        first.res = {"status": "loss", "R": -1.06, "outcome": "loss", "fill_i": 3}
+        filled = D_.day_counts([first], now)["filled"]
+        tap = dict(setup(confirm_hm="10:25"), model="powell10", double_tap=True)
+        self.assertEqual(D_.trades_full(filled, 1, tap),
+                         "1 trade today already (trades_per_day; TJR D21: 1 a day; your rule: the Double-Tap counts "
+                         "too)")
+        self.assertEqual(D_.MAX_FILLED_A_DAY, 1)
+        self.assertTrue(D_.trades_full(filled, 3, setup()))             # trades_per_day 3 or --trades 3: still 1
+        self.assertIsNone(D_.trades_full([], 3, tap))                   # the first trade of the day is free
+        # a breakeven that paid its costs counts toward the two-losses rule (the R after costs, your rule)
+        be = D_.Ticket(setup(confirm_hm="09:45"), 10, {}, False, 1.0, 50.0)
+        be.res = {"status": "be", "R": -0.006, "outcome": "loss", "fill_i": 3}
+        self.assertEqual(len(D_.day_counts([first, be], now)["losses"]), 2)
+
     def test_6_text_cut_at_a_word(self):
         self.assertEqual(E.clip("FOMC day (TJR D19 bans FOMC days and the day after)", 30), "FOMC day...")
         self.assertEqual(E.clip("a news day; CPI at 08:30 New York, PPI at 08:30", 24), "a news day; CPI at...")

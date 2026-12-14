@@ -698,7 +698,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 - TJR: 0 / 0.5 / 1; drag the far anchor to a new extreme; a pure 50% entry needs a body close back above 50% and a fresh BOS. [TOOL] models.tjr; models.pure_eq.
 - ICT: 0, 0.5, 1, OTE 0.62/0.705/0.79, extensions -0.5/-1/-2; projections off a broken fulcrum body to body, wick to wick on FOMC/NFP; -1.0 SD out of a consolidation with no liquidity to the left. [TOOL] ict.FIB_LEVELS, the OTE confluence, models.proj_leg, the -1 SD fallback target.
 - Werlein: the SD anchored to the manipulation leg before the CISD; -2.0 to -2.5 SD the terminus; exit there; expect reversion to at least 50%. [TOOL] when the external target lies past -2.5 SD, the exit is the -2.5 SD and the -2.0 SD is TP2 (with a TP1 to scale from; without one, -2.0 is the exit); when -2.0 pays and comes first it is the target. The names say to expect a reversion to at least the leg's 50% (no new long there).
-- Powell's unbalanced leg: anchor after an HTF tap or sweep and the first opposing close; extend 0.00 on a new extreme under 50%; a 50%+ pullback kills the origin; 0.50 minimum, 0.62 the OTE start (shield the stop past 0.62 when entering at 0.50), 0.79 the deepest, past 0.79 skip. [TOOL] ict.unbalanced_leg; the 10 AM limit waits for 0.50-0.79 and is cancelled past 0.79. The tool's Powell stop is under the whole manipulation wick (stop method 1), past 0.62 and 0.79, so the shield is built in. [TOOL] the pullback entry: a 5-minute bullish rejection block that swept the candle before it, at 0.50-0.79 of the leg on the 10 AM open or a 5-minute FVG; the Double-Tap is the second and last block, at 0.62 or deeper, only after the first one's stop traded (the bias is not flipped); it does not count against `trades_per_day` after the first tap's loss, and the two-loss cap still holds.
+- Powell's unbalanced leg: anchor after an HTF tap or sweep and the first opposing close; extend 0.00 on a new extreme under 50%; a 50%+ pullback kills the origin; 0.50 minimum, 0.62 the OTE start (shield the stop past 0.62 when entering at 0.50), 0.79 the deepest, past 0.79 skip. [TOOL] ict.unbalanced_leg; the 10 AM limit waits for 0.50-0.79 and is cancelled past 0.79. The tool's Powell stop is under the whole manipulation wick (stop method 1), past 0.62 and 0.79, so the shield is built in. [TOOL] the pullback entry: a 5-minute bullish rejection block that swept the candle before it, at 0.50-0.79 of the leg on the 10 AM open or a 5-minute FVG; the Double-Tap is the second and last block, at 0.62 or deeper, only after the first one's stop traded (the bias is not flipped); Powell lets it follow the first tap's loss as a second trade. Your rule: the tool finds it and shows it, but it counts against your one filled trade a day like any other trade, so after a filled first tap it is never a ticket (see "Your own rules").
 
 ### 7. Time (New York; the tool prints Cairo first)
 - TradingView and Forex Factory on New York time; the algorithmic day starts at 00:00. [TOOL] every time is Cairo with New York in brackets. [STOCKS] a stock's day starts at its 04:00 pre-market open (11:00 Cairo).
@@ -826,6 +826,24 @@ except the last two, which sit at the top of your config): `numbers_blind_models
 | max_daily_loss_usd | $150 | TJR 1-3% a day | $60 (3%: TJR D13) |
 | trades_per_day | 1 | TJR D21; ICT 1 a week while learning | 1 a day, 3 a week, ICT 2022 once a week while learning |
 | paper | true | everyone: demo first; ICT 6 profitable demo months in a row (Ep13); TJR 3 months over +10% (D27) | paper, and each model's edge gate with its month rule (ICT 6 months, TJR 3 averaging over +10R) |
+
+### Your own rules (stricter than the guide; yours, not the educators')
+
+These are personal risk restrictions you set on 2026-12-14. They sit on top of the methodology above
+and never loosen it; every protection the guide asks for still runs.
+
+- **One filled trade a day at most, the Double-Tap included.** [TOOL] day.py `MAX_FILLED_A_DAY` 1:
+  neither `trades_per_day` nor `--trades` raises it, and Powell's Double-Tap (Part 6, 6.) counts
+  like any other trade, so after a filled first tap there is no second ticket that day.
+- **A loss is the whole trade's result after every cost.** [TOOL] journal.lost: a finished trade
+  whose R after fees, spread and commissions is under zero is a loss for every loss protection (the
+  two-losses rule, the drawdown ladder, back to paper), however it left: a stop, a gap through a
+  stop at breakeven, the rest after partials, or a breakeven exit that only paid its fees. No
+  tolerance band. The status (`loss`, `be`, `tp1 + be`, ...) still says how the trade left;
+  `outcome` and the R say what it cost.
+- **Exit alerts tell the real fill.** [TOOL] the STOP, out at breakeven, TARGET, time, flat and
+  premise-broken alerts give the price the exit filled at and the whole trade's R after costs; a
+  gap through a stop at breakeven is a STOP alert with its fill, never "out at breakeven".
 
 The tool prints this comparison every morning (`playbook.py today`). It never edits your config:
 the guide's risk caps each ticket below your max loss where the guide asks for less, and

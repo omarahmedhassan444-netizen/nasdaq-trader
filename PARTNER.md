@@ -66,7 +66,7 @@ The daily job's alerts, in short:
 | NASDAQ PLACE NOW, SKIP, cancel in 5 minutes, CANCEL, FILLED? (a stock) | the ticket's next step | exactly what the text says |
 | NASDAQ TP1, TP2, LUNCH, halfway, 75%, stop to breakeven, trail the stop, red flag, opposing SMT, conflicting SMT, premise broken (a stock) | managing an open trade | exactly what the text says |
 | NASDAQ 2-hour limit in 5 minutes, time, flat in 5 minutes, FLAT (a stock) | the 2-hour hold limit, or the day's end: nothing is held overnight | close the rest when the text says |
-| NASDAQ STOP, TARGET, out at breakeven (a stock) | the trade is over | note the result for the trade log |
+| NASDAQ STOP, TARGET, out at breakeven (a stock) | the trade is over | note the result for the trade log: the alert gives the fill and the whole trade's R after costs (under zero is a loss, even at breakeven) |
 | NASDAQ NEWS (a stock), NASDAQ FED NEWS | a headline or the Fed | follow the text: it says whether to wait |
 | NASDAQ PLUG IN THE MAC, NASDAQ OPEN THE MAC LID | battery at 50% or less, or the lid closed | plug in, or open the lid |
 | NASDAQ THE MAC SLEPT | the Mac was asleep: no prices were read | keep it awake |
