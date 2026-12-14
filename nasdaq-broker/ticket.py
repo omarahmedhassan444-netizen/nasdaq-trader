@@ -714,6 +714,25 @@ def cmd_result(a):
     return 0
 
 
+def cmd_cancel(a):
+    """You cancelled an entry you had placed: a cancelled limit that never filled is not a trade (your one trade
+    a day). Its fills stay recorded; nothing is sent to a broker."""
+    orders, cfg, risk, state, today, now = _load(a)
+    order = _pick(orders, a.index)
+    fp = fingerprint(order)
+    rec = latest(state, fp, today)
+    if not rec or rec.get("status") != "placed":
+        raise TicketError("order %d is not recorded as placed today; only a placed order can be cancelled" % a.index)
+    new = {"at": local_iso(now), "date": today, "index": a.index, "fingerprint": fp, "symbol": rec["symbol"],
+           "side": rec["side"], "plain": rec["plain"], "status": "cancelled"}
+    if rec.get("kind"):
+        new["kind"] = rec["kind"]
+    state["orders"].append(new)
+    write_json(a.state, state)
+    print("Recorded order %d as cancelled. If part of it filled, that fill still counts as today's trade." % a.index)
+    return 0
+
+
 def cmd_fill(a):
     cfg = read_json(a.config, "config", required=False) or {}
     now = parse_now(a.now)
@@ -826,6 +845,9 @@ def main(argv=None):
     p.add_argument("--filled-qty")
     p.add_argument("--filled-price")
     p.add_argument("--portfolio", default=os.path.join(E.WORK, "portfolio.json"))
+    p = sub.add_parser("cancel", help="record that you cancelled a placed entry in the app")
+    common(p)
+    p.add_argument("--index", type=int, required=True)
     p = sub.add_parser("fill", help="record a fill in trader-us/portfolio.json")
     p.add_argument("--symbol", required=True)
     p.add_argument("--side", required=True, choices=["buy", "sell"])
@@ -854,7 +876,7 @@ def main(argv=None):
         return 1
     try:
         return {"show": cmd_show, "approve": cmd_approve, "decline": cmd_decline, "result": cmd_result,
-                "fill": cmd_fill, "flatten": cmd_flatten, "log": cmd_log}[a.cmd](a)
+                "cancel": cmd_cancel, "fill": cmd_fill, "flatten": cmd_flatten, "log": cmd_log}[a.cmd](a)
     except TicketError as e:
         print("ticket.py: %s" % e, file=sys.stderr)
         return 1

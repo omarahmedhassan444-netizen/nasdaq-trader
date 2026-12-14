@@ -81,6 +81,11 @@ What blocks an entry (on top):
                 "guide_risk" at most 3% of the budget (TJR D13) (win or lose,
                 each counts in full)
   trades        max_trades_per_day entries already entered today
+  one a day     your rule (2026-12-14): an entry when today already has a
+                filled trade (a buy filled in state/broker.json, its partial
+                fills one trade, or a filled ticket in the setup journal), an
+                entry placed and not cancelled (ticket.py cancel), or an entry
+                passed earlier in this batch. Powell's Double-Tap included
   the guide's   with the setup journal (trader-us/journal-models.json, where
   caps          day.py and nasdaq-journal put your trades): max_trades_per_week
                 filled trades a week (3: Powell trades about 3 a week; TJR
@@ -338,6 +343,25 @@ def rec_is_entry(rec):
     return str(rec.get("side", "")).lower() == "buy"
 
 
+ONE_TRADE_A_DAY = 1   # your rule (2026-12-14): one filled trade a day at most, by hand or from day.py, Double-Tap included
+
+
+def trades_today(state, today):
+    """What your one-trade-a-day rule counts from what you recorded today (trader-us/state/broker.json):
+    each stock with a buy filled today (the partial fills of one trade are one trade), and each entry placed
+    today that you have not recorded as cancelled since (ticket.py cancel): a live limit can still fill, so a
+    second one beside it could make two trades. A cancelled entry that never filled is not a trade.
+    -> sorted ["SYM filled", "SYM live"]"""
+    recs = [r for r in (state or {}).get("orders", []) if rec_day(r) == today]
+    filled = {str(r.get("symbol", "")).upper() for r in recs if r.get("status") == "filled" and rec_is_entry(r)}
+    last = {}                                       # each placed entry's latest word: placed or cancelled
+    for k, r in enumerate(recs):
+        if r.get("status") in ("placed", "cancelled") and rec_is_entry(r):
+            last[r.get("fingerprint") or ("#%d" % k)] = r
+    live = {str(r.get("symbol", "")).upper() for r in last.values() if r.get("status") == "placed"} - filled
+    return sorted(["%s filled" % s for s in filled] + ["%s live" % s for s in live])
+
+
 def placed_today(state, today):
     """Orders recorded as placed today by nasdaq-broker."""
     out = []
@@ -392,6 +416,8 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
     done_today = placed_today(state, today)
     count_today = len(done_today)
     entries_today = [r for r in done_today if rec_is_entry(r)]
+    taken_today = trades_today(state, today)
+    journal_filled = int(((guide or {}).get("week") or {}).get("today") or 0)   # day.py's and the trade log's
     loss_today = 0.0
     for r in entries_today:
         ml = _f(r.get("max_loss"))
@@ -736,6 +762,14 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     later.append("daily loss: %s already at risk today plus %s for this one = %s, over the day's %s "
                                  "(%s; TJR D29: the day's tickets share it)"
                                  % (money(used), money(max_loss), money(used + max_loss), money(daily), daily_why))
+            taken = taken_today + (["%d filled ticket%s in the setup journal" % (
+                journal_filled, "" if journal_filled == 1 else "s")] if journal_filled else []) + (
+                ["%d entr%s passed earlier in this batch" % (batch_entries, "y" if batch_entries == 1 else "ies")]
+                if batch_entries else [])
+            if taken and len(taken_today) + journal_filled + batch_entries >= ONE_TRADE_A_DAY:
+                later.append("one trade a day: today already has %s (your rule, 2026-12-14: one filled trade a day "
+                             "at most, by hand or from day.py, Powell's Double-Tap included; cancel a live entry "
+                             "that never filled with ticket.py cancel)" % "; ".join(taken))
             cap_t = int(c.get("max_trades_per_day") or 0)
             if cap_t and len(entries_today) + batch_entries >= cap_t:
                 later.append("trades: %d entries placed today plus %d passed earlier in this batch, your limit "

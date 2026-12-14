@@ -470,11 +470,11 @@ def day_counts(tickets, now, real_long=False):
             "open": [t for t in pool if t.status() in (None, "open", "pending")],
             "filled": [t for t in pool if t.res and t.res.get("fill_i") is not None],
             "losses": [t for t in pool if JR.lost(t.res)],      # the R after costs (your rule, 2026-12-14)
-            "am_won": any((t.res or {}).get("R") is not None and t.res["R"] > 0 and t.s["confirm_hm"] < "12:00"
+            "am_won": any((JR.r_of(t.res)[0] or 0) > 0 and t.s["confirm_hm"] < "12:00"
                           for t in pool),
             "used": sum(t.max_loss for t in pool if t.status() not in DEAD),
             "cooling": any(t.cool_until and now < t.cool_until for t in pool),
-            "rs": [t.res["R"] for t in pool if t.status() in JR.FILLED and t.res.get("R") is not None]}
+            "rs": [JR.r_of(t.res)[0] for t in pool if t.status() in JR.FILLED and JR.r_of(t.res)[0] is not None]}
 
 
 def outage(failed, symbols):

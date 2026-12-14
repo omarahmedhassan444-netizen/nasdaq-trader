@@ -13,7 +13,7 @@ description: >-
   a broker, never asks for logins. Use when the user says "show the ticket",
   "yes", "no", "I placed it", "I got filled", "I'm out", "flatten NET", or
   after /nasdaq-risk.
-argument-hint: "[show | approve --index N --reply yes | decline --index N | result --index N --status placed | fill | flatten --symbol S | log]"
+argument-hint: "[show | approve --index N --reply yes | decline --index N | result --index N --status placed | cancel --index N | fill | flatten --symbol S | log]"
 ---
 
 # nasdaq-broker
@@ -29,6 +29,7 @@ python3 "${CLAUDE_SKILL_DIR}/ticket.py" approve --index 1 --reply "yes"         
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" decline --index 1 --reply "no"
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" result --index 1 --status placed          # entered in the app (or skipped / failed)
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" result --index 1 --status placed --filled-qty 13 --filled-price 373.36
+python3 "${CLAUDE_SKILL_DIR}/ticket.py" cancel --index 1          # you cancelled it in the app before it filled
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" fill --symbol NET --side sell --qty 6 --price 377.57   # TP1: half off
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" flatten --symbol NET                      # a sell ticket that closes it by the flat-by
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" log                                       # today's decisions

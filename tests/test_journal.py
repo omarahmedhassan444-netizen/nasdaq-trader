@@ -195,6 +195,89 @@ class Log(unittest.TestCase):
         self.assertEqual(TL.losing_weeks(rows + [{"date": "2026-12-08", "pnl_r": "3"}], D), 0)
 
 
+class FullPrecision(unittest.TestCase):
+    """ASTRA-09, ASTRA-10 (your rule, 2026-12-14): the money is kept at full precision through the save and the
+    reload, every counter reads it, and rounding is for the screen only. An older entry keeps the R it was saved
+    with: never rewritten, never given a precision it did not keep."""
+
+    def reload(self, doc):
+        path = os.path.join(workdir(), "j.json")
+        JR.store(doc, path)
+        return JR.load(path)
+
+    def walked(self, r_full):
+        s = {"date": "2026-12-04", "symbol": "T", "model": "tjr", "confirm_hm": "10:00", "entry": 10.0, "stop": 9.9}
+        res = {"status": "tp1 + be", "R": round(r_full, 3), "r_full": r_full, "outcome": JR_outcome(r_full)}
+        return JR.row(s, res, ticketed=True)
+
+    def test_astra_09_a_walk_result_survives_the_reload(self):
+        for r, lost in ((-0.0004, True), (0.0, False), (0.0004, False), (-1e-9, True)):
+            doc = self.reload({"setups": [self.walked(r)]})
+            res = doc["setups"][0]["result"]
+            self.assertEqual(res["R"], round(r, 3))                         # the screen's R, as before
+            self.assertEqual((res["r_full"], JR.r_of(res)), (r, (r, True)))
+            self.assertEqual(JR.lost(res), lost, r)
+            self.assertEqual(JR.ladder(doc)["factor"], 0.5 if lost else 1.0, r)
+        doc = self.reload({"setups": [self.walked(-0.0004)]})
+        self.assertEqual(JR.ladder(doc)["why"],
+                         "after a loss of -0.0004R: half risk until 0.0002R is won back (0.00R so far)")
+        doc["setups"].append(dict(self.walked(0.0002), date="2026-12-05"))
+        self.assertEqual(JR.ladder(self.reload(doc))["factor"], 1.0)        # exactly half is back
+
+    def test_astra_10_a_real_trade_of_minus_8_cents(self):
+        # $20 risk (20 shares, 10.00 to 9.00), out at 9.99 x8 and 10.00 x12, no fees: -$0.08 = -0.004R
+        t = TL.compute("10.00", "9.00", ["9.99x8", "10.00x12"], 20, fees=Decimal("0"))
+        self.assertEqual((t["pnl_usd"], t["pnl_r"], t["r_exact"]), (Decimal("-0.08"), Decimal("-0.00"),
+                                                                     Decimal("-0.004")))
+        res = {"status": "be", "R": float(t["pnl_r"]), "r_full": float(t["r_exact"]),
+               "outcome": TL.outcome_of(t["pnl_usd"]), "pnl_usd": str(t["pnl_usd"]), "risk_usd": str(t["risk_exact"])}
+        doc = self.reload({"setups": [dict(ticket("2026-12-04", 0.0), result=res, real=True)]})
+        back = doc["setups"][0]["result"]
+        self.assertEqual((back["outcome"], JR.r_of(back), JR.lost(back)), ("loss", (-0.004, True), True))
+        self.assertEqual(JR.ladder(doc)["factor"], 0.5)
+        # the trade log's own rows: the week's sums run on the dollars, the screen keeps 2 decimals
+        row = {"date": "2026-12-04", "pnl_usd": "-0.08", "risk_usd": "20.00", "pnl_r": "-0.00"}
+        self.assertEqual(TL.row_r(row), Decimal("-0.004"))
+        self.assertEqual(TL.losing_weeks([row], datetime.date(2026, 12, 4)), 1)
+        self.assertEqual([TL.outcome_of(Decimal(x)) for x in ("-0.01", "0", "0.01")], ["loss", "even", "gain"])
+
+    def test_older_entries(self):
+        # with reliable dollars and a risk above zero, the R comes back from them; otherwise the saved R stands
+        self.assertEqual(JR.r_of({"status": "be", "R": -0.0, "pnl_usd": "-0.08", "risk_usd": "20.00"}), (-0.004, True))
+        self.assertEqual(JR.r_of({"status": "be", "R": -0.0, "pnl_usd": -0.08}), (-0.0, False))   # no risk saved
+        for risk in ("0", "0.00", -5, None, "", "abc", float("nan")):
+            self.assertEqual(JR.r_of({"status": "loss", "R": -1.2, "pnl_usd": -12, "risk_usd": risk}), (-1.2, False))
+        self.assertEqual(JR.r_of({"status": "be", "R": 0.0, "pnl_usd": float("inf"), "risk_usd": 10}), (0.0, False))
+        self.assertEqual(JR.r_of({"status": "be"}), (None, False))
+        self.assertEqual(JR.r_of(None), (None, False))
+        self.assertFalse(JR.lost({"status": "be", "R": -0.0}))      # a rounded -0.00: unrecoverable, as saved
+        self.assertTrue(JR.lost({"status": "be", "R": -0.004}))
+        old = {"setups": [ticket("2026-12-04", -0.0)]}
+        before = json.dumps(old["setups"], sort_keys=True)
+        back = self.reload(old)
+        self.assertEqual(json.dumps(back["setups"], sort_keys=True), before)   # the record comes back as it was
+        self.assertEqual(JR.r_of(back["setups"][0]["result"]), (-0.0, False))
+        rows = [TL_csv("-12.06", "10.00", "-1.21"), TL_csv("-12.06", "0", "-1.21"), TL_csv("-12.06", "", "-1.21")]
+        self.assertEqual([TL.row_r(r) for r in rows], [Decimal("-1.206"), Decimal("-1.21"), Decimal("-1.21")])
+
+    def test_every_counter_reads_the_full_r(self):
+        # two real trades: -0.0004R twice is two losses in a row for back to paper, the ladder and the day
+        rows = [dict(self.walked(-0.0004), date=d, real=True) for d in ("2026-12-03", "2026-12-04")]
+        doc = self.reload({"setups": rows})
+        self.assertIn("two real-money losses in a row", JR.back_to_paper(doc, D) or "")
+        self.assertEqual(JR.ladder(doc)["factor"], 0.25)
+        self.assertEqual(JR.day_state(doc, datetime.date(2026, 12, 4))["losses"], 1)
+        self.assertEqual(JR.win_streak(doc), 0)
+
+
+def JR_outcome(r):
+    return "loss" if r < 0 else ("gain" if r > 0 else "even")
+
+
+def TL_csv(pnl, risk, r):
+    return {"date": "2026-12-04", "pnl_usd": pnl, "risk_usd": risk, "pnl_r": r}
+
+
 class GuideRisk(unittest.TestCase):
     CFG = {"budget": 25000, "max_loss_per_trade_usd": 100, "paper": True}
 

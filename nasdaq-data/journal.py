@@ -115,6 +115,8 @@ def row(s, res=None, ticketed=False, study=False, size=None):
         out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "tp2_hit", "mae_r", "wait_min",
                                                         "held_min", "reason", "fill_hm", "exit_hm", "exit", "breakaway",
                                                         "hindsight_r"))
+        # the money at full precision, as the counters read it (ASTRA-09): only when the result has it
+        out["result"].update((k, res[k]) for k in ("r_full", "outcome", "pnl_usd", "risk_usd") if res.get(k) is not None)
     return out
 
 
@@ -138,8 +140,8 @@ def ladder(doc, day=None, today=(), side=None):
     """The drawdown ladder (ICT Ep41) from your ticketed trades, trade by trade: tickets before `day` (all of
     them without one), then `today`, the R of the day's own filled tickets so far, oldest first.
     side "long": the paper shorts left out (a real-money ticket's ladder). -> {"factor", "why", "streak"}"""
-    rs = [s["result"]["R"] for s in tickets(doc, before=day.isoformat() if day else None, side=side)
-          if s["result"]["status"] in FILLED and s["result"].get("R") is not None]
+    rs = [R_of(s) for s in tickets(doc, before=day.isoformat() if day else None, side=side)
+          if s["result"]["status"] in FILLED and R_of(s) is not None]
     rs += [r for r in today if r is not None]
     streak = 0
     for r in reversed(rs):
@@ -163,18 +165,54 @@ def ladder(doc, day=None, today=(), side=None):
     if round(back, 9) >= round(need, 9):           # R is kept to 0.001R: a float sum must not miss by 1e-18 (ASTRA-08)
         return {"factor": 1.0, "streak": streak, "why": "half of the last loss is won back: full risk"}
     return {"factor": 0.5, "streak": streak,
-            "why": "after a loss of %.3fR: half risk until %.4fR is won back (%.3fR so far)" % (rs[last], need, back)}
+            "why": "after a loss of %sR: half risk until %sR is won back (%sR so far)" % (
+                r_num(rs[last]), r_num(need), r_num(back))}
+
+
+def r_num(x):
+    """An R for the screen: 2 decimals, 4 under 0.1R, so a fee-sized loss never reads as 0.00 (display only)."""
+    return ("%.2f" if abs(x) >= 0.1 or x == 0 else "%.4f") % x
+
+
+def r_of(res):
+    """A result's R after every cost at full precision, as every counter, the ladder and the gates read it (your
+    rule, 2026-12-14; ASTRA-09, ASTRA-10). -> (R, exact) or (None, False)
+    1. r_full: the walk's unrounded R, or a logged trade's net dollars over its risk;
+    2. pnl_usd over risk_usd when both are there and the risk is above zero (the dollars are exact);
+    3. else the stored R, as it was rounded when it was saved (exact False: an older entry, never rewritten
+       and never given a precision it did not keep)."""
+    if not res:
+        return None, False
+    v = res.get("r_full")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        return float(v), True
+    try:
+        pnl, risk = float(res.get("pnl_usd")), float(res.get("risk_usd"))
+    except (TypeError, ValueError):
+        pnl = risk = None
+    if pnl is not None and math.isfinite(pnl) and risk is not None and math.isfinite(risk) and risk > 0:
+        return pnl / risk, True
+    r = res.get("R")
+    if isinstance(r, (int, float)) and not isinstance(r, bool):
+        return float(r), False
+    return None, False
+
+
+def R_of(s):
+    """A setup's R at full precision (r_of on its result); None when it has none."""
+    return r_of(s.get("result"))[0]
 
 
 def lost(res):
     """Your loss protections' one test (your rule, 2026-12-14): a finished trade whose whole result after every
     cost is under zero, however it left (a stop, a breakeven exit that paid its fees, a gap, after partials).
-    The label in res["status"] says how it left; this says what it cost."""
+    The label in res["status"] says how it left; this says what it cost: its outcome, else r_of's R."""
     if not res or res.get("status") not in FILLED:
         return False
-    if res.get("outcome"):
+    if res.get("outcome") in ("loss", "gain", "even"):
         return res["outcome"] == "loss"
-    return (res.get("R") or 0) < 0                 # older entries and the trade log: the R after costs
+    r = r_of(res)[0]
+    return r is not None and r < 0
 
 
 def day_state(doc, day, side=None):
@@ -182,7 +220,7 @@ def day_state(doc, day, side=None):
     iso = day.isoformat()
     t = [s for s in doc["setups"] if s.get("ticketed") and s["date"] == iso and on_side(s, side)]
     losses = [s for s in t if lost(s.get("result"))]
-    am_won = any((s.get("result") or {}).get("R", 0) > 0 and (s.get("confirm_hm") or "") < "12:00" for s in t)
+    am_won = any((r_of(s.get("result"))[0] or 0) > 0 and (s.get("confirm_hm") or "") < "12:00" for s in t)
     return {"tickets": len(t), "losses": len(losses), "am_won": am_won}
 
 
@@ -237,9 +275,9 @@ def edge_rest(doc, day, min_rr=None, big_x=BIG_WIN_X, goal=WEEK_GOAL_R, cal=None
     model's minimum reward-to-risk, Ep11) this morning is paper. min_rr: {model: R} (models.DEFAULTS'). 0 turns a
     rule off. -> (reason, "week" | "am") or (None, None)"""
     real = [s for s in tickets(doc, before=day.isoformat(), side="long") if s.get("real") and
-            s["result"]["status"] in FILLED and s["result"].get("R") is not None]
+            s["result"]["status"] in FILLED and R_of(s) is not None]
     mon = (day - datetime.timedelta(days=day.weekday())).isoformat()
-    week = sum(s["result"]["R"] for s in real if s["date"] >= mon)
+    week = sum(R_of(s) for s in real if s["date"] >= mon)
     if goal and week >= goal:
         return ("this week's real-money tickets made %+.1fR, past the weekly objective (%+gR: ICT Ep13's 20%% a month "
                 "at 1%% a trade): the rest of the week is paper (Ep13: once the week's objective is hit, demo)" % (
@@ -247,7 +285,7 @@ def edge_rest(doc, day, min_rr=None, big_x=BIG_WIN_X, goal=WEEK_GOAL_R, cal=None
     prev = U.prev_trading_day(day, cal).isoformat()
     for s in real:
         need = big_x * float((min_rr or {}).get(s["model"], 2.0))
-        if big_x and s["date"] == prev and s["result"]["R"] >= need:
+        if big_x and s["date"] == prev and R_of(s) >= need:
             return ("a big real-money win last session (%s %+.1fR, %g times the model's minimum): this morning is paper "
                     "(ICT Ep11: don't push your edge, you'll dull it; the demo satisfies the urge to click)" % (
                         s["symbol"], s["result"]["R"], big_x)), "am"
@@ -268,7 +306,7 @@ def mechanism_ok(doc, day, weeks=2):
     got = []
     for w in range(1, weeks + 1):
         a, b = (mon - datetime.timedelta(days=7 * w)).isoformat(), (mon - datetime.timedelta(days=7 * (w - 1))).isoformat()
-        rs = [s["result"]["R"] for s in rows if a <= s["date"] < b]
+        rs = [R_of(s) for s in rows if a <= s["date"] < b]
         got.append((a, len(rs), sum(rs)))
     ok = all(n and r > 0 for _, n, r in got)
     why = "Powell's mechanical 10 AM open limit %s (October 2026: %d clean weeks in a row before trusting a " \
@@ -370,7 +408,7 @@ def win_streak(doc):
     """Winning tickets in a row, newest back."""
     n = 0
     for s in reversed([x for x in tickets(doc) if x["result"]["status"] in FILLED]):
-        if (s["result"].get("R") or 0) > 0:
+        if (R_of(s) or 0) > 0:
             n += 1
         else:
             break
@@ -384,19 +422,19 @@ def back_to_paper(doc, day):
     if not real:
         return None
     since = None
-    if len(real) >= 2 and all((s["result"].get("R") or 0) < 0 for s in real[-2:]):
+    if len(real) >= 2 and all(lost(s["result"]) for s in real[-2:]):
         since = real[-1]["date"]
         why = "two real-money losses in a row"
     else:
         dates = sorted(set(s["date"] for s in t))[-5:]
-        lost = sum(s["result"]["R"] for s in real if s["date"] in dates and (s["result"].get("R") or 0) < 0)
-        if lost <= -3:
+        down = sum(R_of(s) for s in real if s["date"] in dates and lost(s["result"]))
+        if down <= -3:
             since = real[-1]["date"]
-            why = "%.1fR lost on real-money tickets in the last 5 sessions" % lost
+            why = "%.1fR lost on real-money tickets in the last 5 sessions" % down
     if not since:
         return None
     after = [s for s in t if s["date"] > since and not s.get("real") and on_side(s, "long")]  # paper longs
-    if len(after) >= 5 and sum(s["result"]["R"] for s in after[:5]) > 0:
+    if len(after) >= 5 and sum(R_of(s) for s in after[:5]) > 0:
         return None
     return ("%s: back to paper (TJR D27: drop straight back to demo after heavy losses) until 5 paper long "
             "tickets add up to more than zero (%d so far)" % (why, len(after)))
@@ -411,7 +449,7 @@ def record(doc, model, include_study=True, side="long"):
     for s in doc["setups"]:
         r = s.get("result") or {}
         if (model is not None and s["model"] != model) or s.get("why_not") or r.get("status") not in FILLED or \
-                r.get("R") is None or not on_side(s, side):
+                r_of(r)[0] is None or not on_side(s, side):
             continue
         if s.get("study") and not include_study:
             continue
@@ -435,7 +473,7 @@ def month_rule(doc, model, day=None):
     need, avg, src = rule
     tot, cnt = collections.defaultdict(float), collections.Counter()
     for s in record(doc, model):
-        tot[s["date"][:7]] += s["result"]["R"]
+        tot[s["date"][:7]] += R_of(s)
         cnt[s["date"][:7]] += 1
     if day is None:
         dates = [s["date"] for s in doc.get("setups") or []]
@@ -466,8 +504,8 @@ def gate(doc, model, day=None):
     rs = record(doc, model)
     days = len(set(s["date"] for s in rs))
     n = len(rs)
-    mean = statistics.mean([s["result"]["R"] for s in rs]) if rs else None
-    se = (statistics.stdev([s["result"]["R"] for s in rs]) / math.sqrt(n)) if n >= 2 else None
+    mean = statistics.mean([R_of(s) for s in rs]) if rs else None
+    se = (statistics.stdev([R_of(s) for s in rs]) / math.sqrt(n)) if n >= 2 else None
     if n < MIN_TRADES or days < MIN_DAYS:
         ok = False
         why = "%d filled trades over %d sessions (needs %d over %d)" % (n, days, MIN_TRADES, MIN_DAYS)
@@ -495,7 +533,7 @@ def shorts_text(doc, model=None):
 
 
 def stats(rows):
-    rs = [s["result"]["R"] for s in rows]
+    rs = [R_of(s) for s in rows]
     if not rs:
         return "no filled trades"
     wins = [r for r in rs if r > 0]
@@ -528,9 +566,9 @@ def rule_report(rows):
     total, all_r = 0.0, []
     for k in keys:
         a = alone.get(k, [])
-        fills = [s for s in a if (s.get("result") or {}).get("status") in FILLED and s["result"].get("R") is not None]
+        fills = [s for s in a if (s.get("result") or {}).get("status") in FILLED and R_of(s) is not None]
         st = collections.Counter((s.get("result") or {}).get("status") or "-" for s in a)
-        rs = [s["result"]["R"] for s in fills]
+        rs = [R_of(s) for s in fills]
         r = sum(rs)
         total += r
         all_r += rs

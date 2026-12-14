@@ -3076,7 +3076,8 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     market = (0.0 if status == "win" or limit_out else pos) + mkt_part
     res.update(status=status, exit=round(out_px, 4), exit_i=out_i, exit_hm=hm_of(out_i, close=True))
     net = realized + pos * (out_px - entry) / risk - cost_r(cpx, risk, st, market)
-    res["R"] = round(net, 3)
+    res["R"] = round(net, 3)                        # for the screen; the counters read r_full (ASTRA-09)
+    res["r_full"] = net
     res["outcome"] = outcome_of(net)                # the money, from the unrounded R (your rule, 2026-12-14)
     res["mae_r"] = round((entry - lowest) / risk, 2)
     res["held_min"] = (out_i - fill + 1) * step

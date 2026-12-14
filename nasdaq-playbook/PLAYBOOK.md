@@ -834,12 +834,21 @@ and never loosen it; every protection the guide asks for still runs.
 
 - **One filled trade a day at most, the Double-Tap included.** [TOOL] day.py `MAX_FILLED_A_DAY` 1:
   neither `trades_per_day` nor `--trades` raises it, and Powell's Double-Tap (Part 6, 6.) counts
-  like any other trade, so after a filled first tap there is no second ticket that day.
+  like any other trade, so after a filled first tap there is no second ticket that day. [TOOL]
+  nasdaq-risk check.py holds the tickets you type to the same cap (`ONE_TRADE_A_DAY`): it blocks an
+  entry when today already has a buy filled (the partial fills of one trade are one trade), a filled
+  ticket in the setup journal (day.py's or your trade log's), an entry placed and not cancelled (a
+  live limit could fill beside it), or an entry passed earlier in the same batch. A placed entry you
+  cancel before it fills (`ticket.py cancel`) is not a trade. Exits are never blocked.
 - **A loss is the whole trade's result after every cost.** [TOOL] journal.lost: a finished trade
   whose R after fees, spread and commissions is under zero is a loss for every loss protection (the
   two-losses rule, the drawdown ladder, back to paper), however it left: a stop, a gap through a
   stop at breakeven, the rest after partials, or a breakeven exit that only paid its fees. No
-  tolerance band. The status (`loss`, `be`, `tp1 + be`, ...) still says how the trade left;
+  tolerance band. [TOOL] journal.r_of: the R is kept at full precision through the save and the
+  reload (`r_full`, `outcome`; a real trade's from its net dollars over its risk), every counter,
+  the ladder and the paper-or-real gates read it, and rounding is for the screen only. An older
+  entry is never rewritten: its R comes back from its dollars only when both its P&L and a risk
+  above zero were saved, otherwise it stands as saved (approximate). The status (`loss`, `be`, `tp1 + be`, ...) still says how the trade left;
   `outcome` and the R say what it cost.
 - **Exit alerts tell the real fill.** [TOOL] the STOP, out at breakeven, TARGET, time, flat and
   premise-broken alerts give the price the exit filled at and the whole trade's R after costs; a

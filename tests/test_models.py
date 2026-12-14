@@ -176,6 +176,26 @@ class Walk(unittest.TestCase):
             self.assertEqual(JR.day_state(doc, D)["losses"], 1)        # the two-losses rule counts it
             self.assertEqual(JR.ladder(doc)["factor"], 0.5)            # and the drawdown ladder
 
+    def test_the_full_r_survives_the_journal(self):
+        # ASTRA-09: a walk's unrounded R and outcome, long and mirrored short, through journal.row, a save and a load
+        st = dict(self.st, fee_pct=0.0, slippage_pct=0.0, commission_per_share=0.00002)   # -0.0004R of costs
+        up = [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2), (10.2, 10.31, 10.15, 10.3)]
+        down = [(9.98, 10.01, 9.97, 9.99), (9.9, 9.95, 9.79, 9.8), (9.8, 9.85, 9.69, 9.7)]
+        dull = (9.95, 9.96, 9.94, 9.95)
+        cases = [(setup(model="ict2022", tp1=None, target=10.4), [FLAT] * 6 + up + [(10.1, 10.12, 9.99, 10.0)]),
+                 (setup(model="ict2022", side="short", stop=10.1, tp1=None, target=9.6, pivot=20.0),
+                  [dull] * 6 + down + [(9.9, 10.01, 9.88, 10.0)])]
+        for s, rows in cases:
+            res, _ = M.walk(s, bars_from(rows + [FLAT] * 3), st, FLAT_I)
+            self.assertEqual((res["status"], res["R"], res["outcome"]), ("be", -0.0, "loss"), s.get("side"))
+            self.assertAlmostEqual(res["r_full"], -0.0004, places=9)
+            path = os.path.join(workdir(), "j.json")
+            JR.store({"setups": [JR.row(s, res, ticketed=True)]}, path)
+            back = JR.load(path)["setups"][0]["result"]
+            self.assertEqual((back["r_full"], back["outcome"]), (res["r_full"], "loss"))
+            self.assertTrue(JR.lost(back))
+            self.assertEqual(JR.ladder({"setups": [dict(JR.row(s, res, ticketed=True))]})["factor"], 0.5)
+
     def test_every_breakeven_that_paid_its_costs_is_a_loss(self):
         # your rule (2026-12-14): no tolerance band; the label stays "be", the money is a loss
         up = [(10.02, 10.03, 9.99, 10.01), (10.1, 10.21, 10.05, 10.2), (10.2, 10.31, 10.15, 10.3)]
@@ -322,7 +342,7 @@ class Journal(unittest.TestCase):
         doc = {"setups": [ticket("2026-12-01", -0.006, status="be"), ticket("2026-12-02", 0.002)]}
         lad = JR.ladder(doc)
         self.assertEqual(lad["factor"], 0.5)
-        self.assertEqual(lad["why"], "after a loss of -0.006R: half risk until 0.0030R is won back (0.002R so far)")
+        self.assertEqual(lad["why"], "after a loss of -0.0060R: half risk until 0.0030R is won back (0.0020R so far)")
         doc["setups"].append(ticket("2026-12-03", 0.001))
         self.assertEqual(JR.ladder(doc)["factor"], 1.0)
         doc = {"setups": [ticket("2026-12-01", -0.02), ticket("2026-12-02", 0.001), ticket("2026-12-03", 0.009)]}

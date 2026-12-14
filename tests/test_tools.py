@@ -174,6 +174,27 @@ class OneTrade(unittest.TestCase):
         self.assertIn("Recorded your yes for order 1: BUY 13 NET, LIMIT 373.36", out)
         self.assertIn("Paper trade: do NOT enter it", out)
 
+    def test_a_cancelled_entry_frees_the_day(self):
+        # placed, then cancelled before it filled: not a trade, so the next check passes the one-a-day rule
+        w = self.copy()
+        st = os.path.join(w, "state", "broker.json")
+        common = ["--index", "1", "--now", "2026-12-07 09:58", "--today", "2026-12-07", "--state", st]
+        run("nasdaq-risk", "check", ["--now", NOW, "--today", "2026-12-07", "--state", st], w)
+        code, out = run("nasdaq-broker", "ticket", ["cancel"] + common, w)
+        self.assertNotEqual(code, 0)                                   # nothing placed yet: nothing to cancel
+        self.assertIn("only a placed order can be cancelled", out)
+        run("nasdaq-broker", "ticket", ["approve"] + common + ["--reply", "yes"], w)
+        code, out = run("nasdaq-broker", "ticket", ["result", "--status", "entered"] + common, w)
+        self.assertEqual(code, 0, out)
+        code, out = self.check(w, "2026-12-07 09:58", "--state", st)
+        self.assertIn("one trade a day: today already has NET live", out)
+        code, out = run("nasdaq-broker", "ticket", ["cancel"] + common, w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Recorded order 1 as cancelled", out)
+        self.assertEqual(read_json(st)["orders"][-1]["status"], "cancelled")
+        code, out = self.check(w, "2026-12-07 09:58", "--state", st)
+        self.assertNotIn("one trade a day", out)
+
     def test_risk_blocks(self):
         w = self.copy()
         write_json(os.path.join(w, "earnings.json"), {"earnings": {"NET": "2026-12-07"}})
@@ -221,6 +242,81 @@ class OneTrade(unittest.TestCase):
         code, out = self.check(w)
         self.assertEqual(code, 0, out)
         self.assertNotIn("no focus list", out)
+
+    def test_one_filled_trade_a_day(self):
+        # your rule (2026-12-14): by hand or from day.py, the Double-Tap included; nasdaq-risk counts what you
+        # recorded today (state/broker.json) and the setup journal's filled tickets
+        order = read_json(os.path.join(self.w, "orders.json"))["orders"][0]
+        rule = "one trade a day: today already has "
+
+        def with_state(recs, journal=None, orders=None):
+            w = self.copy()
+            write_json(os.path.join(w, "state", "broker.json"), {"orders": recs})
+            j = os.path.join(w, "j.json")
+            write_json(j, {"setups": journal or []})
+            if orders is not None:
+                write_json(os.path.join(w, "orders.json"), {"orders": orders})
+            return self.check(w, "2026-12-07 09:58", "--state", os.path.join(w, "state", "broker.json"),
+                              "--journal", j)
+
+        def rec(status, sym="NET", side="buy", day="2026-12-07", f=None, kind="entry"):
+            r = {"at": day + "T09:40:00-05:00", "date": day, "status": status, "symbol": sym, "side": side}
+            if f:
+                r["fingerprint"] = f
+            if kind and status != "filled":
+                r["kind"] = kind
+            return r
+        code, out = with_state([])
+        self.assertNotIn(rule, out)
+        # partial fills of one trade are one trade
+        code, out = with_state([rec("placed", "SNOW", f="x"), rec("filled", "SNOW"), rec("filled", "SNOW")])
+        self.assertEqual(code, 1, out)
+        self.assertIn(rule + "SNOW filled (your rule, 2026-12-14", out)
+        # a cancelled entry that never filled is not a trade; one cancelled after a partial fill is
+        code, out = with_state([rec("placed", "SNOW", f="x"), rec("cancelled", "SNOW", f="x")])
+        self.assertNotIn(rule, out)
+        code, out = with_state([rec("placed", "SNOW", f="x"), rec("filled", "SNOW"), rec("cancelled", "SNOW", f="x")])
+        self.assertIn(rule + "SNOW filled", out)
+        # a live entry beside it could fill too: overlapping tickets cannot make two trades
+        code, out = with_state([rec("placed", "SNOW", f="x")])
+        self.assertEqual(code, 1, out)
+        self.assertIn(rule + "SNOW live", out)
+        # an exit, a sell fill and yesterday's trade are not today's entries
+        code, out = with_state([rec("filled", "SNOW", day="2026-12-04"), rec("placed", "SNOW", day="2026-12-04"),
+                                rec("filled", "SNOW", side="sell")])
+        self.assertNotIn(rule, out)
+        # day.py's ticket that filled (the setup journal) shares the cap with the tickets you type
+        jt = {"date": "2026-12-07", "symbol": "GDDY", "model": "powell10", "confirm_hm": "09:40", "ticketed": True,
+              "result": {"status": "loss", "R": -1.0, "r_full": -1.0, "outcome": "loss"}}
+        code, out = with_state([], [jt])
+        self.assertIn(rule + "1 filled ticket in the setup journal", out)
+        # the Double-Tap after a stopped first tap: no exemption
+        tap = json.loads(json.dumps(order))
+        tap.setdefault("plan", {}).update(model="powell10", double_tap=True)
+        code, out = with_state([rec("placed", "NET", f="y"), rec("filled", "NET")], orders=[tap])
+        self.assertEqual(code, 1, out)
+        self.assertIn(rule + "NET filled", out)
+        # two entries in one batch: the second waits
+        other = json.loads(json.dumps(order))
+        other["symbol"] = "SNOW"
+        code, out = with_state([], orders=[order, other])
+        self.assertIn(rule + "1 entry passed earlier in this batch", out)
+        # the other limits still run on their own
+        self.assertNotIn("daily limit:", with_state([])[1])
+
+    def test_one_trade_a_day_is_new_york_s_day(self):
+        # the day is New York's date, across the daylight-saving change (2026-03-08) and midnight
+        C = load("nasdaq-risk", "check")
+        state = {"orders": [{"date": "2026-03-08", "status": "filled", "symbol": "NET", "side": "buy"}]}
+        for utc, day, n in ((datetime.datetime(2026, 3, 9, 3, 30), "2026-03-08", 1),   # 23:30 EDT, the 8th
+                            (datetime.datetime(2026, 3, 9, 4, 30), "2026-03-09", 0),   # 00:30 EDT, the 9th
+                            (datetime.datetime(2026, 3, 8, 4, 30), "2026-03-07", 0)):  # 23:30 EST, the 7th
+            self.assertEqual(C.to_local(utc).date().isoformat(), day)
+            self.assertEqual(len(C.trades_today(state, day)), n)
+        self.assertEqual(C.ONE_TRADE_A_DAY, 1)
+        state = {"orders": [{"date": "2026-03-09", "status": "placed", "symbol": "NET", "side": "buy",
+                             "kind": "exit"}]}
+        self.assertEqual(C.trades_today(state, "2026-03-09"), [])          # an exit is never a trade to cap
 
     def test_the_guides_caps_from_the_journal(self):
         def journal(w, model, statuses):
@@ -522,7 +618,8 @@ class Day(unittest.TestCase):
         self.assertIn("TICKET  Powell 10 AM: 10 AM open: BUY LIMIT 26 NET at $374.03", out)
         self.assertIn("17:10 Cairo  ALERT  Place the BUY LIMIT 26 NET at $374.03 now", out)
         self.assertIn("17:15 Cairo  ALERT  NET traded at your limit $374.03", out)
-        self.assertIn("17:17 Cairo  ALERT  NET hit the stop $372.36", out)
+        self.assertIn("17:17 Cairo  ALERT  NET hit the stop: you are out at about $372.36 (the bracket's stop sells "
+                      "it). The whole trade: -1.12R after costs, a loss. Log it calmly", out)
         # each model manages its own way: ICT's ladder only on ICT's ticket, Powell's own rules on his
         self.assertIn("Halfway ($379.60) move the stop up to $370.83; at 75% ($382.73) to breakeven.", out)
         self.assertIn("1:7.1. No partials: one full target (Powell: 1:4 to 1:6, 1:5 for consistency). Stop to "

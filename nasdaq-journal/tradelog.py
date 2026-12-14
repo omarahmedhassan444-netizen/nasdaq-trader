@@ -227,7 +227,8 @@ def compute(entry, stop, exits, shares, fees=None, cfg=None):
     risk = (entry - stop) * n
     return {"entry": entry, "stop": stop, "exits": xs, "shares": n, "exit_price": avg, "fees": fees, "pnl_usd": pnl,
             "pnl_r": (pnl / risk).quantize(CENT, rounding=ROUND_HALF_UP),
-            "gross_r": (gross / risk).quantize(CENT, rounding=ROUND_HALF_UP), "risk_usd": cents(risk)}
+            "gross_r": (gross / risk).quantize(CENT, rounding=ROUND_HALF_UP), "risk_usd": cents(risk),
+            "risk_exact": risk, "r_exact": pnl / risk}   # the counters' R: the net dollars over the risk (ASTRA-10)
 
 
 def exits_text(xs):
@@ -334,7 +335,10 @@ def build(a, cfg):
            "mae_r": float(mae) if mae is not None else None,
            "wait_min": minutes(setup_t, fill), "held_min": minutes(fill, out_t),
            "reason": "your fills%s: %s" % ((" (%s)" % reason) if reason else "", exits_text(t["exits"])),
-           "fill_hm": fill or None, "exit_hm": out_t or None, "exit": float(t["exit_price"])}
+           "fill_hm": fill or None, "exit_hm": out_t or None, "exit": float(t["exit_price"]),
+           # the money at full precision (your rule, 2026-12-14; ASTRA-10): pnl_r above is rounded for the screen
+           "r_full": float(t["r_exact"]), "outcome": outcome_of(t["pnl_usd"]),
+           "pnl_usd": str(t["pnl_usd"]), "risk_usd": str(t["risk_exact"])}
     warns += checks(row, plan, cfg, a.models_journal)
     return row, res, plan, warns
 
@@ -511,6 +515,23 @@ def in_week(rows, day):
     return out
 
 
+def outcome_of(pnl):
+    """A trade's outcome from its net dollars after fees: "loss" under zero, "gain" over, "even" at zero."""
+    return "loss" if pnl < 0 else ("gain" if pnl > 0 else "even")
+
+
+def row_r(r):
+    """A trade-log row's R at full precision: its net dollars over its risk when both are there and the risk is
+    above zero (ASTRA-10), else its pnl_r as it was rounded when it was logged."""
+    try:
+        pnl, risk = Decimal(str(r.get("pnl_usd"))), Decimal(str(r.get("risk_usd")))
+        if pnl.is_finite() and risk.is_finite() and risk > 0:
+            return pnl / risk
+    except (ArithmeticError, ValueError, TypeError):
+        pass
+    return D(r["pnl_r"], "pnl_r")
+
+
 def losing_weeks(rows, day):
     """Weeks in a row, back from `day`'s week, whose trades add up to less than 0R (weeks with no trade are
     skipped, not counted)."""
@@ -518,7 +539,7 @@ def losing_weeks(rows, day):
     for r in rows:
         try:
             mon = week_of(parse_date(r["date"]))[0]
-            by.setdefault(mon, []).append(D(r["pnl_r"]))
+            by.setdefault(mon, []).append(row_r(r))
         except (LogError, KeyError):
             continue
     n = 0
@@ -540,21 +561,21 @@ def summarize(rows, day):
     if not week:
         return out
     pnls = [D(r["pnl_usd"], "pnl_usd") for r in week]
-    rs = [D(r["pnl_r"], "pnl_r") for r in week]
+    rs = [row_r(r) for r in week]
     wins = sum(1 for r in rs if r > BE_R)
     out["wins"] = wins
     out["win_rate_pct"] = float((Decimal(wins) * 100 / len(week)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
     out["average_r"] = float((sum(rs) / len(rs)).quantize(CENT, rounding=ROUND_HALF_UP))
-    out["total_r"] = float(sum(rs))
+    out["total_r"] = float(sum(rs).quantize(CENT, rounding=ROUND_HALF_UP))   # display; the sums run exact
     out["total_usd"] = str(cents(sum(pnls)))
     losers = [(p, r) for p, r in zip(pnls, week) if p < 0]
     if losers:
         p, r = min(losers, key=lambda x: x[0])
         out["largest_loss"] = {"pnl_usd": str(p), "pnl_r": r["pnl_r"], "ticker": r["ticker"], "date": r["date"]}
     for m in sorted(set(r.get("model") or "" for r in week)):
-        mr = [D(r["pnl_r"]) for r in week if (r.get("model") or "") == m]
+        mr = [row_r(r) for r in week if (r.get("model") or "") == m]
         out["models"][m or "none"] = {"n": len(mr), "average_r": float((sum(mr) / len(mr)).quantize(CENT)),
-                                      "total_r": float(sum(mr))}
+                                      "total_r": float(sum(mr).quantize(CENT, rounding=ROUND_HALF_UP))}
     told = [r for r in week if r.get("followed")]
     if told:
         out["followed"] = {"yes": sum(1 for r in told if r["followed"] == "yes"), "of": len(told)}
