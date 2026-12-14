@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 import unittest
+from unittest import mock
 
 from _load import FIX, load
 
@@ -36,6 +37,53 @@ class Clock(unittest.TestCase):
     def test_session_slots(self):
         self.assertEqual(E.session_slot(DT(2026, 12, 7, 9, 30)), 0)
         self.assertEqual(E.session_slot(DT(2026, 12, 7, 9, 36)), 1)
+
+
+class DstCache(unittest.TestCase):
+    """dst_bounds_utc is cached per year (a pure function of the year): every conversion gives the same answer
+    with and without the cache, around every New York and Cairo change, the year's turn and leap days."""
+    YEARS = [1999, 2000, 2006, 2007, 2008, 2015, 2022, 2023, 2024, 2025, 2026, 2027, 2028, 2099, 2100]
+
+    def points(self, U):
+        raw = U.dst_bounds_utc.__wrapped__
+        out = []
+        for y in self.YEARS:
+            marks = list(raw(y))                                                 # New York's two changes
+            if y >= 2023:                                                        # Cairo's two changes
+                marks.append(datetime.datetime.combine(U._nth_weekday(y, 4, 4, -1), datetime.time(0, 0))
+                             - datetime.timedelta(hours=2))
+                marks.append(datetime.datetime.combine(U._nth_weekday(y, 10, 3, -1), datetime.time(21, 0)))
+            marks += [datetime.datetime(y, 1, 1), datetime.datetime(y, 12, 31, 23, 59, 59)]   # the year's turn
+            if y % 4 == 0 and (y % 100 or y % 400 == 0):
+                marks.append(datetime.datetime(y, 2, 29, 12))                    # a leap day
+            for m in marks:
+                for d in (-3600, -60, -1, 0, 1, 60, 3600):                       # before, at and after
+                    out.append(m + datetime.timedelta(seconds=d))
+        return out
+
+    def convert(self, U, pts):
+        return [(U.et_offset(p), U.to_et(p), U.et_to_utc(p), U.to_cairo(p), U.cairo_to_utc(p), U.et_to_cairo(p),
+                 U.cairo_gap(p)) for p in pts]
+
+    def test_cached_and_uncached_agree(self):
+        U = load("nasdaq-data", "us_data")
+        raw = U.dst_bounds_utc.__wrapped__
+        for y in range(1990, 2101):
+            self.assertEqual(U.dst_bounds_utc(y), raw(y), y)
+            self.assertEqual(U.dst_bounds_utc(y), raw(y), y)                    # the cached answer, again
+        pts = self.points(U)
+        cached = self.convert(U, pts)
+        with mock.patch.object(U, "dst_bounds_utc", raw):
+            plain = self.convert(U, pts)
+        self.assertEqual(cached, plain)
+        self.assertEqual({g for *_, g in cached}, {6, 7})                       # both the 6- and 7-hour gaps
+        self.assertGreater(len(pts), 500)
+        # the changes themselves, as before: New York at 2:00 local, Cairo at local midnight
+        self.assertEqual(U.dst_bounds_utc(2026), (datetime.datetime(2026, 3, 8, 7), datetime.datetime(2026, 11, 1, 6)))
+        self.assertEqual(U.et_offset(datetime.datetime(2026, 3, 8, 6, 59, 59)), -5)
+        self.assertEqual(U.et_offset(datetime.datetime(2026, 3, 8, 7)), -4)
+        self.assertEqual(U.cairo_gap(datetime.datetime(2026, 3, 20)), 6)
+        self.assertEqual(U.cairo_gap(datetime.datetime(2026, 2, 20)), 7)
 
 
 class Cairo(unittest.TestCase):

@@ -40,6 +40,7 @@ The screener, headlines and SEC filings use the standard library only.
 
 import argparse
 import datetime
+import functools
 import gzip
 import json
 import os
@@ -104,6 +105,7 @@ def _nth_weekday(year, month, weekday, n):
     return d - datetime.timedelta(days=(d.weekday() - weekday) % 7)
 
 
+@functools.lru_cache(maxsize=None)      # a pure function of the year: computed once a year, not per bar
 def dst_bounds_utc(year):
     """(start, end) of US daylight time in naive UTC. Since 2007: 2:00 local on the second
     Sunday of March to 2:00 local on the first Sunday of November. Before: first Sunday of April
