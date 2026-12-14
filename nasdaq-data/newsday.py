@@ -544,6 +544,13 @@ def pine_times(v):
     return ",".join(("%s/%d" % (t, waits[t])) if t in waits else t for t in release_times(v))
 
 
+def pine_early_close(day):
+    """nasdaq-playbook/guide.pine's Early close box for a day: "13:00" on an early-close day (the tool's calendar,
+    us_data.session), "" on any other day."""
+    sess = U.session(day)
+    return sess[1].strftime("%H:%M") if sess and sess[1] < U.REG_CLOSE else ""
+
+
 def add_release(v, hhmm, wait, why, close="16:00"):
     """A release heard during the session that no calendar listed (the Fed's statement or the Chair speaking, found in
     the Fed's RSS): no new entry from 5 minutes before its minute to wait minutes after it, as for a listed release

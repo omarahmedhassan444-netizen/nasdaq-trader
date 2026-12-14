@@ -104,7 +104,7 @@ pre-market open, 08:30, 09:30, 10:00) with their state (manipulated, no lower wi
 PDH/PDL/PDC, the 3-day range, PWH/PWL, the pre-market high/low, the lunch low, relative equal highs
 and lows, sweeps, FVGs with their 50% line (iFVG once a candle closes through), the new-day and
 new-week gaps, the news blackouts and the dollar index. Every run prints the chart link of each stock
-(1-minute candles) and the line to paste into the indicator's News times box; every ticket prints its
+(1-minute candles) and the line to paste into the indicator's News times box (on a 13:00 early-close day also its Early close box line); every ticket prints its
 Ticket box line (entry/stop/target/TP1/TP2). The tool decides; the indicator only shows you why.
 README, "The rules on the candles", says how to add it.
 

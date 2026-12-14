@@ -24,7 +24,7 @@
 // Save as "nasdaq-trader guide", then "Add to chart"; later it is under Indicators > My scripts. Use it on
 // 1-minute candles (the guide's execution time frame; 5 minutes for TJR's structure) with extended hours on
 // (the 04:00 open and the pre-market range are part of the rules). Paste the lines day.py prints into the News
-// times and Ticket boxes (the indicator's gear icon > Inputs). Paper trading tool. Not financial advice.
+// times, Early close (13:00 days only) and Ticket boxes (the indicator's gear icon > Inputs). Paper trading tool. Not financial advice.
 // It calculates on the last 5,000 candles only (calc_bars_count: about 5 days of 1-minute candles with extended hours,
 // enough for yesterday's and the 3-day range; last week's comes from a weekly request), so it loads in seconds.
 // If its name in the chart legend shows loading dots for long, reload the page (a chart left open while the
@@ -46,6 +46,9 @@ showWin = input.bool(true, "Shade the windows", group = G_WIN)
 G_NEWS = "Today's news (day.py and news.py print the line)"
 newsIn = input.string("", "News times", group = G_NEWS, tooltip = "Today's Red and Orange US releases in New York time, comma separated, e.g. 08:30,10:00/30,14:00/30. /30 = the minutes the tool waits after a release inside the session (news_wait_min; FOMC 30). No new entries from 5 minutes before such a release to the end of the wait (TJR D19). A release before 09:30 is only marked (ICT Ep10: the 8:30 smokescreen).")
 newsWait = input.int(30, "Wait when a time has no /minutes", minval = 0, maxval = 120, group = G_NEWS)
+
+G_CLS = "Early close (day.py prints the line on a 13:00 day)"
+closeIn = input.string("", "Early close (New York)", group = G_CLS, tooltip = "Leave it empty on a normal day. On a US early-close day (the day after Thanksgiving, 24 December) paste 13:00 from the line day.py prints: the last entry (12:30) and the flat time (12:50) move up with the close, and there is no PM kill zone (the tool's day_settings).")
 
 G_LVL = "Levels"
 showOpens = input.bool(true, "The 04:00, 08:30, 09:30 and 10:00 opens", group = G_LVL)
@@ -87,6 +90,15 @@ winStart(string w) =>
 winEnd(string w) =>
     int(str.tonumber(str.substring(w, 5, 7))) * 60 + int(str.tonumber(str.substring(w, 7, 9)))
 
+// A New York minute as a session input's four digits: 750 -> "1230".
+hm4(int m) =>
+    str.tostring(math.floor(m / 60), "00") + str.tostring(m % 60, "00")
+
+// The close in New York minutes (960 = 16:00 when the box is empty) and how many minutes the day is short. A
+// close outside 09:30-16:00 (a typo) moves nothing.
+closeMin = nz(str.length(closeIn) == 5 ? int(str.tonumber(str.substring(closeIn, 0, 2))) * 60 + int(str.tonumber(str.substring(closeIn, 3, 5))) : 960, 960)
+shift = closeMin > 570 and closeMin < 960 ? 960 - closeMin : 0
+
 // The tool's tick: a cent, or a hundredth of a cent under $1.
 tickOf(float p) =>
     p < 1 ? 0.0001 : 0.01
@@ -116,9 +128,11 @@ inAm = not na(time(timeframe.period, amWin, NY))
 inPow = not na(time(timeframe.period, powWin, NY))
 inMac = not na(time(timeframe.period, macWin, NY))
 inLun = not na(time(timeframe.period, lunWin, NY))
-inPm = not na(time(timeframe.period, pmWin, NY))
-inLate = not na(time(timeframe.period, lateWin, NY))
-inFlat = not na(time(timeframe.period, flatWin, NY))
+lateSh = hm4(winStart(lateWin) - shift) + "-" + hm4(winEnd(lateWin) - shift)
+flatSh = hm4(winStart(flatWin) - shift) + "-" + hm4(winEnd(flatWin) - shift)
+inPm = shift == 0 and not na(time(timeframe.period, pmWin, NY))
+inLate = not na(time(timeframe.period, lateSh, NY))
+inFlat = not na(time(timeframe.period, flatSh, NY))
 
 // ---------------------------------------------------------------- drawings
 
@@ -621,9 +635,9 @@ bgcolor(intra and showWin and inAm ? color.new(color.green, 93) : na, title = "A
 bgcolor(intra and showWin and inPow ? color.new(color.teal, 92) : na, title = "Powell's 10 AM hour")
 bgcolor(intra and showWin and inMac ? color.new(color.yellow, 82) : na, title = "Werlein's macro")
 bgcolor(intra and showWin and inLun ? color.new(color.gray, 85) : na, title = "Lunch: no new entries")
-bgcolor(intra and showWin and inPm ? color.new(color.green, 95) : na, title = "PM kill zone")
-bgcolor(intra and showWin and inLate ? color.new(color.orange, 88) : na, title = "No new entries")
-bgcolor(intra and showWin and inFlat ? color.new(color.red, 85) : na, title = "Flat by")
+bgcolor(intra and showWin and isReg and inPm ? color.new(color.green, 95) : na, title = "PM kill zone")
+bgcolor(intra and showWin and isReg and inLate ? color.new(color.orange, 88) : na, title = "No new entries")
+bgcolor(intra and showWin and isReg and inFlat ? color.new(color.red, 85) : na, title = "Flat by")
 bgcolor(intra and newsNow ? color.new(color.red, 72) : na, title = "News blackout")
 
 // ---------------------------------------------------------------- the status table
@@ -636,15 +650,15 @@ windowText() =>
         s := "before the open: the AM kill zone starts " + cairoNy(nyTime(winStart(amWin)))
     else if inAm
         s := "AM kill zone (ICT, TJR, Werlein)" + (inPow ? " + Powell's 10 AM hour" : "") + (inMac ? " + Werlein's macro" : "")
-    else if inLun
-        s := "lunch: no new entries (ICT Ep16)"
-    else if inPm
-        s := "PM kill zone (ICT)"
-    else if inLate
-        s := "no new entries now; flat by " + cairoNy(nyTime(winStart(flatWin)))
     else if inFlat
         s := "flat: sell what is left"
-    else if nyMin >= winEnd(flatWin)
+    else if inLate
+        s := "no new entries now; flat by " + cairoNy(nyTime(winStart(flatWin) - shift))
+    else if inLun
+        s := "lunch: no new entries (ICT Ep16), unless a fast market retraces straight into a discount FVG (ICT 2022, Ep38)"
+    else if inPm
+        s := "PM kill zone (ICT)"
+    else if nyMin >= winEnd(flatWin) - shift
         s := "the session is over: journal the day"
     else if nyMin >= winEnd(amWin) and nyMin < winStart(lunWin)
         s := "between the windows: no new entries (ICT trades on to 13:30 only in a fast market)"

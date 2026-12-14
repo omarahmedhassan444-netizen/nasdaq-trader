@@ -959,6 +959,8 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             say("  (1-minute candles on TradingView. Add nasdaq-playbook/guide.pine once and the guide's windows, "
                 "opens, levels and gaps are drawn on them. Its News times box for today: %s)" % (
                     news_t or "leave it empty, no Red or Orange release today"))
+            if N.pine_early_close(day):
+                say("  (Early close box: %s)" % N.pine_early_close(day))
 
         # 5. every bar until flat_by: the models, the tickets, their events
         step = 1 if (live or os.path.isdir(os.path.join(a.offline, "1m"))) else 5

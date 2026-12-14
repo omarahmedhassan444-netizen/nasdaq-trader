@@ -390,9 +390,10 @@ on the chart why a ticket came (or why none did):
 
 Add it once: on tradingview.com open any chart, open the Pine Editor at the
 bottom, paste the whole file, Save, then "Add to chart". Use 1-minute candles
-with extended hours on (Chart settings, Symbol). Two boxes in its settings
+with extended hours on (Chart settings, Symbol). Three boxes in its settings
 take what the tools print for you to paste: **News times** (`day.py` and
-`/nasdaq-news` print the line, e.g. `14:00/30,14:30/30` on an FOMC day) and
+`/nasdaq-news` print the line, e.g. `14:00/30,14:30/30` on an FOMC day),
+**Early close** (`day.py` prints `13:00` on an early-close day only) and
 **Ticket** (every ticket ends with its line, e.g.
 `373.36/369.99/385.85/377.57`).
 

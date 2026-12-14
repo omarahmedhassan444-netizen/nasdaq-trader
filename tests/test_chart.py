@@ -1,6 +1,7 @@
 """The candles: nasdaq-playbook/guide.pine draws the guide's rules on TradingView candles with the tools' own
 settings, and every ticket, plan and alert links to the stock's chart (a tap on the phone opens it)."""
 
+import datetime
 import os
 import re
 import unittest
@@ -116,6 +117,11 @@ class PasteLines(unittest.TestCase):
         self.assertEqual(N.pine_times({"blackouts": [], "events": []}), "")
         self.assertRegex(N.pine_times(v), r"^\d\d:\d\d(/\d+)?(,\d\d:\d\d(/\d+)?)*$")
 
+    def test_the_early_close_box(self):
+        self.assertEqual(N.pine_early_close(datetime.date(2026, 11, 27)), "13:00")     # the day after Thanksgiving
+        self.assertEqual(N.pine_early_close(datetime.date(2026, 12, 11)), "")          # a normal day
+        self.assertEqual(N.pine_early_close(datetime.date(2026, 12, 12)), "")          # a Saturday
+
     def test_news_prints_the_line_for_the_chart(self):
         code, out = run("nasdaq-news", "news", ["--tickers", "MGNI", "--offline", os.path.join(FIX, "news"),
                                                 "--now", "2026-12-09 09:00", "--dry-run", "--no-moves"], workdir())
@@ -163,6 +169,49 @@ class GuidePine(unittest.TestCase):
         self.assertIn("dxy5 > 0.5", self.src)                                   # bias.market: rising over +0.5%
         self.assertIn("close[1] / close[6] - 1", self.src)                      # the 5-day change of the dollar
         self.assertIn("nyMin <= 840", self.src)                                 # the 10:00 open until 14:00
+
+    def test_an_early_close_day_moves_the_windows(self):
+        """On a 13:00 close the tool moves the last entry and the flat time up and drops the PM window; the
+        indicator takes the close in its Early close box and does the same."""
+        src = self.src
+        self.assertIn('closeIn = input.string("", "Early close (New York)"', src)
+        self.assertIn("shift = closeMin > 570 and closeMin < 960 ? 960 - closeMin : 0", src)   # 960 = 16:00; empty or a typo moves nothing
+        self.assertIn("inPm = shift == 0 and ", src)                              # no PM window on a short day
+        self.assertIn("time(timeframe.period, lateSh, NY)", src)
+        self.assertIn("time(timeframe.period, flatSh, NY)", src)
+        self.assertIn("winStart(lateWin) - shift", src)
+        self.assertIn("winStart(flatWin) - shift", src)
+        self.assertIn("nyMin >= winEnd(flatWin) - shift", src)                    # the session is over from the close
+        text = src[src.index("windowText() =>"):src.index("newsText() =>")]
+        self.assertLess(text.index("else if inFlat"), text.index("else if inLun"))   # 12:30-13:00 reads as flat
+        self.assertLess(text.index("else if inLate"), text.index("else if inLun"))
+        for name in ("PM kill zone", "No new entries", "Flat by"):
+            line = [l for l in src.splitlines() if l.startswith("bgcolor(") and 'title = "%s"' % name in l][0]
+            self.assertIn("showWin and isReg and", line, name)                    # shaded in the regular session only
+
+    def test_a_180_minute_shift_gives_the_tools_early_close_numbers(self):
+        w = self.win
+
+        def moved(win, shift):
+            a, b = win.split("-")
+            f = lambda t, d: "%02d:%02d" % divmod(int(t[:2]) * 60 + int(t[3:]) - d, 60)
+            return f(a, shift), f(b, shift)
+        day = datetime.date(2026, 11, 27)
+        ds = M.day_settings(M.settings(), day)
+        close = E.session(day)[1]
+        shift = (E.REG_CLOSE.hour * 60 + E.REG_CLOSE.minute) - (close.hour * 60 + close.minute)
+        self.assertEqual(shift, 180)
+        self.assertEqual(moved(w["No new entries"], shift)[0], ds["no_entries_after"])     # 12:30
+        self.assertEqual(moved(w["Flat: sell what is left"], shift)[0], ds["flat_by"])     # 12:50
+        self.assertEqual(moved(w["Flat: sell what is left"], shift)[1], close.strftime("%H:%M"))
+        self.assertEqual(ds["pm_window"], "00:00-00:00")                                    # no PM window
+        self.assertEqual((ds["no_entries_after"], ds["flat_by"]), ("12:30", "12:50"))
+
+    def test_the_lunch_text_keeps_the_fast_market_exception(self):
+        line = [l for l in self.src.splitlines() if 's := "lunch: no new entries (ICT Ep16)' in l][0]
+        self.assertIn("fast market", line)
+        self.assertIn("discount FVG", line)
+        self.assertIn("Ep38", line)
 
     def test_every_line_closes_its_brackets(self):
         """A cheap guard against a broken edit: Pine statements here are one line each."""
