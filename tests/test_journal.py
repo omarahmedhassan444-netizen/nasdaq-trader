@@ -420,5 +420,21 @@ class TotalDrawdown(unittest.TestCase):
         self.assertEqual(DY.drawdown_left(None, [live]), (None, ""))
 
 
+class RealMoneyModels(unittest.TestCase):
+    """day.py on real money with any model list."""
+
+    def test_day_py_runs_real_money_without_powell(self):
+        # with "paper": false and a model list that leaves out Powell's 10 AM model, the check of its mechanical
+        # 10 AM limit before the open used to stop day.py with KeyError: 'powell10'
+        w = workdir()
+        drawdown_cfg(w)
+        write_json(os.path.join(w, "j.json"), {"setups": []})
+        code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--models", "ict2022",
+                                               "--no-journal", "--models-journal", os.path.join(w, "j.json")], w)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("KeyError", out)
+        self.assertIn("REAL MONEY", out.splitlines()[0])
+
+
 if __name__ == "__main__":
     unittest.main()

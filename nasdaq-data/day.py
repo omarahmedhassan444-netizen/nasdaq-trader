@@ -839,7 +839,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             say("BACK TO PAPER: %s." % btp)
         if rest:
             say("DON'T PUSH YOUR EDGE: %s." % rest)
-        if real_of(JR.MECHANICAL[0]) and JR.MECHANICAL[0] in models and not mech_ok:
+        if JR.MECHANICAL[0] in models and real_of(JR.MECHANICAL[0]) and not mech_ok:
             say("%s." % mech_why)
         say("This week: %d filled ticket%s before today%s." % (
             week_before, "" if week_before == 1 else "s", (" of %d (max_trades_per_week; Powell trades about 3 a "
