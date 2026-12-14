@@ -313,10 +313,11 @@ def context(d, cfg=None, upto_now=True, verdict=None):
         # the paper short: the same models on the stock's mirror (models.context_short; a cash account cannot short)
         pv = M.pivot(o930)
         md = M.mirror_bars(M.trim_for(daily, pv), pv)
-        hist = d.get("hist") or d["bars"]
+        hist = M.until_day(d.get("hist") or d["bars"], day)      # as bias.premarket and bias.htf read them
+        ext_s = M.until_open(ext, day)
         cs = M.context_short(sym, day, bars, daily, step, pv, ext=ext, index=index, index_sym=index_of(sym), news=vm,
                              mkt=mkt, bias_=B.bias(md, pv - o930, whipsaw=N.fomc_days()),
-                             day_map=with_ath(B.day_map(md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext
+                             day_map=with_ath(B.day_map(md, day, M.mirror_bars(M.trim_for(ext_s, pv), pv) if ext_s
                                                         else None, pv - o930, M.mirror_bars(M.trim_for(hist, pv), pv)),
                                               pv - d["atl"] if d.get("atl") else None))
     return {"c": c, "cs": cs, "st": st, "verdict": v, "study": not v["trade"], "bars": bars, "daily": daily}

@@ -445,6 +445,25 @@ class Shorts(unittest.TestCase):
         t = [s for s in doc["setups"] if s.get("ticketed")]
         self.assertEqual([(s["symbol"], s["side"]) for s in t], [("GDDY", "short")])
 
+    def test_the_short_map_reads_the_bars_that_existed_at_the_open(self):
+        # a replay's extended-hours series runs past the day: a later spike must not empty the short's pre-market map
+        def bar(day, hm, o, h, lo, c):
+            t = datetime.datetime.combine(day, datetime.time(*hm))
+            return {"t": E.ts_of(E.et_to_utc(t)), "o": o, "h": h, "l": lo, "c": c, "v": 1000}
+
+        daily, d = [], D - datetime.timedelta(days=40)
+        while d < D:
+            if d.weekday() < 5:
+                daily.append(bar(d, (9, 30), 100.0, 102.0, 98.0, 100.5))
+            d += datetime.timedelta(days=1)
+        pre = [bar(D, (4 + k // 12, (k % 12) * 5), 100.0, 101.0 if k == 10 else 100.4, 99.0 if k == 20 else 99.6, 100.0)
+               for k in range(60)]                                        # 04:00-08:55: high 101, low 99
+        later = [bar(datetime.date(2026, 12, 14), (16, 30), 150.0, 195.0, 150.0, 190.0)]
+        c = {"symbol": "TEST", "range": {"open": 100.0}, "rvol": 2.0}
+        for ext in (pre, pre + later):                  # the short's map is the mirror's: PMH = pivot - the real PML
+            lv = P.in_play_info_short(c, daily, D, ext)["map"]["levels"]
+            self.assertEqual((lv.get("PMH"), lv.get("PML")), (101.0, 99.0))
+
     def test_shorts_off(self):
         D_ = load("nasdaq-data", "day")
         self.assertEqual(D_.short_setups("GDDY", {"short": {"pivot": 1}}, D, [], 1, {}, None, None,

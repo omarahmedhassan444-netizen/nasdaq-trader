@@ -284,6 +284,7 @@ def in_play_info_short(c, daily, day, ext=None, gap=None, whipsaw=None, hist=Non
     dd = before(daily, day)
     md = M.mirror_bars(M.trim_for(dd, pv), pv)
     mc = dict(c, range=dict(c.get("range") or {}, open=pv - o930))
+    ext, hist = M.until_open(ext, day), M.until_day(hist, day)       # the bars bias.premarket and bias.htf read
     out = in_play_info(mc, md, day, M.mirror_bars(M.trim_for(ext, pv), pv) if ext else None, gap, whipsaw,
                        M.mirror_bars(M.trim_for(hist, pv), pv) if hist else None, pv - atl if atl else None)
     lo = min([b["l"] for b in md] or [0])

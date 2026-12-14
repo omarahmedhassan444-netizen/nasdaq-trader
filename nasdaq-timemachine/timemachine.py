@@ -197,8 +197,9 @@ def replay(sym, h, cfg, models, days, now):
             pv = M.pivot(o930)
             md = M.mirror_bars(M.trim_for(dd, pv), pv)
             bs = B.bias(md, pv - o930, whipsaw=fomc)
-            hist = h.get("five") or h["fine"]
-            ms = S.with_ath(B.day_map(md, d, M.mirror_bars(M.trim_for(h["ext"], pv), pv) if h["ext"] else None,
+            hist = M.until_day(h.get("five") or h["fine"], d)         # as bias.premarket and bias.htf read them
+            ext_s = M.until_open(h["ext"], d)
+            ms = S.with_ath(B.day_map(md, d, M.mirror_bars(M.trim_for(ext_s, pv), pv) if ext_s else None,
                                       pv - o930, M.mirror_bars(M.trim_for(hist, pv), pv)), pv - atl if atl else None)
             gs = B.preopen_grade(bs, ms)
             cs = M.context_short(sym, d, bars, dd, step, pv, index=idx, index_sym=S.index_of(sym), news=vm, mkt=mkt,

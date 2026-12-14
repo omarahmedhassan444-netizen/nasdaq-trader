@@ -490,6 +490,9 @@ def pick_targets(c, model, i, entry, stop, st, leg=None, extra=None, final=None,
                 key=lambda x: x[0])
     ext = lv if model == "tjr" else targets_above(c, i, entry, model, erl=True, surgical=mid_range(c))
     tp1_min = entry + float(st["tp1_min_r"].get(model, 1.0)) * risk
+    tk = I.tick(entry)                               # the ticket's prices, as make() puts them on the grid
+    e_x, s_x = round(round(entry / tk) * tk, 4), round(round(stop / tk) * tk, 4)
+    tp1_min_x = e_x + float(st["tp1_min_r"].get(model, 1.0)) * (e_x - s_x)
     fin_min = entry + float(st["min_rr"].get(model, 2.0)) * risk
     fin = final if final and final[0] >= fin_min else None
     if fin is None and final is None:
@@ -504,6 +507,7 @@ def pick_targets(c, model, i, entry, stop, st, leg=None, extra=None, final=None,
         return {"tp1": None, "tp1_label": None, "tp2": None, "tp2_label": None, "target": fin[0],
                 "target_label": fin[1]}
     tp1 = next(((p, n) for p, n in lv if tp1_min <= p < fin[0] - I.tick(p) and
+                math.floor(p / tk + 1e-6) * tk >= tp1_min_x - 1e-9 and      # and on the ticket, after make() floors it
                 (tp1_floor is None or p > tp1_floor)), None)
     tp2 = None
     if tp1 and tp2_force and tp1[0] < tp2_force[0] < fin[0]:
@@ -1162,8 +1166,9 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     before = [pre_why] + more_why + [
               ("%d confluences, under %d (Powell)" % (len(conf), int(st["min_confluences"])))
               if len(conf) < int(st["min_confluences"]) else None,
-              ("reward-to-risk 1:%.1f under 1:%g" % (s["rr"], float(st["min_rr"].get(model, 2))))
-              if s["rr"] < float(st["min_rr"].get(model, 2)) else None,
+              ("reward-to-risk 1:%.2f under 1:%g" % (math.floor((s["target"] - entry) / risk * 100) / 100.0,
+                                                      float(st["min_rr"].get(model, 2))))
+              if (s["target"] - entry) / risk < float(st["min_rr"].get(model, 2)) - 1e-9 else None,
               ("a stop too tight for a stock's costs: fees and the slippage of a stop exit would cost %.2fR, over "
                "%gR (ICT Ep24: every trade starts underwater)" % (worst, float(st["max_cost_r"])))
               if st.get("max_cost_r") and worst > float(st["max_cost_r"]) else None,
@@ -2563,6 +2568,17 @@ def trim_for(bars, P):
     return (bars or [])[k:]
 
 
+def until_open(ext, day):
+    """The extended-hours bars that existed at `day`'s 09:30 New York open (what bias.premarket reads): a replay's
+    series runs past the day, and a later bar must not decide what trim_for keeps."""
+    return [b for b in ext or [] if I.et(b).date() < day or (I.et(b).date() == day and I.et(b).time() < U.REG_OPEN)]
+
+
+def until_day(bars, day):
+    """The bars from the sessions before `day` (what bias.htf reads), for the same reason."""
+    return [b for b in bars or [] if I.et(b).date() < day]
+
+
 def _case(src, word):
     if src.isupper() and len(src) > 1:
         return word.upper()
@@ -2691,6 +2707,7 @@ def context_short(sym, day, bars, daily, step, P, ext=None, index=None, index_sy
     md = mirror_bars(trim_for(daily, P), P)
     mi = dict((k, mirror_bars(v, 2 * v[0]["o"]) if v else v) for k, v in (index or {}).items())
     if day_map is None:
+        ext, hist = until_open(ext, day), until_day(hist, day)
         day_map = B.day_map([b for b in md if I.et(b).date() < day], day,
                             mirror_bars(trim_for(ext, P), P) if ext else None, mb[0]["o"] if mb else None,
                             mirror_bars(trim_for(hist, P), P) if hist else None)

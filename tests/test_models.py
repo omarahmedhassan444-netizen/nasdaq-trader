@@ -343,6 +343,46 @@ class LimitPrices(unittest.TestCase):
         self.assertEqual(M.on_grid(370.83, 373.36, down=True), 370.83)
         self.assertEqual((M.on_grid(0.12346, 0.5), M.on_grid(0.12346, 0.5, down=True)), (0.1235, 0.1234))
 
+    def mk(self, c, model, entry, stop, target):
+        """make() on the chart (c has no "mirror") or on its mirror (then unmirrored): the ticket the user sees."""
+        s = M.make(c, model, "t", 10, entry, stop, {"target": target}, ["sweep"], [("x", "one")], M.settings())
+        return M.unmirror(s, c) if c.get("mirror") else s
+
+    def test_the_rr_gate_reads_the_ticket_prices(self):
+        # 100.00 / 97.49 / 105.01 pays 1.996R: the 2-decimal display (2.0) must not pass a 1:2 minimum
+        for c in (self.ctx(), dict(self.ctx(), mirror=200.0)):
+            s = self.mk(c, "ict2022", 100.0, 97.494, 105.012)
+            if c.get("mirror"):
+                self.assertEqual((s["entry"], s["stop"], s["target"]), (100.0, 102.51, 94.99))
+            else:
+                self.assertEqual((s["entry"], s["stop"], s["target"]), (100.0, 97.49, 105.01))
+            self.assertIn("rr", s["fails"])
+            self.assertIn("reward-to-risk 1:1.99 under 1:2", s["why_not"])
+        s = self.mk(self.ctx(), "ict2022", 100.0, 97.5, 105.0)               # exactly 1:2 passes
+        self.assertNotIn("rr", s["fails"])
+        s = self.mk(self.ctx(), "tjr", 100.0, 97.994, 103.012)               # 1.4975R under TJR's 1:1.5
+        self.assertIn("rr", s["fails"])
+
+    def test_tp1_pays_its_minimum_on_the_ticket_prices(self):
+        # TJR 5.395 / 5.3525: the ticket is 5.40 / 5.35, so a TP1 floored to 5.43 pays 0.6R, not the 1R minimum
+        st = M.settings()
+        for side in ("long", "short"):
+            bars = bars_from([(5.38, 5.385, 5.375, 5.38)] * 60)
+            c = {"step": 1, "bars": bars, "swings": M.I.swings(bars), "symbol": "TEST", "day": D, "market": {},
+                 "news": {}, "map": {"levels": {"PDH": 5.4375, "PWH": 5.48},
+                                     "draws": {"above": [(5.60, "a daily draw")], "below": [], "zones_below": [],
+                                               "zones_above": []}},
+                 "bias": {"bias": "bullish", "why": ["the daily broke up"]}}
+            if side == "short":
+                c["mirror"] = 10.76
+            tps = M.pick_targets(c, "tjr", 50, 5.395, 5.3525, st)
+            s = M.make(c, "tjr", "t", 50, 5.395, 5.3525, tps, ["sweep"], [("x", "one")], st)
+            if side == "short":
+                s = M.unmirror(s, c)
+            if s["tp1"] is not None:
+                got = abs(s["tp1"] - s["entry"]) / abs(s["entry"] - s["stop"])
+                self.assertGreaterEqual(got, float(st["tp1_min_r"]["tjr"]) - 1e-9, side)
+
     def test_a_limit_is_cancelled_before_a_news_blackout(self):
         st = M.settings()
         self.assertEqual(M.expire_index(self.ctx(), "tjr", 10, st), 45)          # live 09:46, 30 minutes
