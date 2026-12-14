@@ -114,6 +114,43 @@ class Cairo(unittest.TestCase):
         self.assertIn("Next open Mon 2026-12-14 16:30 Cairo (09:30 ET)", lines[1])
 
 
+class Cached(unittest.TestCase):
+    """The time-zone rules are kept per year (a speed-up only): the answers must not change."""
+
+    def test_the_cached_rules_give_the_same_times(self):
+        for y in range(1990, 2041):
+            self.assertEqual(E.dst_bounds_utc(y), E.dst_bounds_utc.__wrapped__(y), y)
+        for y in range(2023, 2041):
+            self.assertEqual(E._cairo_bounds(y), E._cairo_bounds.__wrapped__(y), y)
+        minute = datetime.timedelta(minutes=1)
+        for y in range(1990, 2041):
+            edges = list(E.dst_bounds_utc.__wrapped__(y))
+            if y >= 2023:
+                edges += list(E._cairo_bounds.__wrapped__(y))
+            for edge in edges:
+                t = edge - datetime.timedelta(hours=3)
+                while t <= edge + datetime.timedelta(hours=3):
+                    s, e = E.dst_bounds_utc.__wrapped__(t.year)
+                    self.assertEqual(E.et_offset(t), -4 if s <= t < e else -5, t)
+                    cs, ce = E._cairo_bounds.__wrapped__(t.year) if t.year >= 2023 else (None, None)
+                    self.assertEqual(E.cairo_offset(t), 2 if t.year < 2023 else (3 if cs <= t < ce else 2), t)
+                    t += minute
+
+    def test_a_years_bounds_are_worked_out_once(self):
+        E.dst_bounds_utc.cache_clear()
+        E.et_offset(DT(2026, 7, 1, 12, 0))
+        E.et_offset(DT(2026, 7, 1, 12, 0))
+        info = E.dst_bounds_utc.cache_info()
+        self.assertEqual(info.misses, 1)
+        self.assertGreaterEqual(info.hits, 1)
+        E._cairo_bounds.cache_clear()
+        E.cairo_offset(DT(2026, 7, 1, 12, 0))
+        E.cairo_offset(DT(2026, 7, 1, 12, 0))
+        info = E._cairo_bounds.cache_info()
+        self.assertEqual(info.misses, 1)
+        self.assertGreaterEqual(info.hits, 1)
+
+
 class Calendar(unittest.TestCase):
     def test_holidays_by_rule(self):
         self.assertEqual(E.rule_holidays(2026), ["2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03",

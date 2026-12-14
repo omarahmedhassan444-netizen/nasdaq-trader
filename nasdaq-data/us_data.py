@@ -40,6 +40,7 @@ The screener, headlines and SEC filings use the standard library only.
 
 import argparse
 import datetime
+import functools
 import gzip
 import json
 import os
@@ -104,10 +105,12 @@ def _nth_weekday(year, month, weekday, n):
     return d - datetime.timedelta(days=(d.weekday() - weekday) % 7)
 
 
+@functools.lru_cache(maxsize=None)
 def dst_bounds_utc(year):
     """(start, end) of US daylight time in naive UTC. Since 2007: 2:00 local on the second
     Sunday of March to 2:00 local on the first Sunday of November. Before: first Sunday of April
-    to the last Sunday of October."""
+    to the last Sunday of October. The bounds of a year never change, so they are worked out once
+    per year and kept (a backtest converts a bar's time millions of times; the outside audit, ASTRA-15)."""
     if year >= 2007:
         start, end = _nth_weekday(year, 3, 6, 2), _nth_weekday(year, 11, 6, 1)
     else:
@@ -170,6 +173,14 @@ def minutes_of(t):
 CAIRO = "Cairo"
 
 
+@functools.lru_cache(maxsize=None)
+def _cairo_bounds(year):
+    """(start, end) of Egypt's summer time in naive UTC, worked out once per year (see cairo_offset)."""
+    start = datetime.datetime.combine(_nth_weekday(year, 4, 4, -1), datetime.time(0, 0)) - datetime.timedelta(hours=2)
+    end = datetime.datetime.combine(_nth_weekday(year, 10, 3, -1), datetime.time(21, 0))   # 24:00 at +3
+    return start, end
+
+
 def cairo_offset(utc):
     """Hours from UTC for Cairo: +3 in Egypt's summer time, +2 otherwise.
     Since 2023: from 00:00 local on the last Friday of April to 24:00 local on the last
@@ -178,8 +189,7 @@ def cairo_offset(utc):
     y = naive.year
     if y < 2023:
         return 2
-    start = datetime.datetime.combine(_nth_weekday(y, 4, 4, -1), datetime.time(0, 0)) - datetime.timedelta(hours=2)
-    end = datetime.datetime.combine(_nth_weekday(y, 10, 3, -1), datetime.time(21, 0))   # 24:00 at +3
+    start, end = _cairo_bounds(y)
     return 3 if start <= naive < end else 2
 
 
