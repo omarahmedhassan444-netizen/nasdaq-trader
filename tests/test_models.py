@@ -383,6 +383,34 @@ class LimitPrices(unittest.TestCase):
                 got = abs(s["tp1"] - s["entry"]) / abs(s["entry"] - s["stop"])
                 self.assertGreaterEqual(got, float(st["tp1_min_r"]["tjr"]) - 1e-9, side)
 
+    def test_tp1_is_not_lost_to_a_level_a_cent_away(self):
+        # ICT 10.00 / 9.96: yesterday's high 10.039 floors to 10.03 on the ticket (0.75R, under 0.8R); the pre-market
+        # high 10.04 beside it pays 1R and is TP1, though the cent dedup of the levels keeps 10.039 only (the short:
+        # the same on its mirror)
+        st = M.settings()
+        for mirror in (None, 20.0):
+            bars = bars_from([(9.99, 9.995, 9.985, 9.99)] * 60)
+            c = {"step": 1, "bars": bars, "swings": M.I.swings(bars), "symbol": "TEST", "day": D, "market": {},
+                 "news": {}, "map": {"levels": {"PDH": 10.039, "PMH": 10.04},
+                                     "draws": {"above": [(10.12, "a daily draw")], "below": [], "zones_below": [],
+                                               "zones_above": []}},
+                 "bias": {"bias": "bullish", "why": ["the daily broke up"]}}
+            if mirror:
+                c["mirror"] = mirror
+            tps = M.pick_targets(c, "ict2022", 50, 10.0, 9.96, st)
+            self.assertEqual((tps["tp1"], tps["tp1_label"], tps["target"]), (10.04, "the pre-market high", 10.12))
+            s = M.make(c, "ict2022", "t", 50, 10.0, 9.96, tps, ["sweep"], [("x", "one")], st)
+            s = M.unmirror(s, c) if mirror else s
+            self.assertEqual((s["entry"], s["stop"], s["tp1"]), (10.0, 10.04, 9.96) if mirror else (10.0, 9.96, 10.04))
+
+    def test_the_rr_text_reads_the_ticket_ratio(self):
+        # 100.00 / 99.00 / 101.99 pays exactly 1:1.99 (1.98999... in binary): rejected under 1:2, and it reads 1:1.99
+        for c in (self.ctx(), dict(self.ctx(), mirror=200.0)):
+            s = self.mk(c, "ict2022", 100.0, 99.004, 101.994)
+            self.assertEqual(s["rr"], 1.99)
+            self.assertIn("rr", s["fails"])
+            self.assertIn("reward-to-risk 1:1.99 under 1:2", s["why_not"])
+
     def test_a_limit_is_cancelled_before_a_news_blackout(self):
         st = M.settings()
         self.assertEqual(M.expire_index(self.ctx(), "tjr", 10, st), 45)          # live 09:46, 30 minutes

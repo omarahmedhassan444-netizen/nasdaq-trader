@@ -375,6 +375,18 @@ class WerleinRules(unittest.TestCase):
         c = TR.ctx(stock, index=index)
         self.assertIsNone(M.tf_smt(c, 20, 24, 5))      # once it closed: the stock took its low too, no split
 
+    def test_the_5_minute_smt_needs_every_index_minute(self):
+        # QQQ read a minute behind the stock (day.py keeps the last QQQ series when only its read fails): its
+        # 09:50-09:54 candle has not closed, so nothing is read from it (the closed-candle law), never a split on 4 of
+        # its 5 minutes
+        s0 = (10.10, 10.12, 10.05, 10.10)
+        stock = [s0] * 15 + [(10.10, 10.11, 10.06, 10.10)] * 2 + [(10.10, 10.11, 10.055, 10.10)] + \
+            [(10.10, 10.11, 10.06, 10.10)] * 2 + [(10.10, 10.12, 10.08, 10.11)] * 4 + [(10.11, 10.20, 10.10, 10.19)]
+        index = [(100.0, 100.1, 99.5, 100.0)] * 20 + [(100.0, 100.05, 99.6, 100.0)] * 3 + \
+            [(100.0, 100.0, 99.6, 99.90), (99.90, 100.1, 99.9, 100.05)]
+        self.assertIsNone(M.tf_smt(TR.ctx(stock, index=index), 17, 24, 5))         # closed: no split on the bodies
+        self.assertIsNone(M.tf_smt(TR.ctx(stock, index=index[:24]), 17, 24, 5))    # 09:54 missing on QQQ: no reading
+
     def test_candle_range_theory(self):
         c = TR.ctx([(10.20, 10.25, 10.15, 10.20)] * 10)
         c["daily"] = TRU.daily_from([(10.5, 10.6, 10.0, 10.1), (10.1, 10.3, 9.9, 10.2)])

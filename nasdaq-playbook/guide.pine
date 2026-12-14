@@ -130,9 +130,14 @@ inMac = not na(time(timeframe.period, macWin, NY))
 inLun = not na(time(timeframe.period, lunWin, NY))
 lateSh = hm4(winStart(lateWin) - shift) + "-" + hm4(winEnd(lateWin) - shift)
 flatSh = hm4(winStart(flatWin) - shift) + "-" + hm4(winEnd(flatWin) - shift)
-inPm = shift == 0 and not na(time(timeframe.period, pmWin, NY))
-inLate = not na(time(timeframe.period, lateSh, NY))
-inFlat = not na(time(timeframe.period, flatSh, NY))
+early = shift > 0 and isLastDay                    // the box is the chart's last day's, as the News times and Ticket boxes
+inPm = not early and not na(time(timeframe.period, pmWin, NY))
+inLateN = not na(time(timeframe.period, lateWin, NY))
+inFlatN = not na(time(timeframe.period, flatWin, NY))
+inLateE = not na(time(timeframe.period, lateSh, NY))
+inFlatE = not na(time(timeframe.period, flatSh, NY))
+inLate = early ? inLateE : inLateN
+inFlat = early ? inFlatE : inFlatN
 
 // ---------------------------------------------------------------- drawings
 
@@ -655,7 +660,7 @@ windowText() =>
     else if inLate
         s := "no new entries now; flat by " + cairoNy(nyTime(winStart(flatWin) - shift))
     else if inLun
-        s := "lunch: no new entries (ICT Ep16), unless a fast market retraces straight into a discount FVG (ICT 2022, Ep38)"
+        s := "lunch: no new entries (ICT Ep16), unless a fast market retraces straight into a discount FVG, a premium one for a paper short (ICT 2022, Ep38)"
     else if inPm
         s := "PM kill zone (ICT)"
     else if nyMin >= winEnd(flatWin) - shift

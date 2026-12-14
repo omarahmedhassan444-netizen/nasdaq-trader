@@ -405,12 +405,13 @@ def open_untouched(p, own_high, after_high, later):
     return all(b["h"] < p for b in later)
 
 
-def targets_above(c, i, entry, model=None, erl=False, surgical=False):
+def targets_above(c, i, entry, model=None, erl=False, surgical=False, every=False):
     """Everything above `entry` that price is drawn to, known at bar i. External range liquidity (the runners'
     targets: the map's highs and draws, unfilled gaps, today's high so far, today's relative equal highs, the
     un-wicked midnight (04:00), 08:30, 09:30 and 10:00 opens: Powell, an untouched open is a magnet) and, unless
     erl=True, internal range liquidity too (today's swing highs no one has traded through, the opposing bearish
-    FVGs: TP1 and TP2). Nearest first. -> [(price, name)]"""
+    FVGs: TP1 and TP2). Nearest first; levels within a cent of a nearer one are left out unless every=True.
+    -> [(price, name)]"""
     bars = c["bars"]
     out = [(p, n) for p, n in static_above(c, surgical) if p > entry]
     if not erl:
@@ -447,7 +448,7 @@ def targets_above(c, i, entry, model=None, erl=False, surgical=False):
     seen, res = set(), []
     for p, n in sorted(out, key=lambda x: x[0]):
         k = round(p, 2)
-        if k not in seen:
+        if every or k not in seen:
             seen.add(k)
             res.append((p, n))
     return res
@@ -507,8 +508,14 @@ def pick_targets(c, model, i, entry, stop, st, leg=None, extra=None, final=None,
         return {"tp1": None, "tp1_label": None, "tp2": None, "tp2_label": None, "target": fin[0],
                 "target_label": fin[1]}
     tp1 = next(((p, n) for p, n in lv if tp1_min <= p < fin[0] - I.tick(p) and
-                math.floor(p / tk + 1e-6) * tk >= tp1_min_x - 1e-9 and      # and on the ticket, after make() floors it
                 (tp1_floor is None or p > tp1_floor)), None)
+    if tp1 and math.floor(tp1[0] / tk + 1e-6) * tk < tp1_min_x - 1e-9:
+        # under the minimum on the ticket, after make() floors it: the next level that pays there, a level the cent
+        # dedup above merged into this one included (10.039 floors to 10.03; 10.04 beside it pays)
+        every = sorted(targets_above(c, i, entry, model, every=True) + [(p, n) for p, n in (extra or []) if p > entry],
+                       key=lambda x: x[0])
+        tp1 = next(((p, n) for p, n in every if tp1[0] < p < fin[0] - I.tick(p) and
+                    math.floor(p / tk + 1e-6) * tk >= tp1_min_x - 1e-9), None)
     tp2 = None
     if tp1 and tp2_force and tp1[0] < tp2_force[0] < fin[0]:
         tp2 = tp2_force
@@ -970,8 +977,8 @@ def tf_smt(c, li, upto, minutes):
     if li >= n:
         return None                                   # the low's candle has not closed yet
     a, b = I.align(c["bars"][:n], idx)
-    if not a:
-        return None
+    if len(a) < n:
+        return None                                   # the index lacks some of these minutes (a late or failed read)
     ta, tb = I.aggregate(a, minutes), I.aggregate(b, minutes)
     t_li = c["bars"][li]["t"]
     q = max([j for j, x in enumerate(ta) if x["t"] <= t_li] or [-1])
@@ -1166,7 +1173,7 @@ def make(c, model, variant, ci, entry, stop, tps, setup, extras, st, extra=None)
     before = [pre_why] + more_why + [
               ("%d confluences, under %d (Powell)" % (len(conf), int(st["min_confluences"])))
               if len(conf) < int(st["min_confluences"]) else None,
-              ("reward-to-risk 1:%.2f under 1:%g" % (math.floor((s["target"] - entry) / risk * 100) / 100.0,
+              ("reward-to-risk 1:%.2f under 1:%g" % (math.floor((s["target"] - entry) / risk * 100 + 1e-6) / 100.0,
                                                       float(st["min_rr"].get(model, 2))))
               if (s["target"] - entry) / risk < float(st["min_rr"].get(model, 2)) - 1e-9 else None,
               ("a stop too tight for a stock's costs: fees and the slippage of a stop exit would cost %.2fR, over "

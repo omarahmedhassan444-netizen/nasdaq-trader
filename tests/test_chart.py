@@ -176,7 +176,7 @@ class GuidePine(unittest.TestCase):
         src = self.src
         self.assertIn('closeIn = input.string("", "Early close (New York)"', src)
         self.assertIn("shift = closeMin > 570 and closeMin < 960 ? 960 - closeMin : 0", src)   # 960 = 16:00; empty or a typo moves nothing
-        self.assertIn("inPm = shift == 0 and ", src)                              # no PM window on a short day
+        self.assertIn("inPm = not early and ", src)                               # no PM window on a short day
         self.assertIn("time(timeframe.period, lateSh, NY)", src)
         self.assertIn("time(timeframe.period, flatSh, NY)", src)
         self.assertIn("winStart(lateWin) - shift", src)
@@ -188,6 +188,17 @@ class GuidePine(unittest.TestCase):
         for name in ("PM kill zone", "No new entries", "Flat by"):
             line = [l for l in src.splitlines() if l.startswith("bgcolor(") and 'title = "%s"' % name in l][0]
             self.assertIn("showWin and isReg and", line, name)                    # shaded in the regular session only
+
+    def test_the_early_close_box_moves_the_last_day_only(self):
+        """The Early close box is the chart's last day's, as the News times and Ticket boxes: the earlier, normal days
+        on the chart keep 15:30, 15:50 and their PM kill zone."""
+        src = self.src
+        self.assertIn("early = shift > 0 and isLastDay", src)
+        self.assertIn("inPm = not early and not na(time(timeframe.period, pmWin, NY))", src)
+        self.assertIn("inLateN = not na(time(timeframe.period, lateWin, NY))", src)
+        self.assertIn("inFlatN = not na(time(timeframe.period, flatWin, NY))", src)
+        self.assertIn("inLate = early ? inLateE : inLateN", src)
+        self.assertIn("inFlat = early ? inFlatE : inFlatN", src)
 
     def test_a_180_minute_shift_gives_the_tools_early_close_numbers(self):
         w = self.win
@@ -212,6 +223,11 @@ class GuidePine(unittest.TestCase):
         self.assertIn("fast market", line)
         self.assertIn("discount FVG", line)
         self.assertIn("Ep38", line)
+
+    def test_the_lunch_exception_reads_for_both_sides(self):
+        # every rule the same on a paper short (its mirror): a long's discount FVG is a short's premium one
+        line = [l for l in self.src.splitlines() if 's := "lunch: no new entries (ICT Ep16)' in l][0]
+        self.assertIn("discount FVG, a premium one for a paper short", line)
 
     def test_every_line_closes_its_brackets(self):
         """A cheap guard against a broken edit: Pine statements here are one line each."""
