@@ -1039,6 +1039,18 @@ def order_fee_r(st, qty, risk):
     return 2 * fee / (qty * float(risk))
 
 
+def with_order_fee(res, st, qty, risk):
+    """A played-out result (walk's, or a journal row's) of a position of qty shares risking `risk` a share: its R less
+    the fixed commission per order (order_fee_r), once the limit filled, with "fee_r" and "qty" kept so it reads back.
+    Unchanged with no fill, no share or no fee, and a result that already has "fee_r" is never charged twice.
+    -> the result"""
+    fee_r = order_fee_r(st, qty, risk)
+    filled = res.get("fill_i") is not None or bool(res.get("fill_hm"))     # a journal row keeps only the fill's time
+    if not fee_r or "fee_r" in res or not filled or res.get("R") is None:
+        return res
+    return dict(res, R=round(res["R"] - fee_r, 3), fee_r=round(fee_r, 3), qty=int(qty))
+
+
 # Every rule that can stop a setup, in plain words with its source: (key, label, a pattern of its reason's text).
 # The patterns avoid the words a short's mirror swaps (high/low, bullish/bearish, under/over).
 RULES = [
@@ -2896,6 +2908,8 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
     stop_cur, pos, realized, lowest = stop0, 1.0, 0.0, entry
     lad50 = lad75 = False
     use_ladder = s.get("model") in st.get("ladder_models", ["ict2022"])   # ICT Ep41's ladder is ICT's management
+    # the ladder at the ticket's own grid prices (plan_of), so the walk, its alerts and the ticket agree to the cent
+    lad = ladder_prices(entry, stop0, target) if use_ladder and target > entry else None
     # ICT Ep16: lunch is passive profit-taking only; Ep31: secure the partial before lunch. A trade still open at
     # the lunch start that is in profit and has not reached TP1 sells the partial at market and goes to breakeven.
     lunch_hm = _win(st["lunch"])[0] if s.get("model") in st.get("lunch_partial_models", ["ict2022"]) and tp1 else None
@@ -2975,14 +2989,13 @@ def _walk_long(s, bars, st, flat_i=None, index=None, cost_px=None):
         if b["h"] >= target:
             status, out_px, out_i = "win", target, k
             break
-        prog = (b["h"] - entry) / (target - entry) if target > entry and use_ladder else 0
-        if prog >= 0.5 and not lad50:
+        if lad and b["h"] >= lad["50"] and not lad50:
             lad50 = True
-            new = max(stop_cur, entry - 0.75 * risk)          # the ladder: the stop 25% closer at 50%
+            new = max(stop_cur, lad["stop_at_50"])            # the ladder: the stop 25% closer at 50%
             if new > stop_cur and not res["tp1_hit"]:
                 add("lad50", k + 1, k, b["h"], new)
             stop_cur = new
-        if prog >= 0.75 and not lad75:
+        if lad and b["h"] >= lad["75"] and not lad75:
             lad75 = True
             if stop_cur < entry:
                 add("lad75", k + 1, k, b["h"], entry)
@@ -3143,6 +3156,15 @@ def on_grid(x, ref, down=False):
     return round(k * tk, 4)
 
 
+def ladder_prices(entry, stop, target):
+    """ICT's risk ladder (Ep41; checklist 19) on the price grid, the one set of prices the ticket prints, the alerts
+    send and the walk plays: "50" (halfway to the target: the stop moves 25% closer, to "stop_at_50") and "75"
+    (three quarters of the way: breakeven). A long's prices; a short's are its mirror's, flipped back."""
+    return {"50": on_grid(entry + 0.5 * (target - entry), entry),
+            "75": on_grid(entry + 0.75 * (target - entry), entry),
+            "stop_at_50": on_grid(entry - 0.75 * (entry - stop), entry, down=True)}
+
+
 def management(s, st=None):
     """The model's own trade management beyond the shared ladder, as you read it. -> [text]"""
     out = []
@@ -3195,9 +3217,7 @@ def plan_of(s, st):
             "tp2_label": s.get("tp2_label") or "",
             "entry_time": s.get("live_hm"), "good_from": s.get("live_hm"), "good_until": s.get("expire_hm"),
             "flat_by": st["flat_by"], "max_hold_min": hold,
-            "ladder": {"50": on_grid(s["entry"] + 0.5 * (s["target"] - s["entry"]), s["entry"]),
-                       "75": on_grid(s["entry"] + 0.75 * (s["target"] - s["entry"]), s["entry"]),
-                       "stop_at_50": on_grid(s["entry"] - 0.75 * (s["entry"] - s["stop"]), s["entry"], down=True)}
+            "ladder": ladder_prices(s["entry"], s["stop"], s["target"])
             if s["model"] in st.get("ladder_models", ["ict2022"]) else {},
             "reward_risk": s["rr"], "risk_per_share": s["risk"], "grade": s.get("grade"),
             "bias_size": s.get("size", 1.0), "bias_notes": s.get("notes") or [],

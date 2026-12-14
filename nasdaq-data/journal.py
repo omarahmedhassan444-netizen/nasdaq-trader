@@ -30,7 +30,11 @@ The risk ladder (the guide's drawdown rules, on your max_loss_per_trade_usd):
     streaks are the danger zone);
   - real money goes back to paper after heavy losses (TJR D27): two real losses in a row, or 3R
     lost on real tickets in the last 5 sessions; it comes back when 5 paper tickets after that
-    add up to more than zero.
+    add up to more than zero;
+  - your own total-drawdown stop (max_drawdown_usd, off at 0; stricter than the guide, which sets
+    none): once your real-money P&L in dollars is that far under its peak, real money stays off
+    until you review your trades and set drawdown_from (YYYY-MM-DD) to start the count again;
+    before that, what is left caps a real-money day's risk (drawdown).
 The guide's risk ("guide_risk", on unless the config says false): a ticket risks your
 max_loss_per_trade_usd but never more than the guide allows for its model (ICT 1% of the budget,
 TJR 3%, Werlein 2%, Powell 1%; a model's first 30 real trades less: ICT 0.5%, TJR 1%, Werlein 0.5%,
@@ -115,6 +119,8 @@ def row(s, res=None, ticketed=False, study=False, size=None):
         out["result"] = dict((k, res.get(k)) for k in ("status", "R", "tp1_hit", "tp2_hit", "mae_r", "wait_min",
                                                         "held_min", "reason", "fill_hm", "exit_hm", "exit", "breakaway",
                                                         "hindsight_r"))
+        if res.get("fee_r") is not None:        # R is after the broker's fee per order on these shares (day.py)
+            out["result"].update(fee_r=res["fee_r"], qty=res.get("qty"))
     return out
 
 
@@ -277,6 +283,8 @@ def real_money(cfg, doc, model, day):
         return False
     if edge_rest(doc, day, goal=float(cfg.get("weekly_goal_r", WEEK_GOAL_R) or 0))[1] == "week":
         return False
+    if (drawdown(doc, cfg, day) or {}).get("hit"):          # your own total-drawdown stop
+        return False
     return not back_to_paper(doc, day)
 
 
@@ -389,6 +397,74 @@ def back_to_paper(doc, day):
         return None
     return ("%s: back to paper (TJR D27: drop straight back to demo after heavy losses) until 5 paper long "
             "tickets add up to more than zero (%d so far)" % (why, len(after)))
+
+
+def drawdown(doc, cfg, day=None):
+    """Your own total-drawdown stop on real money (max_drawdown_usd: yours, stricter than the guide, which sets no
+    such limit). Your real-money P&L in dollars, trade by trade in date order (before `day`; from drawdown_from,
+    YYYY-MM-DD, when you set it after a review: the count starts again there), its high-water mark (from $0) and how
+    far under it you are now. A trade you logged (nasdaq-journal: "yours") counts its pnl_usd, fees included. A real
+    ticket with no logged result counts its playback only when it lost, never a gain, so no loss is left out: its R
+    x its shares x its risk a share (the shares are kept with a fee per order), else its R x the most a ticket of
+    its model may lose (per_trade). -> None when off (max_drawdown_usd 0 or not set), else {"limit", "since",
+    "trades", "unlogged", "pnl", "peak", "drawdown", "room", "hit", "note"}"""
+    limit = float(cfg.get("max_drawdown_usd") or 0)
+    if limit <= 0:
+        return None
+    since, note = str(cfg.get("drawdown_from") or "").strip() or None, None
+    if since:
+        try:
+            since = datetime.date.fromisoformat(since).isoformat()
+        except ValueError:          # never a fresh start by mistake: the count runs from the first trade
+            since, note = None, ("drawdown_from %r is not a YYYY-MM-DD date, so the count runs from your first "
+                                 "real-money trade" % cfg.get("drawdown_from"))
+    rows, unlogged = [], 0
+    for s in doc["setups"]:
+        if not (s.get("ticketed") and s.get("real") and on_side(s, "long")) or (since and s["date"] < since) or \
+                (day and s["date"] >= day.isoformat()):
+            continue
+        r, y = s.get("result") or {}, s.get("yours") or {}
+        if y.get("pnl_usd") is not None:
+            usd = float(y["pnl_usd"])
+        elif r.get("status") in FILLED and r.get("R") is not None:
+            unlogged += 1
+            if r["R"] >= 0:
+                usd = 0.0           # a gain waits for your log
+            elif r.get("qty") and s.get("entry") is not None and s.get("stop") is not None:
+                usd = r["R"] * int(r["qty"]) * abs(float(s["entry"]) - float(s["stop"]))
+            else:
+                usd = r["R"] * (per_trade(cfg, s["model"], False, doc)[0] if s.get("model") in GUIDE_RISK else
+                                float(cfg.get("max_loss_per_trade_usd") or 0))
+        else:
+            continue
+        rows.append(((s["date"], r.get("exit_hm") or s.get("confirm_hm") or ""), usd))
+    pnl = peak = 0.0
+    for _, usd in sorted(rows, key=lambda x: x[0]):
+        pnl += usd
+        peak = max(peak, pnl)
+    dd = round(peak - pnl, 2)
+    return {"limit": limit, "since": since, "trades": len(rows), "unlogged": unlogged, "pnl": round(pnl, 2),
+            "peak": round(peak, 2), "drawdown": dd, "room": round(max(0.0, limit - dd), 2),
+            "hit": dd >= limit - 0.005, "note": note}
+
+
+def drawdown_stop(dd):
+    """The total-drawdown stop in words, with its numbers."""
+    return ("TOTAL DRAWDOWN STOP: %s lost from your peak, your limit is %s: real money stays off until you review "
+            "your trades and set drawdown_from in your config to start again" % (U.money(dd["drawdown"]),
+                                                                                  U.money(dd["limit"])))
+
+
+def drawdown_text(dd):
+    """Where your total drawdown stands, for the risk lines before the open."""
+    out = ("Total drawdown (your max_drawdown_usd, real money only; the guide sets none): %s lost from your peak of "
+           "%s (%d real-money trade%s%s), %s of your %s left: a real-money day risks no more than that" % (
+               U.money(dd["drawdown"]), U.money(dd["peak"]), dd["trades"], "" if dd["trades"] == 1 else "s",
+               " since %s" % dd["since"] if dd["since"] else "", U.money(dd["room"]), U.money(dd["limit"])))
+    if dd["unlogged"]:
+        out += ("; %d real ticket%s no logged result: a loss in its playback is counted, a gain waits for your log "
+                "(nasdaq-journal: tradelog.py log)" % (dd["unlogged"], " has" if dd["unlogged"] == 1 else "s have"))
+    return out + ("; " + dd["note"] if dd["note"] else "")
 
 
 # ---------------------------------------------------------------- the per-model gate

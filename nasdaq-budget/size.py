@@ -106,6 +106,8 @@ DEFAULTS = {
     "min_order_usd": 100,
     "max_loss_per_trade_usd": 100,
     "max_daily_loss_usd": 300,
+    "max_drawdown_usd": 0,          # yours, off at 0: real money stops this many dollars under its peak (check.py)
+    "drawdown_from": None,          # YYYY-MM-DD: the drawdown counts from here, after your review
     "max_trades_per_day": 3,
     "max_orders_per_day": 10,
     "min_reward_risk": 1.0,

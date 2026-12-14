@@ -6,6 +6,8 @@
   "min_order_usd": 100,
   "max_loss_per_trade_usd": 100,
   "max_daily_loss_usd": 300,
+  "max_drawdown_usd": 0,
+  "drawdown_from": "",
   "max_trades_per_day": 3,
   "trades_per_day": 1,
   "max_orders_per_day": 10,
@@ -53,6 +55,8 @@
     "exchanges": "The universe: every common stock on these exchanges (AMEX is NYSE American) at min_price or more that trades min_dollar_volume a day.",
     "watch_n": "How many stocks in play the models watch each day: the highest opening-range relative volume first, at least watch_min_rvol times their own average. The 2 highest with a bullish daily bias are FOCUS, the only ones that can get a ticket (TJR D4, D29).",
     "keep_candles": "Not set = true: after the close on the week's last session day.py keeps the week's 1-minute candles of the 300 most traded stocks in trader-us/bars (about 1 GB a year), so the backtest can test weeks and months, not only the dozen sessions TradingView keeps. Set false to skip it.",
+    "max_drawdown_usd": "Your own total-drawdown stop on real money, in dollars (0: off; the guide sets no such limit, so this one is yours and stricter). Your real-money P&L is counted trade by trade from the setup journal (your logged results; a real ticket you have not logged counts its playback when it lost). Once it is this far under its best point, day.py sends no real-money ticket and the risk check refuses one until you review your trades and set drawdown_from; before that, what is left under it caps a real-money day's risk.",
+    "drawdown_from": "YYYY-MM-DD: the total drawdown counts real-money trades from this day on. Set it after you have reviewed your trades to start the count again (empty: from the first real-money trade).",
     "guide_risk": "Not set = true: a ticket risks max_loss_per_trade_usd but never more than the study guide allows for its model (ICT 1% of the budget, TJR 3%, Werlein 2%, Powell 1%; a model's first 30 real-money trades less), and a day at most 3% of the budget. Set \"guide_risk\": false to use your own max loss for every ticket."
   }
 }

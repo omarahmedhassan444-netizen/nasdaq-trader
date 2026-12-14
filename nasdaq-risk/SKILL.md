@@ -55,6 +55,12 @@ The guide's rules:
 - **Daily loss**: the max losses at the stops of today's entries plus this
   one, under `max_daily_loss_usd` and, with the guide's risk, 3% of the
   budget (TJR D13).
+- **Total drawdown** (real money, with `max_drawdown_usd`; the user's own
+  limit, stricter than the guide): once the real-money P&L before today
+  (from `drawdown_from` when set) is that many dollars under its peak, a
+  real-money ticket is refused until the user reviews the trades and sets
+  `drawdown_from`; before that, today's max losses plus this one must fit
+  in what is left.
 - **The guide's caps** (from the setup journal): 3 filled trades a week,
   ICT 2022 once a week while it is learning, two losses end the day, and a
   real-money PM ticket after the AM won is paper only (ICT Ep39).

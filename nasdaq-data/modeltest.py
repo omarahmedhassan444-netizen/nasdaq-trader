@@ -32,8 +32,9 @@ and max_trades_per_day tickets a day, max_trades_per_week a week (3), ICT 2022 o
 learning, two losses end the day, 3 minutes between trades. Their R, and their dollars at the guide's
 risk (journal.ticket_risk: the model's risk per ticket, the drawdown ladder over these tickets, the news
 size, the bias size) in the whole shares your budget buys (journal.position: a tight stop on a small
-budget risks less than the max loss), less the broker's fee per order (commission_per_order; a ticket
-whose fees and costs pass max_cost_r is skipped, as day.py skips it). Then what each rule saved or cost
+budget risks less than the max loss), less the broker's fee per order (commission_per_order, in R too:
+a ticket's R, the ladder and the stats are after it; a ticket whose fees and costs pass max_cost_r is
+skipped, as day.py skips it). Then what each rule saved or cost
 (journal.rule_report: the setups one rule alone stopped, played out). Writes trader-us/modeltest.json. Past prices only; a dozen sessions, or a few
 months of them, is a small sample. Nothing is placed. Not financial advice.
 """
@@ -179,7 +180,9 @@ def plus_min(hm, n):
 
 def tickets(rows, cfg=None):
     """The setups day.py would have ticketed, in order, with its caps (see the module's docstring), and each
-    one's dollars at the guide's risk. -> [{"row", "max_loss", "usd"}], [(row, why it got no ticket)]"""
+    one's R and dollars at the guide's risk: "R" is the row's R less the fee per order on its shares ("fee_r",
+    models.with_order_fee), the R the ladder, the two losses and the stats count. -> [{"row", "max_loss", "usd", "R",
+    "fee_r", "qty", ...}], [(row, why it got no ticket)]"""
     cfg = cfg or {}
     trades = int(cfg.get("trades_per_day") or 1)
     cap = int(cfg.get("max_trades_per_day") or 3)
@@ -204,8 +207,7 @@ def tickets(rows, cfg=None):
         for r in rs:
             res = r["result"]
             filled = [t for t in day_t if t["row"]["result"]["status"] in FILLED]
-            losses = [t for t in day_t if (t["row"]["result"].get("R") or 0) < 0 and
-                      t["row"]["result"]["status"] in FILLED]
+            losses = [t for t in day_t if (t["R"] or 0) < 0 and t["row"]["result"]["status"] in FILLED]
             why = None
             if busy_until and r["confirm_hm"] < busy_until:
                 why = "a ticket is still live: one trade at a time"
@@ -241,14 +243,16 @@ def tickets(rows, cfg=None):
                 skipped.append((r, "the broker's fee per order on %d share%s" % (pos["qty"], "" if pos["qty"] == 1 else "s")))
                 continue
             t = {"row": r, "max_loss": pos["loss_usd"], "wanted": tr["max_loss"], "factor": tr["factor"],
-                 "usd": None, "qty": pos["qty"], "budget_binds": pos["budget_binds"]}
+                 "usd": None, "R": None, "fee_r": 0.0, "qty": pos["qty"], "budget_binds": pos["budget_binds"]}
             day_t.append(t)
             out.append(t)
             st_ = res["status"]
             if st_ in FILLED:
-                t["usd"] = round(res["R"] * pos["risk_usd"] - (2 * float(st_c.get("commission_per_order") or 0)
-                                                              if fee_r else 0.0), 2)
-                rs_so_far.append(res["R"])
+                # its R less the fee per order on these shares (once), and its dollars from that R
+                net = M.with_order_fee(res, st_c, pos["qty"], risk_ps)
+                t["R"], t["fee_r"] = net["R"], net.get("fee_r", 0.0)
+                t["usd"] = round(t["R"] * pos["risk_usd"], 2)
+                rs_so_far.append(t["R"])
                 week_n[wk] += 1
                 model_week[(wk, r["model"])] += 1
                 busy_until = plus_min(res.get("exit_hm") or r["expire_hm"] or r["confirm_hm"], COOL_MIN)
@@ -304,7 +308,7 @@ def report(rows, models, step, cfg=None):
     # day.py's tickets, with its caps
     tk, skipped = tickets(rows, cfg)
     filled = [t for t in tk if t["row"]["result"]["status"] in FILLED]
-    t = stats([x["row"]["result"]["R"] for x in filled])
+    t = stats([x["R"] for x in filled])
     usd = round(sum(x["usd"] for x in filled), 2)
     out["tickets"] = dict(t, tickets=len(tk), usd=usd)
     say("")
@@ -327,7 +331,8 @@ def report(rows, models, step, cfg=None):
         say("  %s %-6s %-16s %s  grade %-2s 1:%.1f  %-9s %+.2fR  %d share%s, risk $%.2f%s%s" % (
             r["date"], r["symbol"], M.NAMES[r["model"]][:16],
             E.et_clock(r["confirm_hm"], datetime.date.fromisoformat(r["date"])), r["grade"], r["rr"],
-            r["result"]["status"], r["result"]["R"], x["qty"], "" if x["qty"] == 1 else "s", x["max_loss"],
+            r["result"]["status"], r["result"]["R"] if x["R"] is None else x["R"], x["qty"],
+            "" if x["qty"] == 1 else "s", x["max_loss"],
             (" of $%.2f (the budget binds)" % x["wanted"]) if x.get("budget_binds") else "",
             ("  %+.2f$" % x["usd"]) if x["usd"] is not None else ""))
     return out

@@ -5,10 +5,11 @@ models' playback."""
 import datetime
 import json
 import os
+import shutil
 import unittest
 from decimal import Decimal
 
-from _load import load, run, workdir
+from _load import DAY, DAY1M, ROOT, load, run, workdir
 
 TL = load("nasdaq-journal", "tradelog")
 JR = load("nasdaq-data", "journal")
@@ -240,6 +241,183 @@ class GuideRisk(unittest.TestCase):
         self.assertEqual((r["max_loss"], r["factor"]), (25.0, 0.25))
         self.assertIn("x0.25 (after a loss of -1.00R: half risk until 0.50R is won back (0.00R so far); the news size "
                       "x0.5)", JR.risk_text(r))
+
+
+def real(day, r, pnl=None, sym="R", side=None, **res):
+    """A real-money ticket: your logged dollars ("yours", tradelog.py) or, with pnl None, its playback only."""
+    s = {"date": day, "symbol": sym, "model": "tjr", "confirm_hm": "10:00", "ticketed": True, "real": True,
+         "why_not": None, "entry": 20.0, "stop": 19.5, "result": dict({"status": "win" if r > 0 else "loss", "R": r},
+                                                                      **res)}
+    if side:
+        s.update(side=side, stop=20.5)
+    if pnl is not None:
+        s["yours"] = {"pnl_usd": pnl, "account": "real"}
+    return s
+
+
+def drawdown_cfg(w, **kw):
+    """The example config on real money (the edge gate skipped), with kw, in w/config.json."""
+    with open(os.path.join(ROOT, "nasdaq-budget", "config.example.json"), encoding="utf-8") as fh:
+        cfg = {k: v for k, v in json.load(fh).items() if not k.startswith("_")}
+    cfg.update(paper=False, require_paper_edge=False, **kw)
+    write_json(os.path.join(w, "config.json"), cfg)
+    return cfg
+
+
+class TotalDrawdown(unittest.TestCase):
+    """Your own total-drawdown stop on real money (max_drawdown_usd, restarted by drawdown_from): stricter than the
+    guide, which sets none; your setting, never the tool's."""
+    CFG = {"budget": 25000, "max_loss_per_trade_usd": 100, "paper": False, "require_paper_edge": False}
+    # +$100 logged, -$150 logged, +$40 logged, an unlogged loss of -1.2R on 100 shares risking $0.50 (-$60) and an
+    # unlogged win (not counted until you log it); a paper ticket, a paper short and today's ticket are not counted
+    DOC = {"setups": [real("2026-11-20", 1.0, 100.0), real("2026-11-23", -1.5, -150.0), real("2026-11-24", 0.4, 40.0),
+                      real("2026-11-25", -1.2, qty=100), real("2026-11-26", 2.0),
+                      dict(real("2026-11-27", -5.0, -500.0), real=False), real("2026-11-27", -5.0, -500.0, side="short"),
+                      real(D.isoformat(), -5.0, -500.0)]}
+
+    def test_off_when_not_set(self):
+        for cfg in (self.CFG, dict(self.CFG, max_drawdown_usd=0), dict(self.CFG, max_drawdown_usd=None)):
+            self.assertIsNone(JR.drawdown(self.DOC, cfg, D))
+        doc = {"setups": [real("2026-11-20", 1.0, 100.0), real("2026-11-23", -2.5, -205.0)]}
+        self.assertTrue(JR.real_money(self.CFG, doc, "tjr", D))
+
+    def test_the_drawdown_from_the_peak(self):
+        dd = JR.drawdown(self.DOC, dict(self.CFG, max_drawdown_usd=200), D)
+        # $100 is the peak; -$50, -$10, -$70 after it: $170 under the peak, $30 left
+        self.assertEqual(dd, {"limit": 200.0, "since": None, "trades": 5, "unlogged": 2, "pnl": -70.0, "peak": 100.0,
+                              "drawdown": 170.0, "room": 30.0, "hit": False, "note": None})
+        self.assertEqual(JR.drawdown_text(dd), (
+            "Total drawdown (your max_drawdown_usd, real money only; the guide sets none): $170.00 lost from your peak "
+            "of $100.00 (5 real-money trades), $30.00 of your $200.00 left: a real-money day risks no more than that; "
+            "2 real tickets have no logged result: a loss in its playback is counted, a gain waits for your log "
+            "(nasdaq-journal: tradelog.py log)"))
+        # an unlogged loss without its shares counts at the most a ticket of its model may lose ($100 for TJR here)
+        doc = {"setups": self.DOC["setups"][:3] + [real("2026-11-25", -1.2)]}
+        self.assertEqual(JR.drawdown(doc, dict(self.CFG, max_drawdown_usd=200), D)["drawdown"], 230.0)
+        # the user's example: $205 lost from the peak past a $200 limit stops real money
+        doc = {"setups": [real("2026-11-20", 1.0, 100.0), real("2026-11-23", -2.5, -205.0)]}
+        cfg = dict(self.CFG, max_drawdown_usd=200)
+        self.assertTrue(JR.real_money(cfg, {"setups": doc["setups"][:1]}, "tjr", D))
+        dd = JR.drawdown(doc, cfg, D)
+        self.assertEqual((dd["drawdown"], dd["room"], dd["hit"]), (205.0, 0.0, True))
+        self.assertEqual(JR.drawdown_stop(dd), "TOTAL DRAWDOWN STOP: $205.00 lost from your peak, your limit is "
+                                               "$200.00: real money stays off until you review your trades and set "
+                                               "drawdown_from in your config to start again")
+        self.assertFalse(JR.real_money(cfg, doc, "tjr", D))
+        self.assertTrue(JR.real_money(dict(cfg, max_drawdown_usd=0), doc, "tjr", D))
+        self.assertEqual(JR.ticket_risk(cfg, "tjr", doc, {"trade": True}, D)["real"], False)    # sized as paper
+
+    def test_drawdown_from_starts_the_count_again(self):
+        cfg = dict(self.CFG, max_drawdown_usd=200, drawdown_from="2026-11-24")
+        dd = JR.drawdown(self.DOC, cfg, D)          # +$40, then -$60: $60 under the new peak of $40
+        self.assertEqual((dd["since"], dd["trades"], dd["peak"], dd["drawdown"], dd["room"]),
+                         ("2026-11-24", 3, 40.0, 60.0, 140.0))
+        self.assertIn("(3 real-money trades since 2026-11-24)", JR.drawdown_text(dd))
+        doc = {"setups": [real("2026-11-20", 1.0, 100.0), real("2026-11-23", -2.5, -205.0)]}
+        self.assertTrue(JR.drawdown(doc, dict(cfg, drawdown_from="2026-11-23"), D)["hit"])   # the loss is in it
+        dd = JR.drawdown(doc, dict(cfg, drawdown_from="2026-11-24"), D)                       # after your review
+        self.assertEqual((dd["trades"], dd["drawdown"], dd["room"], dd["hit"]), (0, 0.0, 200.0, False))
+        self.assertTrue(JR.real_money(dict(cfg, drawdown_from="2026-11-24"), doc, "tjr", D))
+        bad = JR.drawdown(doc, dict(cfg, drawdown_from="1 December"), D)      # never a fresh start by mistake
+        self.assertEqual((bad["since"], bad["hit"]), (None, True))
+        self.assertIn("drawdown_from '1 December' is not a YYYY-MM-DD date", bad["note"])
+
+    def test_the_risk_check_refuses_real_money_past_it(self):
+        CK = load("nasdaq-risk", "check")
+        order = {"symbol": "TEST", "side": "buy", "qty": "10", "type": "limit", "time_in_force": "day",
+                 "limit_price": "100.00", "order_class": "bracket", "take_profit_limit_price": "106.00",
+                 "stop_loss_stop_price": "98.00"}                # 10 shares risking $2 and costs: $20.55 at the stop
+        cfg = {"budget": 25000, "earnings_blackout": False, "paper": False}
+        now = CK.E.et_to_utc(datetime.datetime(2026, 12, 7, 10, 0))
+        w = workdir()
+        write_json(os.path.join(w, "j.json"), self.DOC)
+
+        def verdict(c):
+            guide = CK.guide_rules([order], c, D, journal=os.path.join(w, "j.json"))
+            return CK.check([order], c, now=now, today=D.isoformat(), guide=guide)["results"][0]
+        self.assertEqual(verdict(cfg)["verdict"], "PASS")                                     # off
+        r = verdict(dict(cfg, max_drawdown_usd=200))                                          # $30 left: it fits
+        self.assertEqual(r["verdict"], "PASS", r["reasons"])
+        self.assertIn("total drawdown: $170 lost from your peak, $30 of your $200 max_drawdown_usd left", r["info"])
+        r = verdict(dict(cfg, max_drawdown_usd=185))                                          # $15 left
+        self.assertEqual(r["reasons"], ["total drawdown: $0 already at risk today plus $20.55 for this one = $20.55, "
+                                        "over the $15 left under your max_drawdown_usd $185 ($170 lost from your "
+                                        "peak)"])
+        r = verdict(dict(cfg, max_drawdown_usd=150))                                          # past it
+        self.assertEqual(r["reasons"], ["total drawdown: TOTAL DRAWDOWN STOP: $170.00 lost from your peak, your limit "
+                                        "is $150.00: real money stays off until you review your trades and set "
+                                        "drawdown_from in your config to start again"])
+        self.assertEqual(verdict(dict(cfg, max_drawdown_usd=150, drawdown_from="2026-11-24"))["verdict"], "PASS")
+        r = verdict(dict(cfg, max_drawdown_usd=150, paper=True))                              # paper is never blocked
+        self.assertEqual((r["verdict"], r["reasons"]), ("PASS", []))
+
+    def test_day_py_turns_real_money_off_past_it(self):
+        w = workdir()
+        write_json(os.path.join(w, "j.json"), {"setups": [real("2026-11-20", 1.0, 100.0),
+                                                          real("2026-11-23", -2.5, -205.0)]})
+
+        def day(**kw):
+            drawdown_cfg(w, **kw)
+            code, out = run("nasdaq-data", "day", ["--offline", DAY, "--now", "2026-12-07 09:20", "--no-journal",
+                                                   "--models-journal", os.path.join(w, "j.json")], w)
+            self.assertEqual(code, 0, out)
+            return out
+        out = day(max_drawdown_usd=200)
+        self.assertIn("PAPER", out.splitlines()[0])
+        stop = ("TOTAL DRAWDOWN STOP: $205.00 lost from your peak, your limit is $200.00: real money stays off until "
+                "you review your trades and set drawdown_from in your config to start again.")
+        self.assertIn(stop, out)
+        self.assertLess(out.index(stop), out.index("GET READY"))                      # said before the open
+        out = day(max_drawdown_usd=200, drawdown_from="2026-12-01")                    # after your review
+        self.assertIn("REAL MONEY", out.splitlines()[0])
+        self.assertIn("Total drawdown (your max_drawdown_usd, real money only; the guide sets none): $0.00 lost from "
+                      "your peak of $0.00 (0 real-money trades since 2026-12-01), $200.00 of your $200.00 left: a "
+                      "real-money day risks no more than that.", out)
+        self.assertNotIn("DRAWDOWN STOP", out)
+        for off in (day(), day(max_drawdown_usd=0)):
+            self.assertIn("REAL MONEY", off.splitlines()[0])
+            self.assertNotIn("drawdown (your", off)
+
+    def test_whats_left_caps_a_real_money_day(self):
+        # NET's day alone: ICT 2022's ticket at $25 (the ladder after the -2.5R loss, the news size), cut to the $15
+        # left under a $200 drawdown limit; Powell's mechanical 10 AM ticket is paper, so nothing cuts it
+        w = workdir()
+        for sub in ("1m", "5m", "1d", "ext"):
+            os.makedirs(os.path.join(w, "net", sub))
+            shutil.copy(os.path.join(DAY1M, sub, "NET.json.gz"), os.path.join(w, "net", sub))
+        shutil.copytree(os.path.join(DAY1M, "index"), os.path.join(w, "net", "index"))
+        write_json(os.path.join(w, "j.json"), {"setups": [real("2026-11-20", 1.0, 100.0),
+                                                          real("2026-11-23", -2.5, -185.0)]})
+        drawdown_cfg(w, max_drawdown_usd=200)
+        code, out = run("nasdaq-data", "day", ["--offline", os.path.join(w, "net"), "--now", "2026-12-07 09:20",
+                                               "--models", "ict2022,powell10", "--no-journal",
+                                               "--models-journal", os.path.join(w, "j.json")], w)
+        self.assertEqual(code, 0, out)
+        self.assertIn("$185.00 lost from your peak of $100.00 (2 real-money trades), $15.00 of your $200.00 left", out)
+        ict = next(ln for ln in out.splitlines() if ln.startswith("TICKET  ICT 2022"))
+        self.assertIn("BUY LIMIT 4 NET at $373.36", ict)
+        self.assertIn("risk $25.00 = $100.00 (yours; the guide allows $125.00) x0.25 (", ict)
+        self.assertIn(", cut to $15.00: what is left under your max_drawdown_usd $200.00 ($185.00 lost from your "
+                      "peak; today's real tickets share it).", ict)
+        self.assertNotIn("PAPER: do not place it", ict)
+        powell = next(ln for ln in out.splitlines() if ln.startswith("TICKET  Powell 10 AM"))
+        self.assertIn("PAPER: do not place it", powell)
+        self.assertNotIn("max_drawdown_usd", powell)
+
+    def test_todays_real_tickets_share_whats_left(self):
+        DY = load("nasdaq-data", "day")
+        dd = JR.drawdown({"setups": [real("2026-11-20", 1.0, 100.0), real("2026-11-23", -2.5, -185.0)]},
+                         dict(self.CFG, max_drawdown_usd=250), D)                   # $65 left
+        live = DY.Ticket({}, 10, {}, True, 1.0, 40.0)
+        self.assertEqual(DY.drawdown_left(dd, [live]), (25.0, ""))
+        self.assertEqual(DY.drawdown_left(dd, [live, DY.Ticket({}, 10, {}, False, 1.0, 40.0)]), (25.0, ""))  # paper
+        left, why = DY.drawdown_left(dd, [live, DY.Ticket({}, 10, {}, True, 1.0, 25.0)])
+        self.assertEqual((left, why), (None, "; PAPER: today's real tickets already risk $65.00, all that is left "
+                                             "under your max_drawdown_usd $250.00 ($185.00 lost from your peak)"))
+        late = DY.Ticket({}, 10, {}, True, 1.0, 25.0)
+        late.res = {"status": "late"}                                               # never placed: risks nothing
+        self.assertEqual(DY.drawdown_left(dd, [live, late]), (25.0, ""))
+        self.assertEqual(DY.drawdown_left(None, [live]), (None, ""))
 
 
 if __name__ == "__main__":

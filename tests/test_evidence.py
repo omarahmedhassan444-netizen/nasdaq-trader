@@ -1,7 +1,9 @@
 """The evidence tools: what each rule saved or cost, the gate's pace, the broker's fees, the size the budget
 allows, the live spread on a ticket and the candle archive that lets the backtest grow past a dozen sessions."""
 
+import contextlib
 import datetime
+import io
 import json
 import os
 import unittest
@@ -126,6 +128,49 @@ class Costs(unittest.TestCase):
         self.assertEqual(M.order_fee_r(M.settings(COSTS), 20, 0.42), 0.0)
         self.assertAlmostEqual(M.order_fee_r(st, 20, 0.42), 2.0 / 8.4)        # $2 on an $8.40 risk: 0.24R
 
+    def test_a_filled_r_pays_the_fee_per_order_once(self):
+        st = M.settings(dict(COSTS, commission_per_order=1.0))
+        walked = {"status": "loss", "R": -1.05, "fill_i": 3, "fill_hm": "10:05"}         # walk's own result
+        net = M.with_order_fee(walked, st, 20, 0.42)
+        self.assertEqual((net["R"], net["fee_r"], net["qty"]), (-1.288, 0.238, 20))     # $2 on $8.40 at risk
+        self.assertEqual(walked["R"], -1.05)                                              # the walk's copy stays
+        self.assertIs(M.with_order_fee(net, st, 20, 0.42), net)                          # never twice
+        row = {"status": "win", "R": 2.0, "fill_hm": "10:05", "exit_hm": "10:40"}       # a journal row's result
+        self.assertEqual(M.with_order_fee(row, st, 20, 0.42)["R"], 1.762)
+        unfilled = {"status": "no fill", "R": 0.0, "fill_i": None, "fill_hm": None}
+        self.assertIs(M.with_order_fee(unfilled, st, 20, 0.42), unfilled)
+        self.assertIs(M.with_order_fee(walked, M.settings(COSTS), 20, 0.42), walked)    # no fee per order
+        self.assertIs(M.with_order_fee(walked, st, 0, 0.42), walked)                     # no whole share
+
+    def mrow(self, hm, status, r, exit_hm, side="long"):
+        """A journal row the backtest replays (journal.row): a TJR A setup risking $0.50 a share at $20."""
+        return {"date": "2026-12-07", "symbol": "S" + hm.replace(":", ""), "model": "tjr", "confirm_hm": hm,
+                "expire_hm": exit_hm, "grade": "A", "rr": 2.0, "why_not": None, "study": False, "focus": True,
+                "entry": 20.0, "stop": 19.5 if side == "long" else 20.5, "risk": 0.5, "side": side, "notes": [],
+                "result": {"status": status, "R": r, "fill_hm": hm, "exit_hm": exit_hm}}
+
+    def test_the_backtests_tickets_count_r_after_the_fee_per_order(self):
+        cfg = dict(SMALL, trades_per_day=3, max_trades_per_day=3)
+        for side in ("long", "short"):
+            rows = [self.mrow("09:50", "time", 0.03, "10:00", side), self.mrow("10:10", "loss", -1.0, "10:20", side),
+                    self.mrow("10:30", "win", 2.0, "10:50", side)]
+            tk, skipped = MT.tickets(rows, cfg)                          # no fee per order: nothing changes
+            self.assertEqual([(t["qty"], t["R"], t["fee_r"], t["wanted"], t["usd"]) for t in tk],
+                             [(97, 0.03, 0.0, 50.0, 1.45), (97, -1.0, 0.0, 50.0, -48.5), (48, 2.0, 0.0, 25.0, 48.0)],
+                             side)
+            self.assertEqual(skipped, [], side)
+            fee = dict(cfg, commission_per_order=1.0)
+            tk, skipped = MT.tickets(rows, fee)
+            # 93 shares risk $46.50: $2 of fees is 0.043R, so the +0.03R time exit is a -0.013R loss: the ladder
+            # halves the next ticket (ICT Ep41) and two losses end the day
+            self.assertEqual([(t["qty"], t["R"], t["fee_r"], t["wanted"], t["usd"]) for t in tk],
+                             [(93, -0.013, 0.043, 50.0, -0.6), (45, -1.089, 0.089, 25.0, -24.5)], side)
+            self.assertEqual([why for _, why in skipped], ["two losses today"], side)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                out = MT.report(rows, [], 5, fee)
+            self.assertEqual((out["tickets"]["n"], out["tickets"]["total_r"], out["tickets"]["usd"]), (2, -1.1, -25.1))
+            self.assertIn("time      -0.01R  93 shares", said.getvalue())
+
     def test_the_size_your_budget_allows(self):
         p = JR.position(SMALL, 100.0, 0.42, 50)          # a 0.42% stop: the budget binds
         self.assertEqual(p, {"qty": 20, "risk_usd": 8.4, "loss_usd": 9.52, "budget_binds": True})
@@ -185,6 +230,33 @@ class Tickets(unittest.TestCase):
         ok, why, _ = DY.short_ticket({"entry": 101.66, "stop": 102.40}, {"commission_per_order": 25.0}, 50.0)
         self.assertFalse(ok)
         self.assertIn("after $50.00 of order fees", why)
+
+    def test_the_journals_r_pays_the_fee_per_order_on_its_shares(self):
+        cfg = dict(SMALL, commission_per_order=1.0)
+        st, day, v, blank = M.settings(cfg), datetime.date(2026, 12, 7), {"trade": True, "size": 1.0}, {"setups": []}
+        res = {"status": "loss", "R": -1.05, "fill_i": 5, "fill_hm": "10:05", "exit_hm": "10:20"}
+        long_ = {"model": "tjr", "entry": 20.0, "stop": 19.5, "size": 1.0, "notes": []}
+        short = dict(long_, stop=20.5, side="short")             # its paper short, played on the mirror
+        for s, mine in ((long_, 93), (short, 96)):
+            side = s.get("side", "long")
+            # a ticket: its own shares; $2 on 10 shares risking $0.50 is 0.40R
+            net = DY.sized_result(s, res, st, cfg, blank, v, day, qty=10)
+            self.assertEqual((net["R"], net["fee_r"], net["qty"]), (-1.45, 0.4, 10), side)
+            row = JR.row(dict(s, date="2026-12-07", symbol="X", confirm_hm="10:00"), net, ticketed=True)
+            self.assertEqual((row["result"]["R"], row["result"]["fee_r"], row["result"]["qty"]), (-1.45, 0.4, 10))
+            # no ticket: the shares its ticket would have had ($50 at TJR's risk: 93 long as nasdaq-budget sizes it,
+            # 96 short as short_ticket sizes it), then half after a loss today (the ladder, ICT Ep41)
+            net = DY.sized_result(s, res, st, cfg, blank, v, day)
+            self.assertEqual((net["qty"], net["R"]), (mine, round(-1.05 - 2.0 / (mine * 0.5), 3)), side)
+            self.assertEqual(DY.sized_result(s, res, st, cfg, blank, v, day, today=[-1.0])["qty"], 46 if
+                             side == "short" else 45, side)
+            self.assertIs(DY.sized_result(s, net, st, cfg, blank, v, day), net)                  # never twice
+        self.assertNotIn("fee_r", JR.row(dict(long_, date="2026-12-07", symbol="X"), res)["result"])
+        # no fee per order, no fill, no whole share: the walk's R as it is
+        self.assertIs(DY.sized_result(long_, res, M.settings(SMALL), SMALL, blank, v, day), res)
+        unfilled = dict(res, status="no fill", R=0.0, fill_i=None, fill_hm=None)
+        self.assertIs(DY.sized_result(long_, unfilled, st, cfg, blank, v, day), unfilled)
+        self.assertIs(DY.sized_result(dict(long_, entry=100.0, stop=40.0), res, st, cfg, blank, v, day), res)
 
     def test_the_ticket_says_what_the_budget_really_risks(self):
         o = {"qty": "20", "plan": {"max_loss": 9.52}}

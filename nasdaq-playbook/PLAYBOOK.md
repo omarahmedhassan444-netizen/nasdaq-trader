@@ -69,7 +69,7 @@ How the tool runs each one on stocks [TOOL] `models.py`:
 | Sweep | the map's lows, today's swing lows, the opening-range low; a wick under and a close back within 2 candles | same | the stock holds its low while its index (QQQ or SPY) takes its own (SMT) | the first push under the 10:00 open into a PD array |
 | Shift | a 5-minute BODY close above the last swing high (BOS, D6) or a 5-minute iFVG | a close above the nearest short-term high with displacement (MSS; the 15-minute swing in a noisy range) | a displacement close through the CISD (or an iFVG) | two 1-minute closes AND the 10:05 5-minute close back above 10:00 |
 | Entry | limit in the OB, else the FVG, at or under 50% (D20, D26); a pure 50% entry only after a body close back above it and a fresh 1-minute BOS (D48) | limit at the FVG's top, at or under the leg's 50% (the second stage of a two-stage impulse; a post-news FVG at or under its 50%) | limit on the retest of the CISD | limit on the retest of 10:00, or at the opening edge of a 1m/5m bullish rejection block that swept liquidity; or the no-wick fade |
-| Stop | under the sweep + 2 ticks (D38); the OB/FVG when the sweep ruins R:R | under the swept low | the protected swing | under the manipulation wick |
+| Stop | under the sweep less a 4-tick spread buffer (D38); the OB/FVG when the sweep ruins R:R | under the swept low | the protected swing | under the manipulation wick |
 | Minimum R:R | 1:1.5 (TP1 >= 1:1, D37) | 1:2 (TP1 >= 0.8R) | 1:2 (TP1 >= 1:2) | 1:4 (Powell: 1:4 to 1:6, rejects 1:1) |
 | Window | 16:30-18:00 Cairo (09:30-11:00 ET, D29: the first 1.5 hours) | 16:30-18:00 and 20:30-22:30 Cairo (09:30-11:00, 13:30-15:30 ET) | 16:30-18:00 Cairo (NY AM) | 17:00-18:00 Cairo (10:00-11:00 ET) |
 | Targets | TP1 internal liquidity (half off), then the 5-minute levels (D37) | TP1 the closest internal liquidity above the leg's 50% (half off); the final target EXTERNAL liquidity, else -1 std dev | the propulsion candle's high first; -2.0 std dev of the manipulation leg when closer; runners to external liquidity | ONE full target at external liquidity (no partials); the untouched 10:00 open (no-wick rule) |
@@ -279,7 +279,7 @@ micros MNQ, MES, MYM), later forex (avoiding JPY).
 ### Ep25
 - Daily Rebalance: after a wide bearish day (Monday), mark the low of 2 days ago (Friday); Tuesday may rally to it, printing a doji, before dumping under Monday's low. [TOOL] bias.three_day "daily rebalance".
 - Buy-side liquidity must be swept first for the bearish setup. [TOOL] (mirrored: sell-side first for longs).
-- Shade the displacement leg's 50%; scan 5m to 1m; shorts fill at or above 50%, longs at or below. [TOOL]
+- Shade the displacement leg's 50%; scan 5m to 1m; shorts fill at or above 50%, longs at or below. [TOOL] the limit is rounded to the nearest cent (the price grid), so it can sit up to half a tick past the 50% (above it for a long, below it for a paper short): a tolerance the tool keeps on purpose.
 - Stop 1-2 ticks beyond the FVG-forming candle (or the swing on micros); no trailing until a meaningful swing breaks. [TOOL] 2 ticks under the swept low (buffer_ticks).
 - The day starts at midnight NY; Asia-night traders: JPY/AUD/NZD on 1m-5m. [N/A]
 
@@ -429,7 +429,7 @@ additions: the iFVG as the #2 confluence, breaker blocks, SMT. [KNOW]
 - D10: stops + breakout orders sit together; sweeps take both; fractal. Homework: 5 sweeps x 3 TFs. [KNOW]
 - D11: losses (-$9k, $10k to $112k lost); stay neutral; demo until profitable; a robotic EA; annual %; days off when compromised; ban "can't". [TOOL] demo until profitable = the per-model edge gate.
 - D12: Sweep + BOS + HTF trend (model 1). [TOOL]
-- D13: a 1-3% daily risk cap (1% = 100 losses to blow up); treat small accounts like $200k; year 1-2 losses = tuition. Homework: a lot-size calculator. [TOOL] max_daily_loss_usd; size.py is the calculator.
+- D13: a 1-3% daily risk cap (1% = 100 losses to blow up); treat small accounts like $200k; year 1-2 losses = tuition. Homework: a lot-size calculator. [TOOL] max_daily_loss_usd; size.py is the calculator. max_drawdown_usd (with drawdown_from) is the user's own limit, not the guide's and stricter than it: real money stops once its P&L is that many dollars under its peak.
 - D14: FVG = imbalance = liquidity void; retracement/continuation. [KNOW]
 - D15: the root-cause pyramid; never list strategy as the top problem; broke = 9-to-5, demo. [KNOW] [TOOL] journal.py note --cause.
 - D16: FVGs are continuation only. Bullish: C1 top wick to C3 bottom wick; bearish the reverse. Overlapping wicks = invalid. Never blind-limit; wait for a reaction or an LTF BOS. [TOOL] gaps need no overlap; every limit comes after a BOS/iFVG.
@@ -694,7 +694,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 - Werlein's propulsion block: the big impulsive candle whose high is the first partial. [TOOL] models.werlein. Powell skips unicorns. [KNOW] the tool has no unicorn entry.
 
 ### 6. Fibonacci
-- Buy only under 50% of the impulsive leg; on a two-stage impulse anchor the second stage; ignore FOMC whipsaw wicks. [TOOL] every model's limit is at or under its leg's 50%; ICT 2022 resets to the second stage (ict.unbalanced_leg); FOMC wicks are cut to their bodies.
+- Buy only under 50% of the impulsive leg; on a two-stage impulse anchor the second stage; ignore FOMC whipsaw wicks. [TOOL] every model's limit is at or under its leg's 50% (within half a tick: the limit is rounded to the nearest cent); ICT 2022 resets to the second stage (ict.unbalanced_leg); FOMC wicks are cut to their bodies.
 - TJR: 0 / 0.5 / 1; drag the far anchor to a new extreme; a pure 50% entry needs a body close back above 50% and a fresh BOS. [TOOL] models.tjr; models.pure_eq.
 - ICT: 0, 0.5, 1, OTE 0.62/0.705/0.79, extensions -0.5/-1/-2; projections off a broken fulcrum body to body, wick to wick on FOMC/NFP; -1.0 SD out of a consolidation with no liquidity to the left. [TOOL] ict.FIB_LEVELS, the OTE confluence, models.proj_leg, the -1 SD fallback target.
 - Werlein: the SD anchored to the manipulation leg before the CISD; -2.0 to -2.5 SD the terminus; exit there; expect reversion to at least 50%. [TOOL] when the external target lies past -2.5 SD, the exit is the -2.5 SD and the -2.0 SD is TP2 (with a TP1 to scale from; without one, -2.0 is the exit); when -2.0 pays and comes first it is the target. The names say to expect a reversion to at least the leg's 50% (no new long there).
@@ -722,7 +722,7 @@ it. The defaults are the strict reading; `models_settings` in your config can re
 4. In a window; manipulation under the midnight open and/or the 8:30 / 10:00 open. [TOOL] models.confirm_ok, models.manipulation.
 5. A sell-side raid lacking displacement, or a tap of an HTF bullish FVG/OB/breaker/daily RB/50% NWOG; SMT: buy the stronger. [TOOL] models.raids (taps included), the SMT confluences.
 6. The shift: ICT's MSS + FVG in the leg (5m to 1m); TJR's BOS body close or iFVG; Werlein's CISD + iFVG with the wick's CE holding; Powell's 2 x 1m closes + the 10:05 5m close, or a bullish RB. [TOOL] the four models.
-7. Discount: at or under 50% of the active leg (OTE 0.62-0.79 with an FVG/OB/BPR/10:00 open); TJR's pure 50% after a body close back above it. [TOOL]
+7. Discount: at or under 50% of the active leg (OTE 0.62-0.79 with an FVG/OB/BPR/10:00 open); TJR's pure 50% after a body close back above it. [TOOL] within half a tick: the limit is rounded to the nearest cent, so it can sit up to half a tick past the 50% (Ep25).
 8. Execution: a limit in the FVG/OTE/OB/10:00 open, or at the opening edge of a 5m/1m RB. [TOOL] every ticket is a limit placed 5 minutes after the setup (never chased). Werlein's and TJR's close entries: [TOOL] taken as a limit on the retest (the tool never buys at market). Turtle soup inside a confirmed discount FVG (Ep38): [CHECK] yours to place by hand.
 9. Stops: ICT under the swept low (or C1/C2 of the gap); TJR under the swept low minus a spread buffer; Werlein under the protected SMT swing; Powell beyond the whole RB wick. [TOOL] `buffer_ticks` 2, `tjr_buffer_ticks` 4. Powell's other stops (the 50% PD midpoint, past 0.62, R:R-anchored): [KNOW].
 10. Targets: TP1 the closest internal liquidity ABOVE the leg's 50% (an opposing FVG, an internal swing high; at least 1:1 for TJR, 1:2 for Werlein); runners to untouched buy-side (equal highs, PDH/PWH, session highs, unfilled gaps), -1 to -2.5 SD, un-wicked midnight/10:00 opens. [TOOL] models.pick_targets (`tp1_min_r`, `min_rr`).

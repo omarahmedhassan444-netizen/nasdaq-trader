@@ -13,6 +13,7 @@ M = load("nasdaq-data", "models")
 JR = load("nasdaq-data", "journal")
 P = load("nasdaq-data", "pool")
 A = load("nasdaq-alerts", "alerts")
+CK = load("nasdaq-risk", "check")
 
 D = datetime.date(2026, 12, 11)            # a Friday, a full session
 EARLY = datetime.date(2026, 12, 24)        # the 13:00 early close
@@ -76,9 +77,33 @@ class Walk(unittest.TestCase):
                                        (10.2, 10.31, 10.15, 10.3), (10.1, 10.12, 9.99, 10.0)] + [FLAT] * 3)
         res, ev = M.walk(setup(model="ict2022", tp1=None, target=10.4), bars, self.st, FLAT_I)
         self.assertEqual(kinds(ev), ["place", "fill", "lad50", "lad75", "be"])
-        self.assertAlmostEqual(ev[2]["stop"], 9.925)                   # 25% closer
+        self.assertEqual(ev[2]["stop"], 9.92)            # 25% closer (9.925), on the grid as the ticket says it
         self.assertEqual(ev[3]["stop"], 10.0)                          # breakeven
         self.assertEqual(res["status"], "be")
+
+    def test_the_ladder_walks_at_the_tickets_prices(self):
+        # ICT 100.00 / 99.69 / 101.01: the ticket says halfway at 100.50, the stop to 99.76, breakeven at 100.76
+        # (ASTRA-08). A high of exactly 100.50 moves the stop to 99.76 in the walk and its alert (the raw ladder
+        # waited for 100.505 and said 99.7675); the paper short is its mirror around 200
+        flat = (100.05, 100.06, 100.04, 100.05)
+        rows = [flat] * 6 + [(100.02, 100.03, 99.99, 100.01), (100.1, 100.5, 100.05, 100.4), flat,
+                             (100.4, 100.76, 100.35, 100.7), flat]
+        for side in ("long", "short"):
+            s = setup(model="ict2022", entry=100.0, stop=99.69, tp1=None, target=101.01, risk=0.31, rr=3.25)
+            bars = bars_from(rows)
+            if side == "short":
+                s = dict(s, side="short", pivot=200.0, stop=100.31, target=98.99)
+                bars = M.mirror_bars(bars, 200.0)
+            lad = M.plan_of(s, self.st)["ladder"]
+            res, ev = M.walk(s, bars, self.st, FLAT_I)
+            self.assertEqual(kinds(ev), ["place", "fill", "lad50", "lad75"], side)
+            want = (99.5, 100.24, 99.24) if side == "short" else (100.5, 99.76, 100.76)
+            self.assertEqual((lad["50"], lad["stop_at_50"], lad["75"]), want, side)
+            self.assertEqual(ev[2]["i"], 7, side)                     # the bar whose high (low) touched 100.50 (99.50)
+            self.assertEqual(ev[2]["stop"], lad["stop_at_50"], side)
+            self.assertEqual(ev[3]["stop"], 100.0, side)              # breakeven at the "75" price
+            _, msg, _ = M.event_text(s, ev[2], 10, D, self.st)
+            self.assertIn("move the stop %s to $%.2f" % ("down" if side == "short" else "up", want[1]), msg)
 
     def test_the_ladder_is_icts_alone(self):
         # ICT Ep41's ladder is ICT's management: TJR keeps its stop where the model put it
@@ -362,6 +387,57 @@ class LimitPrices(unittest.TestCase):
         self.assertNotIn("rr", s["fails"])
         s = self.mk(self.ctx(), "tjr", 100.0, 97.994, 103.012)               # 1.4975R under TJR's 1:1.5
         self.assertIn("rr", s["fails"])
+
+    def test_the_risk_check_compares_the_exact_ratio(self):
+        # nasdaq-risk: 100.00 / 97.50 / 104.99 pays 499 / 250 = 1.996R: refused under a 1:2 minimum, said as 1.99
+        # (a rounded 2.00 used to pass); exactly 1:2 still passes
+        order = {"symbol": "TEST", "side": "buy", "qty": "1", "type": "limit", "time_in_force": "day",
+                 "limit_price": "100.00", "order_class": "bracket", "take_profit_limit_price": "104.99",
+                 "stop_loss_stop_price": "97.50"}
+        cfg = {"budget": 25000, "min_reward_risk": 2, "earnings_blackout": False}
+        now = E.et_to_utc(datetime.datetime(2026, 12, 7, 10, 0))
+        r = CK.check([order], cfg, now=now, today="2026-12-07")["results"][0]
+        self.assertEqual(r["verdict"], "BLOCK")
+        self.assertEqual(r["reasons"], ["reward:risk: 1.99 (target 104.99, entry 100.00, stop 97.50) is under your "
+                                        "minimum 2"])
+        r = CK.check([dict(order, take_profit_limit_price="105.00")], cfg, now=now, today="2026-12-07")["results"][0]
+        self.assertEqual((r["verdict"], r["reasons"]), ("PASS", []))
+
+    def test_the_ict_limit_keeps_a_half_tick_tolerance(self):
+        # ASTRA-06, kept on purpose (PLAYBOOK Ep25): the limit at the leg's 50% is rounded to the nearest cent, so it
+        # can sit up to half a tick past it (above for a long, below for a paper short), never more
+        TM = load("nasdaq-timemachine", "timemachine")
+        now = datetime.datetime(2026, 12, 12)
+        past = {"long": [], "short": []}
+        for sym in ("CDNA", "MGNI"):
+            h = TM.load(sym, "5m", DAY)
+            for dy in TM.replay(sym, h, {}, ["ict2022"], TM.sessions(h["fine"], now), now):
+                for x in dy["setups"]:
+                    s = x["setup"]
+                    if any("two-stage" in t for t in s["setup"]):
+                        continue                    # its 50% is the second stage's, not the whole leg's
+                    eq = sum(s["leg"]) / 2.0
+                    side = s.get("side") or "long"
+                    gap = (s["entry"] - eq) if side == "long" else (eq - s["entry"])
+                    past[side].append(gap / M.I.tick(s["entry"]))
+        for side in ("long", "short"):
+            self.assertTrue(past[side], side)
+            self.assertLessEqual(max(past[side]), 0.5 + 1e-6, side)
+            self.assertGreater(max(past[side]), 0, side)          # the tolerance is in use, within half a tick
+        with open(os.path.join(PACK, "nasdaq-playbook", "PLAYBOOK.md"), encoding="utf-8") as fh:
+            text = fh.read()
+        ep25 = [ln for ln in text.splitlines() if "shorts fill at or above 50%, longs at or below" in ln]
+        self.assertEqual(len(ep25), 1)
+        self.assertIn("[TOOL] the limit is rounded to the nearest cent (the price grid), so it can sit up to half a "
+                      "tick past the 50%", ep25[0])
+
+    def test_the_playbooks_tjr_stop_is_the_tools(self):
+        # D38: a spread buffer of about 4 ticks under the sweep (tjr_buffer_ticks), as models.tjr places it
+        with open(os.path.join(PACK, "nasdaq-playbook", "PLAYBOOK.md"), encoding="utf-8") as fh:
+            rows = [ln for ln in fh.read().splitlines() if ln.startswith("| Stop |") and "(D38)" in ln]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("| Stop | under the sweep less a %d-tick spread buffer (D38);" % M.DEFAULTS["tjr_buffer_ticks"],
+                      rows[0])
 
     def test_tp1_pays_its_minimum_on_the_ticket_prices(self):
         # TJR 5.395 / 5.3525: the ticket is 5.40 / 5.35, so a TP1 floored to 5.43 pays 0.6R, not the 1R minimum

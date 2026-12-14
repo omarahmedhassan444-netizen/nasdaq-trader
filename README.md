@@ -313,7 +313,14 @@ allows for its model, as a share of your budget:
 
 A day risks at most 3% of the budget (TJR D13) and your
 `max_daily_loss_usd`. Then the ladder, the news size and the bias size cut it
-further. On a $2,000 budget with a $50 max loss: ICT and Powell $20 a ticket,
+further. Your own `max_drawdown_usd` (0, off, in the example config; the guide
+sets no such limit, so it is yours and stricter) is a total-drawdown stop on
+real money: once your real-money P&L in dollars is that far under its peak,
+day.py sends no real-money ticket and the risk check refuses one until you
+review your trades and set `drawdown_from` (YYYY-MM-DD) to start the count
+again. Before that, what is left under it caps a real-money day's risk. It
+counts your logged results (nasdaq-journal); a real ticket you have not
+logged counts its playback when it lost, never when it won. On a $2,000 budget with a $50 max loss: ICT and Powell $20 a ticket,
 Werlein $40, TJR $50, $60 a day. Every tool says where its number came from
 ("$20.00 (1% of $2,000.00: ICT ...)"). `"guide_risk": false` in your config
 goes back to your own max loss for every ticket; nothing ever edits your

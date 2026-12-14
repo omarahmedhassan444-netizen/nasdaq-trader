@@ -29,7 +29,10 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      D27, Werlein 0.5%: $5-$10 on micros, Powell 0.5%). A day risks at most 3% of the budget (TJR
      D13) and your max_daily_loss_usd; two tickets on one day share it (TJR D29). Then the
      drawdown ladder (journal.py: half after a loss until half of it is won back, a quarter after
-     two in a row), the news and holiday size and the daily bias;
+     two in a row), the news and holiday size and the daily bias. Your own max_drawdown_usd (off at
+     0; the guide sets no such limit): what is left under it caps a real-money day's risk, and once
+     your real-money P&L is that far under its peak no real-money ticket comes (TOTAL DRAWDOWN STOP)
+     until you review your trades and set drawdown_from to start the count again;
   4. before the open reads the whole market: every common stock (and depositary receipt) on
      NASDAQ, NYSE, NYSE American and Cboe over $5 that trades $20 million a day (about 1,700, from
      TradingView's screener), their earnings dates, 16 sessions of 5-minute bars and 40 daily bars
@@ -70,13 +73,16 @@ brackets: "16:35 Cairo (09:35 ET)". It:
      at the pick for up to 20 minutes more if the computer only woke after it;
   8. after the close plays every setup out (taken, skipped or on a study day) into
      trader-us/journal-models.json (journal.py: per-model records, the edge gates, the weekly
-     review) and pushes the day's summary.
+     review) and pushes the day's summary. Its R is after costs, the broker's fee per order
+     (commission_per_order) included: on a ticket's own shares, else on the shares its ticket would
+     have had (result "fee_r" and "qty").
 
 The edge gate: each model's tickets are PAPER until its own journal shows 30 filled trades over 10
 sessions with an average R after costs above zero by more than one standard error (journal.py
 gate), whatever "paper" says, while "require_paper_edge" is true (the default; Werlein: never fund
 an untested setup). Real money goes back to paper after two real losses in a row or 3R lost in 5
-sessions, until 5 paper tickets add up to more than zero (TJR D27).
+sessions, until 5 paper tickets add up to more than zero (TJR D27), and stays off past your
+max_drawdown_usd (journal.py drawdown).
 
 It NEVER places an order and never connects to a broker: you place the ticket in your
 broker's app yourself (or don't). A BLOCK from the risk check means no ticket for that
@@ -405,8 +411,8 @@ per_trade = JR.per_trade      # the guide's risk per ticket and per day (journal
 daily_cap = JR.daily_cap
 
 
-def risk_lines(cfg, lad, v, study, models, doc, real_of, cfg_path=None):
-    """The day's risk as you read it."""
+def risk_lines(cfg, lad, v, study, models, doc, real_of, cfg_path=None, dd=None):
+    """The day's risk as you read it (dd: your total drawdown, journal.drawdown, when max_drawdown_usd is set)."""
     out = []
     parts = []
     for m in models:
@@ -419,6 +425,8 @@ def risk_lines(cfg, lad, v, study, models, doc, real_of, cfg_path=None):
     dc, dwhy = daily_cap(cfg)
     if dc:
         out.append("A day risks at most %s (%s); two tickets share it (TJR D29)." % (E.money(dc), dwhy))
+    if dd and not dd["hit"]:
+        out.append(JR.drawdown_text(dd) + ".")
     ml = float(cfg.get("max_loss_per_trade_usd") or 0)
     if cfg.get("guide_risk", True) and float(cfg.get("budget") or 0) and ml and any(
             per_trade(cfg, m, real_of(m), doc)[0] < ml - 0.005 for m in models):
@@ -501,6 +509,34 @@ def fee_check(s, st, qty):
                cap))
 
 
+def drawdown_left(dd, tickets):
+    """What a real-money ticket may still risk under your total drawdown (max_drawdown_usd; journal.drawdown):
+    today's real tickets share what is left under it, as they share the day's risk, each at its max loss, win or
+    lose. -> (dollars left or None when off, "" or why this ticket is paper: nothing is left)"""
+    if not dd:
+        return None, ""
+    used = sum(t.max_loss for t in tickets if t.real and t.status() not in DEAD)
+    left = round(dd["room"] - used, 2)
+    if left < 0.5:
+        return None, ("; PAPER: today's real tickets already risk %s, all that is left under your max_drawdown_usd "
+                      "%s (%s lost from your peak)" % (E.money(used), E.money(dd["limit"]), E.money(dd["drawdown"])))
+    return left, ""
+
+
+def short_qty(s, cfg, max_loss):
+    """A paper short's whole shares: max_loss less the broker's fee per order (the sell and the buy back) over the
+    risk a share, capped by the budget. 0 when the stop is not above the entry."""
+    risk = s["stop"] - s["entry"]
+    if risk <= 0:
+        return 0
+    fees = 2 * float(cfg.get("commission_per_order") or 0)
+    qty = int(max(0.0, max_loss - fees) // risk)
+    budget = float(cfg.get("budget") or 0)
+    if budget:
+        qty = min(qty, int(budget // s["entry"]))
+    return qty
+
+
 def short_ticket(s, cfg, max_loss, st=None):
     """A paper short's ticket, sized here (nasdaq-budget, nasdaq-risk and nasdaq-broker are long-only, as a cash
     account is): whole shares at the guide's risk, less the broker's fee per order, the position capped by the
@@ -509,10 +545,7 @@ def short_ticket(s, cfg, max_loss, st=None):
     if risk <= 0:
         return False, "the stop is not above the entry", None
     fees = 2 * float(cfg.get("commission_per_order") or 0)
-    qty = int(max(0.0, max_loss - fees) // risk)
-    budget = float(cfg.get("budget") or 0)
-    if budget:
-        qty = min(qty, int(budget // s["entry"]))
+    qty = short_qty(s, cfg, max_loss)
     if qty < 1:
         return False, "one share risks %s, more than the %s allowed%s" % (
             E.money(risk), E.money(max_loss), (" after %s of order fees" % E.money(fees)) if fees else ""), None
@@ -520,6 +553,21 @@ def short_ticket(s, cfg, max_loss, st=None):
     if why:
         return False, why, None
     return True, "", {"qty": qty, "side": "sell_short", "plan": {"max_loss": round(qty * risk + fees, 2)}}
+
+
+def sized_result(s, res, st, cfg, doc, verdict, day, qty=None, real=False, today=()):
+    """A journal row's result with its R after the broker's fee per order on its shares (models.with_order_fee,
+    once): a ticket's own shares (qty), else the shares its ticket would have had, sized as the backtest sizes one
+    (journal.ticket_risk, then journal.position; a paper short as short_ticket sizes it; today: the R of the day's
+    tickets closed before it, for the ladder). No fee per order, no fill or no whole share: the walk's R as it is."""
+    if not float(st.get("commission_per_order") or 0) or res.get("fill_i") is None:
+        return res
+    risk = abs(s["stop"] - s["entry"])
+    if qty is None:
+        tr = JR.ticket_risk(cfg, s["model"], doc, verdict, day, s.get("size") or 1.0, s.get("notes"), today, real)
+        qty = short_qty(s, cfg, tr["max_loss"]) if s.get("side") == "short" else \
+            JR.position(cfg, s["entry"], risk, tr["max_loss"])["qty"]
+    return M.with_order_fee(res, st, qty, risk)
 
 
 def model_ticket(s, st, cfg, td, max_loss, daily, real, now_text):
@@ -754,9 +802,14 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
             if not paper_cfg else (None, None)
 
         mech_ok, mech_why = JR.mechanism_ok(J, day)       # Powell, October 2026: the mechanical 10 AM limit
+        # your own total-drawdown stop on real money (max_drawdown_usd): past it, no real-money ticket at all;
+        # before it, what is left caps a real-money day's risk (journal.drawdown)
+        dd = JR.drawdown(J, cfg, day)
+        dd_stop = JR.drawdown_stop(dd) if dd and dd["hit"] else None
 
         def real_of(m):
-            return (not paper_cfg) and (gates[m]["open"] or not need_edge) and not btp and rest_kind != "week"
+            return (not paper_cfg) and (gates[m]["open"] or not need_edge) and not btp and rest_kind != "week" and \
+                not dd_stop
 
         real_any = any(real_of(m) for m in models) and not study
         week_cap = int(cfg.get("max_trades_per_week", 3) or 0)
@@ -775,11 +828,13 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
         power_check(now, "Before the open:")
         for ln in N.lines(v, day):
             say("News: " + ln)
-        for ln in risk_lines(cfg, lad, v, study, models, J, real_of, a.config):
+        for ln in risk_lines(cfg, lad, v, study, models, J, real_of, a.config, dd):
             say(ln)
         for m in models:
             g = gates[m]
             say("Edge gate %s: %s." % (M.NAMES[m], ("open" if g["open"] else "shut, PAPER") + ": " + g["why"]))
+        if dd_stop:
+            say("%s." % dd_stop)
         if btp:
             say("BACK TO PAPER: %s." % btp)
         if rest:
@@ -1239,6 +1294,9 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                 pm = s["confirm_hm"] >= "12:00"
                 real = real_long and not (pm and am_won) and not (rest_kind == "am" and not pm) and not (
                     (m, s.get("variant")) == JR.MECHANICAL and not mech_ok)
+                # your total drawdown (max_drawdown_usd): today's real tickets share what is left under it
+                dd_left, dd_paper = drawdown_left(dd, tickets) if real else (None, "")
+                real = real and not dd_paper
                 s["real"] = bool(real)
                 seen[kk] = s
                 tr = JR.ticket_risk(cfg, m, J, v, day, s["size"], s.get("notes"), dc["rs"], real)
@@ -1248,6 +1306,12 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     max_loss = round(daily_risk - used, 2)
                     how += ", cut to %s: what is left of the day's %s (TJR D29: tickets share one day's risk)" % (
                         E.money(max_loss), E.money(daily_risk))
+                if dd_left is not None and max_loss > dd_left:
+                    max_loss = dd_left
+                    how += (", cut to %s: what is left under your max_drawdown_usd %s (%s lost from your peak; "
+                            "today's real tickets share it)" % (E.money(max_loss), E.money(dd["limit"]),
+                                                                 E.money(dd["drawdown"])))
+                how += dd_paper
                 say("%s  SETUP  %s. Building the ticket..." % (stamp(now), line))
                 if s.get("side") == "short":
                     ok, text, o = short_ticket(s, cfg, max_loss, st)
@@ -1280,7 +1344,7 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     continue
                 c, bars = cb
                 res, evs = M.walk(t.s, bars, st, M.flat_index(c, st), M.index_bars(c))
-                t.res = res
+                t.res = M.with_order_fee(res, st, t.qty, abs(t.s["stop"] - t.s["entry"]))   # R after the fee
                 for e in evs:
                     name = e["kind"]
                     key = "%s@%s" % (name, e.get("stop")) if name in ("trail", "trail-ob") else name
@@ -1339,8 +1403,15 @@ def models_day(a, cfg, clock, live, now_text, notify, td):
                     found[kk] = s
                 for kk, s in sorted(found.items(), key=lambda x: x[1]["confirm_i"]):
                     t = by_key.get(kk)
-                    res = M.walk(t.s if t else s, bars, st, M.flat_index(c, st), M.index_bars(c))[0]
-                    rows_j.append(JR.row(t.s if t else s, res, ticketed=bool(t), study=study,
+                    s = t.s if t else s
+                    res = M.walk(s, bars, st, M.flat_index(c, st), M.index_bars(c))[0]
+                    # R after the fee per order: a ticket's own shares, else the shares its ticket would have had
+                    real = bool(real_of(s["model"])) and s.get("side") != "short" and not study
+                    before = [x.res["R"] for x in tickets if x.status() in JR.FILLED and x.res.get("R") is not None
+                              and (x.res.get("exit_hm") or "") <= s["confirm_hm"]
+                              and not (real and x.s.get("side") == "short")]
+                    res = sized_result(s, res, st, cfg, J, v, day, t.qty if t else None, real, before)
+                    rows_j.append(JR.row(s, res, ticketed=bool(t), study=study,
                                          size=round(t.factor, 3) if t else None))
             J = JR.load(a.models_journal)
             new = JR.add(J, rows_j)

@@ -89,7 +89,10 @@ has every rule), long, with a BUY LIMIT the user places by hand:
    Werlein 2%, Powell 1%; on real money a model's first 30 trades less), a day
    at most 3% of the budget and `max_daily_loss_usd`; then the drawdown
    ladder, the news size and the bias size. `"guide_risk": false` starts from
-   yours alone. Each model's edge gate keeps its tickets PAPER until its own
+   yours alone. The user's own `max_drawdown_usd` (off at 0; stricter than
+   the guide): past it no real-money ticket comes (TOTAL DRAWDOWN STOP) until
+   the user reviews the trades and sets `drawdown_from`; before it, what is
+   left caps a real-money day's risk. Each model's edge gate keeps its tickets PAPER until its own
    journal shows an edge on its long trades (the paper shorts are never
    placed, so they neither open the gate nor count against a real-money
    long's caps).

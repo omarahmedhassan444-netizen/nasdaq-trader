@@ -67,6 +67,11 @@ loss with the user. Every number in it is a starting value:
 - `budget` (25,000) and `cash_buffer_pct` (10): what the tools may use.
 - `max_loss_per_trade_usd` (100), `max_daily_loss_usd` (300),
   `max_trades_per_day` (3), `trades_per_day` (1 filled trade: TJR D21).
+- `max_drawdown_usd` (0: off) and `drawdown_from` (YYYY-MM-DD): the user's
+  own total-drawdown stop on real money, stricter than the guide. Once the
+  real-money P&L is that many dollars under its peak, no real-money ticket
+  until the user reviews the trades and sets `drawdown_from`; before that,
+  what is left caps a real-money day's risk (`journal.py` drawdown).
 - `max_position_pct` (50), `max_order_usd`, `min_order_usd`.
 - `fee_pct` (0.003% a side), `commission_per_share`, `slippage_pct` (0.05% a
   side: the bid/ask and a fast fill), all added to the max loss at the stop.

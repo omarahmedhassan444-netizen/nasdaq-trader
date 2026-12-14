@@ -80,6 +80,13 @@ What blocks an entry (on top):
                 over the day's cap: your max_daily_loss_usd, and with
                 "guide_risk" at most 3% of the budget (TJR D13) (win or lose,
                 each counts in full)
+  total         real money only, with your max_drawdown_usd (off at 0;
+  drawdown      yours, stricter than the guide): your real-money P&L in
+                dollars before today (from drawdown_from, YYYY-MM-DD, when
+                set) is that far under its peak: no real-money ticket until
+                you review your trades and set drawdown_from; before that,
+                today's max losses plus this one over what is left under it
+                (nasdaq-data journal.py drawdown, from the setup journal)
   trades        max_trades_per_day entries already entered today
   the guide's   with the setup journal (trader-us/journal-models.json, where
   caps          day.py and nasdaq-journal put your trades): max_trades_per_week
@@ -96,8 +103,8 @@ What blocks an entry (on top):
                 window ends earlier by the same amount)
 
 day.py checks its own tickets with its own config (it holds "_day_py"): the
-guide's risk, the news and the daily cap are already in it, so they are not
-worked out again.
+guide's risk, the news, the daily cap and the total drawdown are already in
+it, so they are not worked out again.
 
 Not financial advice. Exit code 0 when every order passes, 1 when any order
 is blocked. The verdicts go to trader-us/state/risk.json with a fingerprint of
@@ -109,6 +116,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -122,6 +130,7 @@ import models as M  # noqa: E402
 DEFAULTS = {
     "budget": None, "cash_buffer_pct": 10, "max_position_pct": 50, "max_order_usd": 12500,
     "min_order_usd": 100, "max_loss_per_trade_usd": 100, "max_daily_loss_usd": 300, "max_trades_per_day": 3,
+    "max_drawdown_usd": 0, "drawdown_from": None,
     "max_orders_per_day": 10, "min_reward_risk": 1.0, "require_stop": True,
     "no_entries_before": "09:35", "no_entries_after": "15:30", "flat_by": "15:50",
     "fee_pct": 0.003, "slippage_pct": 0.05, "commission_per_share": 0.0, "commission_per_order": 0.0,
@@ -723,10 +732,14 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                             later.append("target: the target %s must be %s the entry %s"
                                          % (_p(target), "above" if long else "below", _p(ref)))
                         else:
-                            rr = round(int(round(abs(target - ref) * sc)) / float(risk_c), 2)
-                            if min_rr and rr < min_rr - 1e-9:
+                            ratio = int(round(abs(target - ref) * sc)) / float(risk_c)
+                            rr = round(ratio, 2)
+                            # the exact ratio against the minimum (1.996 is under 2), said floored as models.make
+                            # says it: 1.99, never a rounded 2.00
+                            if min_rr and ratio < min_rr - 1e-9:
                                 later.append("reward:risk: %.2f (target %s, entry %s, stop %s) is under your "
-                                             "minimum %s" % (rr, _p(target), _p(ref), _p(stop), _num(min_rr)))
+                                             "minimum %s" % (math.floor(ratio * 100 + 1e-6) / 100.0, _p(target),
+                                                             _p(ref), _p(stop), _num(min_rr)))
                     elif min_rr:
                         later.append("reward:risk: no target to measure it against (min_reward_risk %s)"
                                      % _num(min_rr))
@@ -736,6 +749,16 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     later.append("daily loss: %s already at risk today plus %s for this one = %s, over the day's %s "
                                  "(%s; TJR D29: the day's tickets share it)"
                                  % (money(used), money(max_loss), money(used + max_loss), money(daily), daily_why))
+            dd = guide.get("drawdown")
+            if dd and not c.get("paper", True):      # your own total-drawdown stop: real money only
+                used = loss_today + batch_loss
+                if dd["hit"]:
+                    later.append("total drawdown: " + JR.drawdown_stop(dd))
+                elif max_loss is not None and used + max_loss > dd["room"] + CENT:
+                    later.append("total drawdown: %s already at risk today plus %s for this one = %s, over the %s "
+                                 "left under your max_drawdown_usd %s (%s lost from your peak)"
+                                 % (money(used), money(max_loss), money(used + max_loss), money(dd["room"]),
+                                    money(dd["limit"]), money(dd["drawdown"])))
             cap_t = int(c.get("max_trades_per_day") or 0)
             if cap_t and len(entries_today) + batch_entries >= cap_t:
                 later.append("trades: %d entries placed today plus %d passed earlier in this batch, your limit "
@@ -780,6 +803,9 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                 info.append("today before this: %d of %s trades, %s of %s daily loss"
                             % (len(entries_today) + batch_entries, cap_t or "unlimited",
                                money(loss_today + batch_loss), money(daily) if daily else "no limit on"))
+            if dd and not c.get("paper", True) and not dd["hit"]:
+                info.append("total drawdown: %s lost from your peak, %s of your %s max_drawdown_usd left"
+                            % (money(dd["drawdown"]), money(dd["room"]), money(dd["limit"])))
 
         # duplicates and the daily order limit
         key = (sym, side)
@@ -946,7 +972,8 @@ def guide_rules(orders, cfg, day, journal=None, calendar=None, watchlist=None):
                 1 for s in today if s["model"] == m)) for m in JR.GUIDE_RISK),
             "learning": learning}
     return {"verdict": v, "caps": caps, "daily": JR.daily_cap(c), "week": week,
-            "day": JR.day_state(doc, day, side="long"), "focus": focus}
+            "day": JR.day_state(doc, day, side="long"), "focus": focus,
+            "drawdown": JR.drawdown(doc, c, day)}       # your max_drawdown_usd, on the trades before today
 
 
 def main(argv=None):
